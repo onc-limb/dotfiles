@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Copy TAKT run records out of worktrees into a place that outlives them.
+
+TAKT keeps a run's records (reports, logs, trace, the order it was given) in
+`<worktree>/.takt/runs/<run>/`. Removing the worktree (TAKT's own clone
+cleanup, `git worktree remove`, a manual rm) removes the records with it.
+This script copies every run it finds under the project roots into an archive
+directory per environment:
+
+    <archive>/<project>/<worktree>/<run>/...      the run directory, as is
+    <archive>/<project>/<worktree>/_origin.json   where it came from
+
+`<worktree>` is the worktree's directory name (`_main` for the project's main
+checkout). It is part of the path because run names are not unique across
+worktrees: tasks started in the same second in two worktrees get the same name.
+
+It only adds and updates files; nothing is ever deleted from the archive, so a
+run that is still going is simply copied again on the next call.
+
+bin/takt calls it after every takt command. It can also be run by hand:
+
+    takt-archive-runs            # every root
+    takt-archive-runs --quiet    # no summary line unless something was copied
+
+Roots (source projects dir -> archive dir). Work records stay inside ~/work.
+Override with TAKT_ARCHIVE_ROOTS="<projects>=<archive>:<projects>=<archive>".
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+DEFAULT_ROOTS = [
+    (HOME / "Documents/onclimb-industries/projects", HOME / "Documents/onclimb-industries/data/takt-runs"),
+    (HOME / "work/xmile/projects", HOME / "work/xmile/data/takt-runs"),
+]
+# How deep below a projects dir a `.takt` may sit (projects/worktrees/<p>/<w>/.takt = 4).
+MAX_DEPTH = 5
+SKIP_DIRS = {"node_modules", ".git", "target", "dist", ".next", ".venv"}
+
+
+def roots() -> list[tuple[Path, Path]]:
+    raw = os.environ.get("TAKT_ARCHIVE_ROOTS")
+    if not raw:
+        return DEFAULT_ROOTS
+    pairs = []
+    for item in raw.split(":"):
+        if item:
+            src, _, dst = item.partition("=")
+            pairs.append((Path(src), Path(dst)))
+    return pairs
+
+
+def find_takt_dirs(root: Path) -> list[Path]:
+    found = []
+    base_depth = len(root.parts)
+    for current, dirs, _files in os.walk(root):
+        depth = len(Path(current).parts) - base_depth
+        if ".takt" in dirs and (Path(current) / ".takt" / "runs").is_dir():
+            found.append(Path(current) / ".takt")
+        dirs[:] = [
+            d for d in dirs
+            if depth < MAX_DEPTH and d not in SKIP_DIRS and not d.startswith(".")
+        ]
+    return found
+
+
+def main_checkout_name(worktree: Path) -> str | None:
+    """Project name of a linked git worktree (the main checkout's dir name)."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(worktree), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    common = Path(out.stdout.strip())
+    if common.name != ".git":
+        return None
+    return common.parent.name
+
+
+def project_index(takt_dirs: list[Path]) -> tuple[dict[str, str], dict[str, str]]:
+    """Maps for TAKT's own clones, which carry no link back to their project:
+    clone path -> project (from <project>/.takt/clone-meta), and run -> project
+    (the project keeps `.takt/runs/<run>/interventions.jsonl` for each clone run)."""
+    by_clone: dict[str, str] = {}
+    by_run: dict[str, str] = {}
+    for takt in takt_dirs:
+        owner = takt.parent
+        meta_dir = takt / "clone-meta"
+        if not meta_dir.is_dir():
+            continue
+        for meta in meta_dir.glob("*.json"):
+            try:
+                clone = json.loads(meta.read_text()).get("clonePath")
+            except (OSError, ValueError):
+                continue
+            if clone:
+                by_clone[os.path.realpath(clone)] = owner.name
+        for run in (takt / "runs").iterdir():
+            by_run.setdefault(run.name, owner.name)
+    return by_clone, by_run
+
+
+def project_of(worktree: Path, run: str, by_clone: dict[str, str], by_run: dict[str, str]) -> str:
+    real = os.path.realpath(worktree)
+    if real in by_clone:
+        return by_clone[real]
+    if worktree.parent.name == "takt-worktrees":
+        return by_run.get(run, "_unknown")
+    return main_checkout_name(worktree) or by_run.get(run) or worktree.name
+
+
+def worktree_label(worktree: Path) -> str:
+    if (worktree / ".git").is_dir() and worktree.parent.name != "takt-worktrees":
+        return "_main"
+    return worktree.name
+
+
+def copy_tree(src: Path, dst: Path, only: str | None = None) -> int:
+    """Copy new and changed files from src to dst. Returns the number copied.
+    With `only`, copy just that one file from the top of src."""
+    copied = 0
+    for current, dirs, files in os.walk(src):
+        if only is not None:
+            dirs[:] = []
+            files = [only] if only in files else []
+        rel = Path(current).relative_to(src)
+        target_dir = dst / rel
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for name in files:
+            source = Path(current) / name
+            target = target_dir / name
+            try:
+                s = source.stat()
+            except OSError:
+                continue
+            if target.exists():
+                t = target.stat()
+                if t.st_size == s.st_size and int(t.st_mtime) >= int(s.st_mtime):
+                    continue
+            try:
+                shutil.copy2(source, target)
+                copied += 1
+            except OSError as error:
+                print(f"takt-archive-runs: could not copy {source}: {error}", file=sys.stderr)
+    return copied
+
+
+def archive_conversations(source_root: Path, archive_root: Path) -> int:
+    """Copy the Claude Code transcripts of worktree sessions.
+
+    Claude Code keeps them in <config>/projects/<path with - for separators>/
+    and deletes them after its retention period (30 days by default). For a run
+    whose worktree was removed before it was archived, they are the only record
+    left, so they are kept too: <archive>/_conversations/<config>/<dir>/."""
+    prefix = "".join(c if c.isalnum() else "-" for c in str(source_root)) + "-"
+    copied = 0
+    for projects in sorted(HOME.glob(".claude*/projects")):
+        for conv in projects.iterdir():
+            rest = conv.name[len(prefix):] if conv.name.startswith(prefix) else ""
+            if rest.startswith(("takt-worktrees-", "worktrees-")) and conv.is_dir():
+                copied += copy_tree(conv, archive_root / "_conversations" / projects.parent.name / conv.name)
+    return copied
+
+
+def main() -> int:
+    quiet = "--quiet" in sys.argv[1:]
+    total_runs = 0
+    total_files = 0
+    for source_root, archive_root in roots():
+        if not source_root.is_dir():
+            continue
+        takt_dirs = find_takt_dirs(source_root)
+        by_clone, by_run = project_index(takt_dirs)
+        total_files += archive_conversations(source_root, archive_root)
+        for takt in takt_dirs:
+            worktree = takt.parent
+            # The orders handed to TAKT (.takt/tasks/<task>/order.md) and the task list.
+            label = worktree_label(worktree)
+            project = project_of(worktree, "", by_clone, by_run)
+            for extra in ("tasks", "tasks.yaml"):
+                source = takt / extra
+                if source.is_dir():
+                    total_files += copy_tree(source, archive_root / project / label / "_tasks")
+                elif source.is_file():
+                    total_files += copy_tree(takt, archive_root / project / label / "_tasks", only=extra)
+            for run_dir in sorted((takt / "runs").iterdir()):
+                if not run_dir.is_dir():
+                    continue
+                project = project_of(worktree, run_dir.name, by_clone, by_run)
+                home = archive_root / project / worktree_label(worktree)
+                copied = copy_tree(run_dir, home / run_dir.name)
+                if copied:
+                    total_runs += 1
+                    total_files += copied
+                    origin = home / "_origin.json"
+                    if not origin.exists():
+                        origin.write_text(json.dumps(
+                            {"worktree": str(worktree), "first_archived": time.strftime("%Y-%m-%dT%H:%M:%S%z")},
+                            ensure_ascii=False, indent=1) + "\n")
+    if total_files or not quiet:
+        print(f"takt-archive-runs: copied {total_files} files from {total_runs} runs", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
