@@ -240,12 +240,25 @@ fi
 
 # Runs the real takt; after run / watch, also the PR report (its failure does
 # not change takt's exit status).
+#
+# After every takt command (also when it is interrupted), bin/takt-archive-runs
+# copies the run records (.takt/runs/) of every worktree into the archive of
+# the environment: a run's records live inside its worktree and would be lost
+# with it. The real takt is therefore not exec'ed. TAKT_NO_ARCHIVE=1 skips it.
+bin_dir="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+archive_runs() {
+  [[ -n "${TAKT_NO_ARCHIVE:-}" ]] && return 0
+  "$bin_dir/takt-archive-runs" --quiet \
+    || echo "takt wrapper: takt-archive-runs failed (see above); run records were NOT archived" >&2
+}
 run_real() {
-  $post_report || exec "$real" "$@"
+  trap archive_runs EXIT
   local status=0
   "$real" "$@" || status=$?
-  "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/takt-pr-report" "$PWD" \
-    || echo "takt wrapper: takt-pr-report failed (see above); takt itself exited $status" >&2
+  if $post_report; then
+    "$bin_dir/takt-pr-report" "$PWD" \
+      || echo "takt wrapper: takt-pr-report failed (see above); takt itself exited $status" >&2
+  fi
   exit "$status"
 }
 
