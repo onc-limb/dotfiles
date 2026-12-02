@@ -1,0 +1,155 @@
+name: agora-implement
+description: builtin の development-implement-dynamic と同じ実装の実行に、環境の都合で実行できない検証だけが残ったときは再計画を通さずレビューへ渡す道を足したもの。
+
+# Global workflow (dotfiles). install.sh copies it into each TAKT config dir.
+# Edit this file, not the copy.
+#
+# Fork of the builtin `development-implement-dynamic` (TAKT 0.75, ja), called
+# from agora-development-core through its `implementation_workflow` param.
+# Changes:
+# - New return `unverified_only`: the implementation and every check that can
+#   run here are done, and only checks that this environment cannot run are
+#   left. The caller sends it to peer review. In the builtin this case returns
+#   need_replan, and the replan step then only decides "hand it to the
+#   review" (13 of the 15 environment-caused replans in the run records).
+#   The other need_replan cases (the plan is flawed, an external answer is
+#   needed, the conditions conflict) are unchanged.
+# - instructions: `unverifiable-checks` after the implementation instruction:
+#   do not try checks the order hands to a human / CI, stop after one failed
+#   attempt to stand up the environment, still run everything that can run.
+# - The default instructions are the agora-* ones, so that includes resolve
+#   from this layer first and facets/partials/instructions/
+#   post-edit-self-scan.md replaces the builtin partial (TAKT resolves a
+#   facet's includes from the facet's own layer downwards).
+# Step names stay `implement` / `reimplement`: takt/common/targets.yaml routes
+# `reimplement` by step name.
+# When TAKT is upgraded, diff the builtin development-implement-dynamic.yaml
+# against this file.
+
+instructions:
+  unverifiable-checks: ../facets/instructions/agora-unverifiable-checks.md
+subworkflow:
+  callable: true
+  visibility: internal
+  returns:
+    - need_replan
+    - unverified_only
+  params:
+    implementation_pool:
+      type: facet_pool_ref
+      default: coding-facets
+    implementation_companions:
+      type: companion_ref[]
+      default: []
+    development_policy:
+      type: facet_ref[]
+      facet_kind: policy
+      default:
+        - coding
+        - testing
+        - ai-antipattern
+    development_knowledge:
+      type: facet_ref[]
+      facet_kind: knowledge
+      default:
+        - architecture
+        - implementation-semantics
+    implementation_instruction:
+      type: facet_ref
+      facet_kind: instruction
+      default: agora-implement-with-reports
+    reimplementation_instruction:
+      type: facet_ref
+      facet_kind: instruction
+      default: agora-reimplement-with-reports
+    scope_report_format:
+      type: facet_ref
+      facet_kind: report_format
+      default: coder-scope
+facet_pools:
+  coding-facets:
+    uses: coding-facets
+  takt-coding-facets:
+    uses: takt-coding-facets
+initial_step: implement
+steps:
+  - name: implement
+    capabilities:
+      - edit
+    uses: development-core-implement
+    instruction:
+      - $param: implementation_instruction
+      - development-implementation-completion
+      - unverifiable-checks
+    with:
+      development_policy:
+        $param: development_policy
+      development_knowledge:
+        $param: development_knowledge
+      implementation_instruction:
+        $param: implementation_instruction
+      scope_report_format:
+        $param: scope_report_format
+    dynamic_facets:
+      pool:
+        $param: implementation_pool
+    companion:
+      $param: implementation_companions
+    rules:
+      - condition: 今回必要な実装を行い、必須検証も完了した（変更と因果関係がなく、今回の必須条件でもない既存失敗・対象外作業は完了を妨げない。レポートの未完了ラベルだけでは差し戻さない）
+        next: COMPLETE
+      - condition: 今回必要な実装変更がなく、必須検証も完了した（レポート作成のみ。未着手の必須作業がある場合は除く）
+        next: COMPLETE
+      - condition: 採用済み計画は有効で、実装・原因調査・必須検証に不足があり、今回必要な具体的補完作業を現在の計画内で実行できる（同じ制約で失敗した手段は、結果に影響する条件の差分と制約の解消・回避根拠なしに新作業としない。未実行・失敗・未確認という報告だけでは計画変更としない）
+        next: reimplement
+      - condition: 採用済み計画の前提・範囲・方法または検証能力に欠陥があり、計画を変更すれば具体的なプロジェクト内の作業を実行でき、変更しなければ要求を実行・検証できない（未実行・失敗・原因未確定・証拠不足だけでは該当しない。外部操作だけで進める状態は除く）
+        return: need_replan
+      # Only environment-blocked checks are left: skip the replan step.
+      - condition: 今回必要な実装と、この環境で実行できる必須検証はすべて完了し、未解消の実装欠陥・未着手の必須作業・実行可能な新しいプロジェクト内作業がなく、環境制約で実行できない検証（または指示書が人・CI に任せた検証）だけが未確認で残る。試行証跡・制約・未確認の検証を報告に記録した（不可欠な外部の回答待ちや、条件が両立しない場合は該当しない）
+        return: unverified_only
+      - condition: 現行計画で実行できる必須作業も計画変更で可能になる具体的なプロジェクト内作業もなく、不可欠な外部操作・回答が必要、または条件が両立しないと考える根拠がある（利用可能なユーザー入力で進められる場合と、環境制約で実行できない検証だけが残る場合を除く）。試行証跡・制約・未完了義務を保持し、独立レビューへの引継ぎ、続行、停止の判断を計画側へ渡す
+        return: need_replan
+      - condition: ユーザー入力が必要
+        next: implement
+        requires_user_input: true
+        interactive_only: true
+  - name: reimplement
+    capabilities:
+      - edit
+    uses: development-core-implement
+    instruction:
+      - $param: reimplementation_instruction
+      - development-implementation-completion
+      - unverifiable-checks
+    with:
+      development_policy:
+        $param: development_policy
+      development_knowledge:
+        $param: development_knowledge
+      implementation_instruction:
+        $param: reimplementation_instruction
+      scope_report_format:
+        $param: scope_report_format
+    dynamic_facets:
+      pool:
+        $param: implementation_pool
+    companion:
+      $param: implementation_companions
+    rules:
+      - condition: 補完すべき実装・原因調査を行い、必須検証も完了した（変更と因果関係がなく、今回の必須条件でもない既存失敗・対象外作業は完了を妨げない）
+        next: COMPLETE
+      - condition: 今回必要な実装変更がなく、未実行だった必須検証を完了した（レポート作成のみ。未着手の必須作業がある場合は除く）
+        next: COMPLETE
+      - condition: 採用済み計画は有効だが、補完後も実装・原因調査・必須検証に不足があり、今回必要な未試行の作業をプロジェクト内で実行できる（利用可能なユーザー入力で解消できる場合を除く）。試行済みの方式・条件・結果・証跡・制約と、次の作業の実質的な差分を報告し、計画側へ続行判断を渡す
+        return: need_replan
+      - condition: 採用済み計画の前提・範囲・方法または検証能力に欠陥があり、計画を変更すれば具体的なプロジェクト内の作業を実行でき、変更しなければ要求を実行・検証できない（未実行・失敗・原因未確定・証拠不足だけでは該当しない。外部操作だけで進める状態は除く）
+        return: need_replan
+      # Only environment-blocked checks are left: skip the replan step.
+      - condition: 今回必要な実装と、この環境で実行できる必須検証はすべて完了し、未解消の実装欠陥・未着手の必須作業・実行可能な新しいプロジェクト内作業がなく、環境制約で実行できない検証（または指示書が人・CI に任せた検証）だけが未確認で残る。試行証跡・制約・未確認の検証を報告に記録した（不可欠な外部の回答待ちや、条件が両立しない場合は該当しない）
+        return: unverified_only
+      - condition: 現行計画で実行できる必須作業も計画変更で可能になる具体的なプロジェクト内作業もなく、不可欠な外部操作・回答が必要、または条件が両立しないと考える根拠がある（利用可能なユーザー入力で進められる場合と、環境制約で実行できない検証だけが残る場合を除く）。試行証跡・制約・未完了義務を保持し、独立レビューへの引継ぎ、続行、停止の判断を計画側へ渡す
+        return: need_replan
+      - condition: ユーザー入力が必要
+        next: reimplement
+        requires_user_input: true
+        interactive_only: true

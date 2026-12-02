@@ -112,6 +112,7 @@ class AdjudicationSkip(unittest.TestCase):
             [
                 {"$param": "final_gate_instruction"},
                 "final-gate-direct",
+                "delegated-checks",
                 "review-remediation-problem-tracking",
                 "final-report",
             ],
@@ -128,7 +129,12 @@ class AdjudicationSkip(unittest.TestCase):
         gate = next(s for s in workflow["steps"] if s["name"] == "final-gate")
         self.assertEqual(
             gate["instruction"],
-            [{"$param": "final_gate_instruction"}, "review-remediation-problem-tracking", "final-report"],
+            [
+                {"$param": "final_gate_instruction"},
+                "delegated-checks",
+                "review-remediation-problem-tracking",
+                "final-report",
+            ],
         )
         direct = next(s for s in workflow["steps"] if s["name"] == "final-gate-direct")
         self.assertEqual(direct["instruction"][-1], "final-report")
@@ -144,12 +150,119 @@ class Callers(unittest.TestCase):
         for call in core_calls:
             self.assertIn("agora-review-scope", call["args"]["review_policy_additions"], call["name"])
             self.assertIn("agora-fix-verification-scope", call["args"]["verification_policy"], call["name"])
+            # The forks and instructions of FewerReworks.
+            self.assertEqual(call["args"]["implementation_workflow"], "./agora-implement.yaml", call["name"])
+            self.assertEqual(call["args"]["plan_instruction"], "agora-plan", call["name"])
+            self.assertEqual(call["args"]["plan_report_format"], "agora-plan", call["name"])
+            self.assertEqual(call["args"]["testing_instruction"], "agora-write-tests-first", call["name"])
 
     def test_agora_default(self):
         self.check(load("agora-default"))
 
     def test_agora_design_flow(self):
         self.check(load("agora-design-flow"))
+
+
+BUILTIN_FACETS = "builtins/ja/facets"
+WIRING_TEST = "releaseVerificationWiring"
+
+
+@unittest.skipUnless(installed_takt() and shutil.which("node"), "TAKT or node not installed")
+class FewerReworks(unittest.TestCase):
+    """The changes that came out of the run records (2026-11): no command for a
+    test that only exists in TAKT's own repo, no replan when only
+    environment-blocked checks are left, and the plan / test-design additions.
+
+    The instructions are read as TAKT resolves them, through the facets of the
+    installed config dir (a link to takt/common/facets)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.implement = load("agora-implement")
+        cls.core = load("agora-development-core")
+        cls.review = load("agora-peer-review")
+        result = subprocess.run(
+            ["node", str(Path(__file__).with_name("dump-workflow.mjs")), str(installed_takt()),
+             str(Path(__file__).with_name("fixtures") / "facet-probe.yaml")],
+            capture_output=True, text=True, check=True,
+        )
+        cls.probe = json.loads(result.stdout)
+
+    def test_builtin_self_scan_still_names_takts_own_test(self):
+        # The reason the partial is replaced. When this fails after a TAKT
+        # upgrade, the replacement may no longer be needed: re-diff it.
+        builtin = installed_takt() / BUILTIN_FACETS / "partials" / "instructions" / "post-edit-self-scan.md"
+        self.assertIn(WIRING_TEST, builtin.read_text())
+
+    def test_implement_and_fix_use_the_replaced_self_scan(self):
+        steps = [step(self.implement, "implement"), step(self.implement, "reimplement"),
+                 step(self.probe, "fix"), step(self.probe, "fix-retry")]
+        for s in steps:
+            self.assertNotIn(WIRING_TEST, s["instruction"], s["name"])
+            self.assertIn("重複と既存の再利用の走査", s["instruction"], s["name"])
+            self.assertNotIn("{{include", s["instruction"], s["name"])
+            self.assertNotIn("{extends", s["instruction"], s["name"])
+
+    def test_core_passes_the_wrapped_implement_instructions(self):
+        # The core hands these to the implement workflow as args, which override
+        # that workflow's defaults. With the builtin names here, real runs used
+        # the builtin self scan (found in the run records of 2026-12-01/02).
+        params = yaml.safe_load((TAKT_DIR / "common" / "workflows" / "agora-development-core.yaml").read_text())["subworkflow"]["params"]
+        self.assertEqual(params["implementation_instruction"]["default"], "agora-implement-with-reports")
+        self.assertEqual(params["reimplementation_instruction"]["default"], "agora-reimplement-with-reports")
+        for caller in ("agora-default.yaml", "agora-design-flow.yaml"):
+            text = (TAKT_DIR / "common" / "workflows" / caller).read_text()
+            self.assertNotIn("implementation_instruction:", text, caller)
+
+    def test_shadowed_fix_instructions_are_verbatim_copies(self):
+        # apply-fix-plan / apply-fix-verification are named inside the builtin
+        # remediation workflow, so they are shadowed by name. The copies only
+        # move the facet to this layer (so its includes resolve here first);
+        # they must not drift from the builtin.
+        for name in ("apply-fix-plan.md", "apply-fix-verification.md"):
+            builtin = installed_takt() / BUILTIN_FACETS / "instructions" / name
+            ours = TAKT_DIR / "common" / "facets" / "instructions" / name
+            self.assertEqual(ours.read_text(), builtin.read_text(), name)
+
+    def test_only_unverifiable_checks_left_skips_the_replan(self):
+        for name in ("implement", "reimplement"):
+            s = step(self.implement, name)
+            self.assertEqual(s["returns"].count("unverified_only"), 1, name)
+            # It is asked before the general "hand it to the planner" rule.
+            self.assertLess(s["returns"].index("unverified_only"), len(s["returns"]) - 2, name)
+            self.assertIn("この環境で実行できない検証の扱い", s["instruction"], name)
+        # COMPLETE / need_replan / unverified_only / ABORT
+        self.assertEqual(step(self.core, "implement")["next"], ["peer-review", "replan", "peer-review", "replan"])
+        self.assertEqual(step(self.core, "implement")["call"], "./agora-implement.yaml")
+
+    def test_reimplement_keeps_its_step_name(self):
+        # targets.yaml routes the retry model by this step name.
+        targets = yaml.safe_load((TAKT_DIR / "common" / "targets.yaml").read_text())["steps"]
+        self.assertIn("reimplement", targets)
+        self.assertEqual([s["name"] for s in self.implement["steps"]], ["implement", "reimplement"])
+
+    def test_final_gates_do_not_block_on_checks_the_order_delegates(self):
+        for name in ("final-gate", "final-gate-direct"):
+            text = step(self.review, name)["instruction"]
+            self.assertIn("指示書が run の外に任せた確認の扱い", text, name)
+            # The builtin handling stays for checks the order says nothing about.
+            self.assertIn("外部確認待ち", text, name)
+
+    def test_plan_has_the_sections_that_get_dropped(self):
+        plan = step(self.probe, "plan")
+        self.assertIn("落としやすい項目", plan["instruction"])
+        for heading in ("指示書の決まりの守り方", "消す・変えるものの参照元", "範囲外の問題と設計判断の扱い",
+                        "受け入れの確かめ方", "テストの作成が使う既存の資産"):
+            self.assertIn(heading, plan["reportFormats"], heading)
+        # Still the builtin scenario-based plan underneath.
+        self.assertIn("完了契約", plan["reportFormats"])
+        self.assertIn("要求シナリオ", plan["reportFormats"])
+        self.assertNotIn("{{include", plan["reportFormats"])
+
+    def test_test_design_reuses_the_plans_research(self):
+        text = step(self.probe, "write_tests")["instruction"]
+        self.assertIn("計画の調査をやり直さない", text)
+        self.assertIn("プロダクションコードは作成・変更しないでください", text)
 
 
 if __name__ == "__main__":

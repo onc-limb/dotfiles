@@ -1,0 +1,45 @@
+name: facet-probe
+description: Test fixture. Steps that use the instructions and report formats the agora workflows pass by name, so that test_workflows.py can read the text TAKT resolves for them.
+initial_step: plan
+facet_pools:
+  coding-facets:
+    uses: coding-facets
+steps:
+  - name: plan
+    uses: development-core-plan
+    with:
+      plan_policy: [design-planning]
+      plan_knowledge: [architecture]
+      plan_instruction: agora-plan
+      plan_report_format: agora-plan
+    rules:
+      - condition: done
+        next: write_tests
+  - name: write_tests
+    uses: development-core-write-tests
+    with:
+      testing_policy: [coding, testing]
+      testing_knowledge: [architecture]
+      testing_instruction: agora-write-tests-first
+      testing_report_format: scenario-based-test-report
+    rules:
+      - condition: done
+        next: fix
+  - name: fix
+    uses: peer-review-fix
+    with:
+      fix_policy: [coding, testing]
+      fix_knowledge: [architecture]
+      fix_instruction: apply-fix-plan
+    rules:
+      - condition: done
+        next: fix-retry
+  - name: fix-retry
+    uses: peer-review-fix
+    with:
+      fix_policy: [coding, testing]
+      fix_knowledge: [architecture]
+      fix_instruction: apply-fix-verification
+    rules:
+      - condition: done
+        next: COMPLETE

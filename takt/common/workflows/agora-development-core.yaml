@@ -28,6 +28,10 @@ all_steps:
 # - New param verification_policy, passed to peer review's fix verification
 #   (the builtin passes review_policy there), so that the caller can limit
 #   fix verification to the finding's acceptance criteria.
+# - implementation_workflow defaults to agora-implement, which can return
+#   `unverified_only` (only checks this environment cannot run are left):
+#   implement -> peer-review without the replan step. A workflow passed in
+#   that never returns it (the builtin ones) just never takes that rule.
 # When TAKT is upgraded, diff the builtin development-core.yaml against this
 # file.
 
@@ -48,7 +52,7 @@ subworkflow:
       default: coding-facets
     implementation_workflow:
       type: workflow_ref
-      default: development-implement
+      default: ./agora-implement.yaml
     remediation_workflow:
       type: workflow_ref
       default: development-remediation
@@ -121,11 +125,13 @@ subworkflow:
     implementation_instruction:
       type: facet_ref
       facet_kind: instruction
-      default: development-implement-with-reports
+      # Not the builtin name: this arg overrides agora-implement's own default,
+      # and only a facet in this layer picks up our post-edit-self-scan partial.
+      default: agora-implement-with-reports
     reimplementation_instruction:
       type: facet_ref
       facet_kind: instruction
-      default: development-reimplement-with-reports
+      default: agora-reimplement-with-reports
     scope_report_format:
       type: facet_ref
       facet_kind: report_format
@@ -409,6 +415,9 @@ steps:
         next: peer-review
       - condition: need_replan
         next: replan
+      # agora-implement: only checks this environment cannot run are left.
+      - condition: unverified_only
+        next: peer-review
       - condition: ABORT
         next: replan
 

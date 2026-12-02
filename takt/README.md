@@ -76,8 +76,8 @@ TAKT_BILLING=codex takt list
 
 ## ワークフロー（共通）
 
-`agora-default`・`agora-design-flow` は、組み込みの `development-core`・`peer-review` を写して手を加えた
-`agora-development-core`・`agora-peer-review` を呼ぶ（TAKT を上げたら組み込みとの差分を見る）。
+`agora-default`・`agora-design-flow` は、組み込みの `development-core`・`peer-review`・`development-implement-dynamic` を写して手を加えた
+`agora-development-core`・`agora-peer-review`・`agora-implement` を呼ぶ（TAKT を上げたら組み込みとの差分を見る）。
 
 - **計画の見直し**: 計画の後に `plan-review`（判断役のモデル）が 5 項目を確かめる。
   - 確かめる 5 項目:
@@ -101,11 +101,36 @@ TAKT_BILLING=codex takt list
 - **範囲の関門**:
   - 裁定とレビュー（`agora-review-scope`）: 前からある問題や範囲外の改善は、今回は直さず後続の課題として記録する。
   - 修正の確認（`agora-fix-verification-scope`）: 裁定が決めた受け入れ条件だけで判定する。
+- **手戻りを減らす変更**（2026-11 の実行記録 63 件の分析から。確かめるテストは `test_workflows.py` の `FewerReworks`）:
+  - **自己点検の差し替え**: 組み込みの自己点検（`post-edit-self-scan`）は、TAKT 本体にしか無いテストの実行を求める。
+    `facets/partials/instructions/post-edit-self-scan.md` に、その一文を外して「重複と既存の再利用の走査」を足した版を置く。
+    - TAKT は、指示が取り込む部品（`{{include:...}}`）を、その指示がある層から下へ探す。組み込みの指示のままでは、こちらの部品は使われない。
+    - 実装の指示は、こちらの層に置いた `agora-implement-with-reports`・`agora-reimplement-with-reports`（中身は組み込みを `{extends:...}` で継ぐ 1 行）にする。
+    - 修正の指示（`apply-fix-plan`・`apply-fix-verification`）は、組み込みの修正のワークフローが名前で呼ぶため、同じ名前の写しを置いて上書きする。
+      写しは組み込みと 1 文字も変えない（テストが比べる）。TAKT を上げてテストが落ちたら、写し直す。
+  - **環境で実行できない検証だけが残ったら、再計画を通さない**: `agora-implement` は、実装と実行できる検証が終わり、
+    環境の都合で実行できない検証だけが残ったとき `unverified_only` を返し、`agora-development-core` はそのままレビューへ進める。
+    - 組み込みでは再計画へ回り、再計画が「そのままレビューへ」と決めるだけだった。
+    - 実装役には、指示書が人・CI に任せた検証を試さないこと、環境づくりは 1 回試して止めること、実行できる検証は省かないことを伝える（`agora-unverifiable-checks`）。
+    - 計画の不備、外部の回答待ち、条件が両立しない場合は、これまでどおり再計画へ回る。
+  - **指示書が run の外に任せた確認で止めない**: 最後の確認（`final-gate`・`final-gate-direct`）は、指示書が「人が確かめる」「CI で確かめる」
+    とした確認が済んでいないことを BLOCKED の理由にせず、`summary.md` の「人が確かめること」に書く（`agora-final-gate-delegated-checks`）。
+    指示書に扱いが無い確認は、組み込みのとおり BLOCKED のまま。
+  - **計画に落としやすい項目の節を足す**: 計画の指示と書式（`agora-plan`）は、組み込みのシナリオつきの計画に 5 つの節を足す。
+    指示書の決まりの守り方、消す・変えるものの参照元、範囲外の問題と設計判断の扱い、受け入れの確かめ方、テストの作成が使う既存の資産。
+  - **テストの作成が計画の調査をやり直さない**: テストの作成の指示（`agora-write-tests-first`）は、計画が `file:line` で示した事実を調査の結果として使わせる。
 - **最終レポートを PR の本文へ**: TAKT 0.75 は、自分で作る PR の本文に「完了した」という決まった一文しか書かない。
   - 最後の確認（`final-gate`・`final-gate-direct`）に指示（`agora-final-report`）を足し、`summary.md` の末尾に、指示書の「最終レポートに書くこと」を項目ごとに書かせる。
   - wrapper は `takt run`・`takt watch` の後に `bin/takt-pr-report` を動かし、完了した task の最新の `summary.md` を、開いている PR の本文に足す。
     目印（`<!-- takt:final-report -->`）があれば何もしない。ローカルのパスは書かない。
   - wrapper を通らずに終わった run は、手で `takt-pr-report <プロジェクト>`（`--dry-run` で中身だけ見る）。
+
+### 反映したら記録する
+
+ワークフローや facets を変えて置き場に効かせたら、[`CHANGELOG.md`](CHANGELOG.md) に、効いた時刻（JST と run 名の UTC）・
+変えたこと・run の記録で見分ける目印を 1 件足す。反映の前後で run を比べるための記録になる。
+反映後の最初の run では、`workflow-bundle` に目印があることを確かめる（読み込みのテストだけでは、
+呼び出し元が渡す引数で指示が差し替わる場合を見落とす）。
 
 ## テスト
 
@@ -116,4 +141,5 @@ python3 -m unittest discover -s takt/tests -p 'test_*.py'
 
 `test_build_runtime.py` は、TAKT が入っていれば TAKT 自身の検証（`tests/validate-runtime.mjs`）でも生成物を確かめる。
 `test_pr_report.py` は、偽の `gh` で `takt-pr-report` の書き込み先・一度だけ・パスを消すことを確かめる。
-`test_workflows.py` は、共通のワークフローを TAKT のローダーで読み、見直しの行き先・昇格・周回の上限の形を確かめる。
+`test_workflows.py` は、共通のワークフローを TAKT のローダーで読み、見直しの行き先・昇格・周回の上限の形と、
+差し替えた指示が解決後の本文に効いていること（`tests/fixtures/facet-probe.yaml`）を確かめる。置き場の `facets/` のリンクを通して読むので、`install.sh` の後に動かす。

@@ -1,5 +1,5 @@
-// Loads a workflow file with TAKT's own loader and prints its steps, rules and
-// loop monitors as JSON, for takt/tests/test_workflows.py.
+// Loads a workflow file with TAKT's own loader and prints its steps, rules,
+// resolved instructions and loop monitors as JSON, for takt/tests/test_workflows.py.
 //
 //   node dump-workflow.mjs <takt package dir> <workflow.yaml>
 const [pkg, file] = process.argv.slice(2);
@@ -18,6 +18,10 @@ const out = {
     args: step.args ?? null,
     promotion: step.promotion ?? null,
     next: (step.rules ?? []).map((rule) => rule.next ?? null),
+    returns: (step.rules ?? []).map((rule) => rule.returnValue ?? null),
+    // The text TAKT resolved (extends and includes expanded).
+    instruction: typeof step.instruction === 'string' ? step.instruction : null,
+    reportFormats: JSON.stringify(step.outputContracts ?? null),
   })),
   loopMonitors: (workflow.loopMonitors ?? []).map((monitor) => ({
     cycle: monitor.cycle,
