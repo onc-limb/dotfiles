@@ -22,6 +22,10 @@ all_steps:
 #   rounds still go through adjudication, which records that the earlier
 #   findings are closed. Do not move the final gate off the judge model: on
 #   the skipped path it is the only judge-model check of the requirements.
+# - instructions: `delegated-checks` on both final gates: a check the order
+#   hands to a human / CI is not a reason for BLOCKED; it is listed in
+#   summary.md under "人が確かめること". Checks the order says nothing about
+#   keep the builtin handling.
 # The scope gate on adjudication and on fix verification is passed in as
 # policies (review_policy_additions / verification_policy) by the caller.
 # When TAKT is upgraded, diff the builtin peer-review.yaml against this file.
@@ -30,6 +34,7 @@ instructions:
   loop-cap: ../facets/instructions/agora-loop-cap.md
   final-gate-direct: ../facets/instructions/agora-final-gate-direct.md
   final-report: ../facets/instructions/agora-final-report.md
+  delegated-checks: ../facets/instructions/agora-final-gate-delegated-checks.md
 
 subworkflow:
   callable: true
@@ -275,6 +280,7 @@ steps:
     instruction:
       - $param: final_gate_instruction
       - final-gate-direct
+      - delegated-checks
       - review-remediation-problem-tracking
       - final-report
     rules:
@@ -297,6 +303,7 @@ steps:
     # at the end of summary.md; bin/takt-pr-report copies it into the PR).
     instruction:
       - $param: final_gate_instruction
+      - delegated-checks
       - review-remediation-problem-tracking
       - final-report
     rules:
