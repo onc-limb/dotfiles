@@ -10,7 +10,7 @@ TAKT は仕事用とプライベート用で、グローバル設定の置き場
 | 置き場 | 使われるとき | 支払い |
 |---|---|---|
 | `~/.takt-work` | wrapper（`bin/takt`）が仕事用と判定したとき | Claude のサブスクリプション + Codex のサブスクリプション |
-| `~/.takt-private` | wrapper がプライベート用と判定したとき | Claude API（`billing=api`）。クレジットが切れたら Claude のサブスクリプション + OpenCode Go（`billing=subscription`）、OpenCode Go も上限なら Claude + Codex のサブスクリプション（`billing=codex`） |
+| `~/.takt-private` | wrapper がプライベート用と判定したとき | 4 段で切り替える: Claude API（`api`）→ Codex + 実装だけ OpenCode Go（`opencode`）→ 全部 Codex（`codex`）→ 全部 Claude のサブスクリプション（`claude`）。下の「プライベートの支払いの段」 |
 | `~/.takt` | wrapper を通らない起動（実行ファイルを直接呼んだとき） | 仕事用の設定の**コピー**（ここへの書き込みは dotfiles に戻らない） |
 
 `install.sh` が 3 つの置き場に、`config.yaml`・`runtime.yaml`（生成）・`facets/`（リンク）・`workflows/`（コピー）を作る。
@@ -46,32 +46,45 @@ OpenCode の CLI を `/usr/bin/false` に向けてから起動する。
 git の対象外に置く（仕事用のリポジトリには置かない）。
 
 ```
-billing=api             # api（Claude API。既定）| subscription（クレジット切れ用の組）| codex（OpenCode Go も上限のときの組）
-anthropic_profile=takt  # billing=api で使う `ant auth login --profile <name>` のプロファイル
+anthropic_profile=takt  # 段 api で使う `ant auth login --profile <name>` のプロファイル
+billing=<段>            # 任意。このプロジェクトだけ段を固定したいとき
 ```
 
-クレジットが切れて止まった run は、サブスクリプションの組で再開する:
+### プライベートの支払いの段（2026-12-04）
+
+Claude のサブスクリプションは仕事用と共有なので、プライベートでは最後に使う。
+
+| 段 | 動くもの | 次の段へ |
+|---|---|---|
+| `api` | 全部 Claude API | クレジット切れ（`Credit balance is too low`）で run が止まる。TAKT はこれを使用上限と見なさないので、wrapper が `takt run`・`takt watch` の後に見つけ、共通の段を `opencode` にして再開の手順を出す |
+| `opencode` | 全部 Codex（計画・判定・テスト設計・設計のレビューは `gpt-6.2-astra`、レビュー・その他は `gpt-6.2-sol`）。実装・やり直しだけ OpenCode Go | OpenCode Go の上限は TAKT が見分けるので、`rate_limit_fallback` がその工程を Codex に移す。後の run は `takt billing codex` |
+| `codex` | 全部 Codex（実装は仕事用と同じモデル） | Codex の上限で、その工程を Claude のサブスクリプション（Sonnet）に移す。後の run は `takt billing claude` |
+| `claude` | 全部 Claude のサブスクリプション | — |
+
+- 段は、`TAKT_BILLING`（1 回だけ）→ `private.conf` の `billing=`（プロジェクトの固定）→ 共通の状態 `~/.takt-private/billing` → `api` の順に、最初に見つかったものを使う。
+- API のクレジットはアカウント単位なので、ふだんは共通の状態で切り替える:
 
 ```bash
-TAKT_BILLING=subscription takt list   # retry →「Resume failed position」
+takt billing            # 今の共通の段を見る
+takt billing opencode   # 段を変える（api | opencode | codex | claude）
 ```
 
-OpenCode Go の使用上限（5 時間・週）で実装が止まったら、実装だけ Codex のサブスクリプションに替えて再開する:
-
-```bash
-TAKT_BILLING=codex takt list
-```
+- `api` 以外の段では Anthropic の API のプロファイルと API キー（OpenAI・Codex のものも）を消して起動する。代わりの Claude はサブスクリプションで動く。
+- 止まった run は `takt list`（retry →「Resume failed position」）で、今の段のまま再開する。
+- 旧 `billing=subscription` は止まる（`opencode` に読み替える）。
 
 ## モデルの割当
 
 - `common/targets.yaml`: どのステップ・persona にどの役割を当てるか（共通の表）。
   - 振り分けだけをする内部の役（`internal_agents.selector`。どのレビューを動かすかなどを選ぶ）は `router`（Haiku）。
-  - 最後の確認（`final-gate`・`final-gate-direct`）・設計のレビュー・裁定・計画・テスト設計は Opus。
+  - 最後の確認（`final-gate`・`final-gate-direct`）・裁定・計画・テスト設計は Opus（段 `api` と仕事用）。設計のレビューは、レビュー役の上位のモデル（`reviewer-top`）。
     最後の確認を Sonnet に下げない（裁定を省いた回は、ここが要件を Opus で確かめる唯一のステップになる）。
   - 判定のフェーズ（結果をルールに当てはめる Phase 3）は、TAKT 0.75 ではステップと同じモデルで動き、別のモデルにできない。
-- `work/profiles.yaml`・`private/profiles.yaml`: 役割に当てるモデル。プライベートの `assignments.credit-out` は、
-  仕事用で Codex が受け持つ役割（`implementer`・`implementer-retry`）だけを OpenCode Go に替える。
-  `assignments.go-out` は、同じ役割を仕事用と同じ Codex のモデルに替える。実装の順は Claude API → OpenCode Go → Codex。
+- `work/profiles.yaml`・`private/profiles.yaml`: 役割に当てるモデル。
+  - 仕事用（2026-12-04）: 計画・計画の見直し・裁定・テスト設計・最後の確認は Claude（Opus）。実装とレビュー（`reviewer`・設計のレビューは `reviewer-top`）は Codex。
+    レビューは run の Claude の使用量の約 3 割、実装は約 16%（全工程 Claude の run 17 本の集計）だったので、レビューを移す方が Claude のサブスクリプションを節約できる。
+  - プライベート: `roles` が段 `api`、`assignments.opencode`・`assignments.codex` がその名前の段。段 `claude` は `roles` を API のプロファイル無しで使う。
+- レビュー役は persona で振り分ける（`ai-antipattern-reviewer`・`coding-reviewer` など。修正の確認役 `fix-verifier` も `coding-reviewer`）。
 - `build-runtime.py` が 2 つを合わせて `runtime.yaml` を作る。仕事用は `--deny opencode --deny openrouter` 付きで作る。
 
 ## ワークフロー（共通）

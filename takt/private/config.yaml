@@ -16,8 +16,21 @@ observability:
 
 codex_cli_path: /opt/homebrew/bin/codex
 
-# No rate_limit_fallback on purpose: the chain is one list for every step, so a
-# fallback to opencode would also move planning and adjudication there when the
-# API credits run out. Instead the run stops; resume it on the subscription with
-#   TAKT_BILLING=subscription takt list   (retry -> "Resume failed position")
-# which selects the credit-out assignment of runtime.yaml.
+# When a step hits a usage limit TAKT recognises (OpenCode Go, the Codex
+# subscription, Claude rate limits), rerun it on the next provider in a fresh
+# session instead of stopping. TAKT picks the first entry that is neither the
+# step's current provider+model nor one already tried for that step:
+# - OpenCode Go (tier opencode) -> Codex gpt-6.2-sol
+# - Codex (tier codex)          -> Claude Sonnet, on the subscription (every
+#                                  tier but api drops the API profile)
+# - Claude (tier api)           -> Codex gpt-6.2-sol
+# API credit-out ("Credit balance is too low") is not a rate limit for TAKT:
+# the run stops, and the wrapper switches the shared tier to opencode (see
+# takt/private/profiles.yaml). Entries take provider and model only; a Codex
+# fallback runs at the effort in ~/.codex/config.toml.
+rate_limit_fallback:
+  switch_chain:
+    - provider: codex
+      model: gpt-6.2-sol
+    - provider: claude-sdk
+      model: sonnet

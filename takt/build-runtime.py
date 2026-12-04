@@ -20,6 +20,7 @@ API-key options. install.sh uses it for the work environment.
 from __future__ import annotations
 
 import argparse
+import copy
 import sys
 from pathlib import Path
 
@@ -105,7 +106,9 @@ def build(env: str, deny: list[str], root: Path = HERE) -> str:
     if missing:
         raise BuildError(f"{env}/profiles.yaml: roles not defined: {', '.join(missing)}")
 
-    profiles = {name: dict(spec) for name, spec in roles.items()}
+    # deepcopy: profiles.yaml may share a spec through YAML anchors, and a shared
+    # dict would be dumped as an anchor/alias pair in runtime.yaml.
+    profiles = {name: copy.deepcopy(spec) for name, spec in roles.items()}
     defaults, section_targets = build_section(targets, lambda r: r)
     provider: dict = {"profiles": profiles, "defaults": defaults, "targets": section_targets}
 
@@ -117,7 +120,7 @@ def build(env: str, deny: list[str], root: Path = HERE) -> str:
         if unknown:
             raise BuildError(f"{env}/profiles.yaml: assignment {assignment!r} overrides unknown roles: {', '.join(unknown)}")
         for role, spec in overrides.items():
-            profiles[f"{role}@{assignment}"] = dict(spec)
+            profiles[f"{role}@{assignment}"] = copy.deepcopy(spec)
 
         def rename(role, overrides=overrides, assignment=assignment):
             return f"{role}@{assignment}" if role in overrides else role

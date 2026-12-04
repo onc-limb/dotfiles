@@ -4,6 +4,11 @@
 # Work runs only on the Claude subscription and the Codex (ChatGPT)
 # subscription. Never add opencode, openrouter, base_url or API keys here:
 # build-runtime.py --deny and the takt wrapper refuse them.
+#
+# Split (2026-12-04): Claude (Opus) plans, judges and runs the final gate;
+# Codex implements and reviews. Reviews were about 30% of a run's Claude usage
+# and implementation about 16% (2026-12-04, 17 all-Claude runs), so moving the
+# reviewers saves the Claude subscription more than moving implementation did.
 roles:
   planner:
     provider: claude-sdk
@@ -27,6 +32,16 @@ roles:
     options:
       reasoning_effort: high
   implementer-retry:
+    provider: codex
+    model: gpt-6.2-astra
+    options:
+      reasoning_effort: high
+  reviewer:
+    provider: codex
+    model: gpt-6.2-sol
+    options:
+      reasoning_effort: high
+  reviewer-top:
     provider: codex
     model: gpt-6.2-astra
     options:

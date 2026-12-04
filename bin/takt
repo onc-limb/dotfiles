@@ -10,9 +10,10 @@
 #
 #   work     TAKT_CONFIG_DIR=~/.takt-work. Claude subscription + Codex
 #            subscription only.
-#   private  TAKT_CONFIG_DIR=~/.takt-private. Claude API (or, after the credits
-#            run out, the Claude subscription + OpenCode Go; after OpenCode Go
-#            hits its limit, the Claude subscription + Codex subscription).
+#   private  TAKT_CONFIG_DIR=~/.takt-private. Four billing tiers, used in
+#            order as allowances run out: api (Claude API) -> opencode (Codex,
+#            OpenCode Go implements) -> codex (Codex) -> claude (Claude
+#            subscription). See takt/private/profiles.yaml.
 #
 # Private is used only when BOTH hold:
 #   - the project (git top level, symlinks resolved) is under
@@ -34,13 +35,19 @@
 # lookup points at an empty directory and the OpenCode CLI at /usr/bin/false.
 #
 # .takt/private.conf (KEY=VALUE, git-ignored; never put one in a work repo):
-#   billing=api             # api (Claude API, default) | subscription (credit-out:
-#                           # OpenCode Go implements) | codex (go-out: OpenCode Go
-#                           # is at its limit too, Codex implements)
 #   anthropic_profile=takt  # `ant auth login --profile <name>` used for billing=api
-# TAKT_BILLING=subscription overrides billing for one command, e.g. to resume a
-# run that stopped on credits:  TAKT_BILLING=subscription takt list  (retry ->
-# "Resume failed position").
+#   billing=<tier>          # optional: pin this project to a tier
+#
+# The tier (api | opencode | codex | claude) is, first match wins:
+#   TAKT_BILLING (one command) > billing= in private.conf (pin) >
+#   ~/.takt-private/billing (shared state) > api.
+# The API credits belong to the account, so the shared state is the normal
+# switch:  takt billing            # show the shared tier
+#          takt billing opencode   # set it (api | opencode | codex | claude)
+# After `takt run` / `takt watch` on tier api, a task that failed with "Credit
+# balance is too low" moves the shared tier to opencode (TAKT does not treat
+# credit-out as a rate limit, so it cannot fall back by itself). Resume the
+# stopped task with `takt list` (retry -> "Resume failed position").
 #
 # Started without this wrapper (the real binary by path), TAKT uses ~/.takt,
 # which install.sh fills from the work settings.
@@ -71,6 +78,23 @@ canon() { if [[ -e "$1" ]]; then realpath "$1"; else printf '%s\n' "$1"; fi; }
 under() { [[ "$1" == "$2" || "$1" == "$2"/* ]]; }
 # Print the first non-comment line of $1 that matches the ERE $2, with its number.
 first_hit() { sed 's/#.*//' "$1" | grep -nEi "$2" | head -1 || true; }
+
+# --- `takt billing`: the shared private billing tier ----------------------
+# Handled here: the real takt has no `billing` command.
+billing_state="$HOME/.takt-private/billing"
+valid_tier() { case "$1" in api | opencode | codex | claude) return 0 ;; *) return 1 ;; esac; }
+read_state() { tr -d '[:space:]' < "$billing_state"; }
+if [[ "${1:-}" == billing ]]; then
+  if [[ $# -eq 1 ]]; then
+    if [[ -s "$billing_state" ]]; then read_state; echo; else echo api; fi
+    exit 0
+  fi
+  [[ $# -eq 2 ]] && valid_tier "$2" || die "usage: takt billing [api|opencode|codex|claude]"
+  mkdir -p "$(dirname "$billing_state")"
+  printf '%s\n' "$2" > "$billing_state"
+  echo "takt wrapper: private billing tier is now $2 ($billing_state)" >&2
+  exit 0
+fi
 
 self="$(realpath "$0")"
 real=""
@@ -189,7 +213,7 @@ else
     [[ -f "$dir/.takt/auth.conf" ]] \
       && die "$dir/.takt/auth.conf is replaced by .takt/private.conf (anthropic_profile=...). Remove auth.conf."
   done
-  billing=api
+  billing=""
   anthropic_profile=takt
   while IFS='=' read -r key value || [[ -n "$key" ]]; do
     key="${key//[[:space:]]/}"
@@ -202,7 +226,18 @@ else
       *) die "unknown key '$key' in $private_conf" ;;
     esac
   done < "$private_conf"
-  billing="${TAKT_BILLING:-$billing}"
+  if [[ -n "${TAKT_BILLING:-}" ]]; then
+    billing="$TAKT_BILLING"
+    billing_from=TAKT_BILLING
+  elif [[ -n "$billing" ]]; then
+    billing_from="$private_conf"
+  elif [[ -s "$billing_state" ]]; then
+    billing="$(read_state)"
+    billing_from="$billing_state"
+  else
+    billing=api
+    billing_from=default
+  fi
 
   export TAKT_CONFIG_DIR="$private_dir"
   # TAKT's opencode runtime talks the v2 protocol by default and refuses a 1.x
@@ -215,24 +250,33 @@ else
     export TAKT_OPENCODE_VERSION="${TAKT_OPENCODE_VERSION:-v2}"
     export TAKT_OPENCODE_PATH="$opencode_v2"
   fi
+  drop_paid_keys() {
+    unset ANTHROPIC_PROFILE ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN TAKT_ANTHROPIC_API_KEY \
+      OPENAI_API_KEY CODEX_API_KEY
+  }
   case "$billing" in
     api)
       [[ -n "$anthropic_profile" ]] || die "anthropic_profile is empty in $private_conf"
       export ANTHROPIC_PROFILE="$anthropic_profile"
-      echo "takt wrapper: private environment ($private_dir; Claude API, ANTHROPIC_PROFILE=$anthropic_profile)" >&2
+      echo "takt wrapper: private environment ($private_dir; tier api: Claude API, ANTHROPIC_PROFILE=$anthropic_profile; from $billing_from)" >&2
       ;;
-    subscription)
-      unset ANTHROPIC_PROFILE ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN TAKT_ANTHROPIC_API_KEY
-      set -- --runtime-assignment credit-out "$@"
-      echo "takt wrapper: private environment ($private_dir; credit-out: Claude subscription + OpenCode Go)" >&2
+    opencode)
+      drop_paid_keys
+      set -- --runtime-assignment opencode "$@"
+      echo "takt wrapper: private environment ($private_dir; tier opencode: Codex, OpenCode Go implements; from $billing_from)" >&2
       ;;
     codex)
-      unset ANTHROPIC_PROFILE ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN TAKT_ANTHROPIC_API_KEY \
-        OPENAI_API_KEY CODEX_API_KEY
-      set -- --runtime-assignment go-out "$@"
-      echo "takt wrapper: private environment ($private_dir; go-out: Claude subscription + Codex subscription)" >&2
+      drop_paid_keys
+      set -- --runtime-assignment codex "$@"
+      echo "takt wrapper: private environment ($private_dir; tier codex: Codex subscription; from $billing_from)" >&2
       ;;
-    *) die "billing must be api, subscription or codex, got '$billing' ($private_conf / TAKT_BILLING)" ;;
+    claude)
+      drop_paid_keys
+      echo "takt wrapper: private environment ($private_dir; tier claude: Claude subscription; from $billing_from)" >&2
+      ;;
+    subscription)
+      die "billing=subscription was replaced on 2026-12-04 by the tiers api | opencode | codex | claude ($billing_from). See takt/private/profiles.yaml." ;;
+    *) die "billing must be api, opencode, codex or claude, got '$billing' ($billing_from)" ;;
   esac
 fi
 
@@ -251,10 +295,35 @@ archive_runs() {
   "$bin_dir/takt-archive-runs" --quiet \
     || echo "takt wrapper: takt-archive-runs failed (see above); run records were NOT archived" >&2
 }
+# True when a task of this project failed with the Claude API credit-out
+# message after $1 (UTC, ISO 8601). Reads .takt/tasks.yaml without a YAML
+# library: each task is a block that starts with "  - ".
+credit_out_since() {
+  local tasks="$main_checkout/.takt/tasks.yaml"
+  [[ -f "$tasks" ]] || return 1
+  python3 - "$tasks" "$1" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+for block in re.split(r"(?m)^  - ", text)[1:]:
+    done = re.search(r"(?m)^\s+completed_at:\s*'?([0-9T:.\-Z]+)", block)
+    if done and done.group(1) >= sys.argv[2] and "credit balance is too low" in block.lower():
+        sys.exit(0)
+sys.exit(1)
+PY
+}
 run_real() {
   trap archive_runs EXIT
-  local status=0
+  local status=0 started
+  started="$(date -u +%Y-%m-%dT%H:%M:%S)"
   "$real" "$@" || status=$?
+  if [[ "$mode" == private && "${billing:-}" == api ]] && $post_report && credit_out_since "$started"; then
+    mkdir -p "$(dirname "$billing_state")"
+    printf 'opencode\n' > "$billing_state"
+    echo "takt wrapper: the Claude API credits ran out. Shared private billing tier -> opencode ($billing_state)." >&2
+    echo "takt wrapper: resume the stopped task: takt list (retry -> \"Resume failed position\"). Back to the API later: takt billing api" >&2
+    [[ "$billing_from" == "$private_conf" ]] \
+      && echo "takt wrapper: $private_conf pins billing=api; remove that line so this project follows the shared tier" >&2
+  fi
   if $post_report; then
     "$bin_dir/takt-pr-report" "$PWD" \
       || echo "takt wrapper: takt-pr-report failed (see above); takt itself exited $status" >&2

@@ -29,6 +29,13 @@ echo "TAKT_OPENROUTER_API_KEY=${TAKT_OPENROUTER_API_KEY-<unset>}"
 echo "CLAUDE_CODE_USE_BEDROCK=${CLAUDE_CODE_USE_BEDROCK-<unset>}"
 echo "TAKT_OPENCODE_PATH=${TAKT_OPENCODE_PATH-<unset>}"
 echo "ARGS=$*"
+# Simulate a task that stopped on Claude API credit-out (now, or long ago).
+if [ -n "${FAKE_CREDIT_OUT:-}" ]; then
+  when="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
+  [ "$FAKE_CREDIT_OUT" = old ] && when="2020-01-01T00:00:00.000Z"
+  mkdir -p .takt
+  printf 'tasks:\n  - name: t\n    status: failed\n    completed_at: %s\n    failure:\n      step: plan\n      error: >-\n        Claude Code returned an error result: Credit balance is too low\n' "$when" > .takt/tasks.yaml
+fi
 EOF
 chmod +x "$tmp/bin-real/takt"
 export PATH="$tmp/bin-wrapper:$tmp/bin-real:/usr/bin:/bin"
@@ -116,23 +123,50 @@ mkproj "$private_root/custom" "anthropic_profile=other"
 run "$private_root/custom" -- run
 expect_line "private: anthropic_profile key" "ANTHROPIC_PROFILE=other"
 
+state="$private_cfg/billing"
+
+mkproj "$private_root/shared" "anthropic_profile=takt"
+run "$private_root/shared" -- run
+expect_line "private: no pin, no state -> api" "ANTHROPIC_PROFILE=takt"
+
+run "$private_root/shared" -- billing
+expect_line "takt billing shows api by default" "api"
+run "$private_root/shared" -- billing opencode
+[[ $code -eq 0 && "$(cat "$state")" == opencode ]] && ok || ng "takt billing sets the shared tier" "$out"
+run "$private_root/shared" -- billing
+expect_line "takt billing shows the shared tier" "opencode"
+run "$private_root/shared" -- billing free
+expect_stop "takt billing rejects an unknown tier" "usage: takt billing"
+
+run "$private_root/shared" ANTHROPIC_PROFILE=takt ANTHROPIC_API_KEY=sk-x OPENAI_API_KEY=sk-y -- run
+expect_line "tier opencode: assignment" "ARGS=--runtime-assignment opencode run"
+expect_line "tier opencode: no API profile" "ANTHROPIC_PROFILE=<unset>"
+expect_line "tier opencode: no Anthropic key" "ANTHROPIC_API_KEY=<unset>"
+expect_line "tier opencode: no OpenAI key" "OPENAI_API_KEY=<unset>"
+
+run "$private_root/site" -- run
+expect_line "private.conf pin beats the shared tier" "ARGS=run"
+expect_line "pinned api keeps the profile" "ANTHROPIC_PROFILE=takt"
+
+echo codex > "$state"
+run "$private_root/shared" ANTHROPIC_PROFILE=takt OPENAI_API_KEY=sk-x -- run
+expect_line "tier codex: assignment" "ARGS=--runtime-assignment codex run"
+expect_line "tier codex: no API profile" "ANTHROPIC_PROFILE=<unset>"
+expect_line "tier codex: no OpenAI API key" "OPENAI_API_KEY=<unset>"
+
+echo claude > "$state"
+run "$private_root/shared" ANTHROPIC_PROFILE=takt -- run
+expect_line "tier claude: no assignment" "ARGS=run"
+expect_line "tier claude: subscription (no API profile)" "ANTHROPIC_PROFILE=<unset>"
+
+run "$private_root/shared" TAKT_BILLING=api -- run
+expect_line "TAKT_BILLING beats the shared tier" "ANTHROPIC_PROFILE=takt"
+run "$private_root/site" TAKT_BILLING=codex -- list
+expect_line "TAKT_BILLING beats the pin" "ARGS=--runtime-assignment codex list"
+
 mkproj "$private_root/sub" "billing=subscription"
-run "$private_root/sub" ANTHROPIC_PROFILE=takt ANTHROPIC_API_KEY=sk-x -- run
-expect_line "private subscription: assignment" "ARGS=--runtime-assignment credit-out run"
-expect_line "private subscription: no profile" "ANTHROPIC_PROFILE=<unset>"
-expect_line "private subscription: no API key" "ANTHROPIC_API_KEY=<unset>"
-
-run "$private_root/site" TAKT_BILLING=subscription -- list
-expect_line "TAKT_BILLING overrides billing" "ARGS=--runtime-assignment credit-out list"
-
-mkproj "$private_root/codex" "billing=codex"
-run "$private_root/codex" ANTHROPIC_PROFILE=takt OPENAI_API_KEY=sk-x -- run
-expect_line "private codex: assignment" "ARGS=--runtime-assignment go-out run"
-expect_line "private codex: no profile" "ANTHROPIC_PROFILE=<unset>"
-expect_line "private codex: no OpenAI API key" "OPENAI_API_KEY=<unset>"
-
-run "$private_root/site" TAKT_BILLING=codex -- run
-expect_line "TAKT_BILLING=codex overrides billing" "ARGS=--runtime-assignment go-out run"
+run "$private_root/sub" -- run
+expect_stop "private: the old subscription tier stops" "billing=subscription was replaced"
 
 mkproj "$private_root/badkey" "billing=api
 colour=blue"
@@ -141,7 +175,22 @@ expect_stop "private: unknown key stops" "unknown key 'colour'"
 
 mkproj "$private_root/badbilling" "billing=free"
 run "$private_root/badbilling" -- run
-expect_stop "private: bad billing stops" "billing must be api, subscription or codex"
+expect_stop "private: bad billing stops" "billing must be api, opencode, codex or claude"
+
+# API credit-out: TAKT fails the task (no rate-limit fallback); the wrapper
+# moves the shared tier to opencode after `takt run`.
+rm -f "$state"
+run "$private_root/shared" FAKE_CREDIT_OUT=old -- run
+[[ ! -e "$state" ]] && ok || ng "an old credit-out failure does not switch the tier" "$(cat "$state")"
+run "$private_root/shared" FAKE_CREDIT_OUT=now -- list
+[[ ! -e "$state" ]] && ok || ng "credit-out is checked after run / watch only" "$(cat "$state")"
+run "$private_root/shared" FAKE_CREDIT_OUT=now -- run
+[[ $code -eq 0 && "$(cat "$state" 2> /dev/null)" == opencode ]] && ok || ng "credit-out on tier api switches the shared tier to opencode" "$out"
+grep -qF "Shared private billing tier -> opencode" <<< "$out" && ok || ng "credit-out prints how to resume" "$out"
+rm -f "$state"
+run "$private_root/site" FAKE_CREDIT_OUT=now -- run
+grep -qF "pins billing=api" <<< "$out" && ok || ng "credit-out warns about a pinned project" "$out"
+rm -f "$state" "$private_root/shared/.takt/tasks.yaml" "$private_root/site/.takt/tasks.yaml"
 
 mkproj "$private_root/both" "billing=api"
 echo "anthropic_profile=takt" > "$private_root/both/.takt/auth.conf"
@@ -200,7 +249,7 @@ expect_stop "work: opencode in ~/.takt-work stops" "$work_cfg/config.yaml"
 rm "$work_cfg/config.yaml"
 
 for args in "--provider opencode" "--provider=opencode" "--model opencode-go/kimi-k3.1-pro" \
-  "--model=openrouter/x/y" "--runtime-assignment credit-out" "--runtime-file x.yaml"; do
+  "--model=openrouter/x/y" "--runtime-assignment opencode" "--runtime-file x.yaml"; do
   # shellcheck disable=SC2086
   run "$HOME/work/app" -- $args run
   expect_stop "work: '$args' stops" "not allowed in work projects"
