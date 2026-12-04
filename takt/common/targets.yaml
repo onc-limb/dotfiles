@@ -2,16 +2,15 @@
 #
 # build-runtime.py turns this table plus an environment's profiles.yaml
 # (takt/work/, takt/private/) into that environment's runtime.yaml, so the
-# split of work between roles is written once: changing who implements here
-# changes the work environment (Codex) and the private credit-out assignment
-# (OpenCode Go) together.
+# split of work between roles is written once and every environment (and each
+# private billing tier) only says which model plays each role.
 #
 # A value is a role name, or {ladder: [role, ...]} for a TAKT promotion ladder
 # (stage 0 first; a step with `promotion: [{at: N}]` moves up a stage on its
 # Nth visit).
 # Assignment priority in TAKT 0.75: steps > tags > personas > defaults.
 
-# Reviewers, the assistant seat and anything unlisted.
+# The assistant seat and anything unlisted.
 defaults: worker
 
 # TAKT's internal seats (only `selector` and `assistant` exist; a seat takes a
@@ -31,6 +30,21 @@ personas:
   supervisor: judge
   # implement / fix / reimplement / fix-retry / write_tests
   coder: implementer
+  # The parallel reviewers of the peer-review suites (TAKT 0.75 builtin
+  # personas), and the fix verifier (coding-reviewer). Routed by persona so a
+  # review step under any name (backend-review, fix-verifier, ...) follows.
+  # Split from `worker` on 2026-12-04 so work can move reviews to Codex and
+  # keep the Claude subscription for planning and the final gate.
+  ai-antipattern-reviewer: reviewer
+  coding-reviewer: reviewer
+  cqrs-es-reviewer: reviewer
+  frontend-reviewer: reviewer
+  security-reviewer: reviewer
+  terraform-reviewer: reviewer
+  testing-reviewer: reviewer
+  # The design review found real problems in past runs: the top model of
+  # whichever provider reviews.
+  architecture-reviewer: reviewer-top
 
 steps:
   # Plan review (agora-development-core). The reviewer persona is referenced
@@ -41,7 +55,7 @@ steps:
   plan-revise: planner-top
   # coder-persona step that designs the tests: keep it on the judgment model.
   write_tests: test-designer
-  architecture-review: judge
+  # Routed by persona (architecture-reviewer -> reviewer-top) since 2026-12-04.
   # final-gate / final-gate-direct are not listed: they run on the supervisor
   # persona's judge. When the initial reviewers all approve, agora-peer-review
   # skips adjudication, and the final gate is then the only judge-model check

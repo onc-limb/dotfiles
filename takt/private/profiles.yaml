@@ -1,20 +1,34 @@
 # Roles -> provider/model for the PRIVATE environment (~/.takt-private).
 #
-# `roles` is the default assignment: everything on Claude, billed to the
-# Claude API (the wrapper exports ANTHROPIC_PROFILE for billing=api).
+# The private environment moves through four billing tiers as allowances run
+# out (2026-12-04). The Claude subscription is shared with work, so private
+# runs use it last.
 #
-# Fallback order for implementation: Claude API -> OpenCode Go -> Codex.
+#   tier      what runs                                   selected by
+#   api       everything on Claude, billed to the API     `roles` (default)
+#   opencode  everything on Codex, except implementation  assignments.opencode
+#             (implementer / implementer-retry) on
+#             OpenCode Go
+#   codex     everything on the Codex subscription        assignments.codex
+#   claude    everything on the Claude subscription       `roles` without the
+#                                                         API profile
 #
-# `assignments.credit-out` is used once the API credits run out
-# (billing=subscription, or TAKT_BILLING=subscription for one command): the
-# wrapper drops ANTHROPIC_PROFILE so Claude runs on the subscription, and
-# passes --runtime-assignment credit-out. Only the roles listed there change;
-# they are the roles Codex plays in takt/work/profiles.yaml.
+# The tier is picked by the takt wrapper (bin/takt): TAKT_BILLING, then
+# `billing=` in the project's .takt/private.conf, then the shared state file
+# ~/.takt-private/billing (`takt billing <tier>`), then api. Every tier but
+# api drops ANTHROPIC_PROFILE, so any Claude call there (including a rate
+# limit fallback) is billed to the subscription.
 #
-# `assignments.go-out` is the next step, once OpenCode Go hits its usage limit
-# as well (billing=codex / TAKT_BILLING=codex): Claude stays on the
-# subscription and the same roles move to the Codex (ChatGPT) subscription,
-# with the models the work environment uses.
+# Moving between tiers:
+#   api -> opencode   TAKT reports API credit-out ("Credit balance is too
+#                     low") as a plain failure, not a rate limit, so the run
+#                     stops. The wrapper sees it after `takt run` / `watch`,
+#                     sets the state file to opencode and prints how to resume.
+#   opencode -> codex,
+#   codex -> claude   TAKT recognises these usage-limit notices, so
+#                     rate_limit_fallback in private/config.yaml moves the
+#                     step to the next provider within the run. Switch the
+#                     tier for later runs with `takt billing codex` / `claude`.
 roles:
   planner:
     provider: claude-sdk
@@ -38,6 +52,12 @@ roles:
   implementer-retry:
     provider: claude-sdk
     model: opus
+  reviewer:
+    provider: claude-sdk
+    model: sonnet
+  reviewer-top:
+    provider: claude-sdk
+    model: opus
   worker:
     provider: claude-sdk
     model: sonnet
@@ -45,30 +65,52 @@ roles:
     provider: claude-sdk
     model: haiku
 
+# The Codex side of both tiers follows the Claude split: the top model
+# (gpt-6.2-astra) where Claude uses Opus, gpt-6.2-sol where it uses Sonnet,
+# and gpt-6.2-sol at low effort for the selector (it only picks IDs).
 assignments:
-  credit-out:
-    # OpenCode Go has no Sonnet / Opus. The two roles keep the same split as
-    # the API assignment (Sonnet implements, Opus retries): a mid-priced
-    # flagship coding model first, the top-priced one only for retries.
-    # All Go models draw on one allowance, as a share of each model's monthly
-    # limit: GLM-5.3 ($200 limit, ~2,640 requests / 5 h) lasts about 18 times
-    # longer than Kimi K3.1 Pro ($15 limit, ~147 requests / 5 h), which ran
-    # out during the second job on 2026-11-23. Chosen 2026-11-24 as a trial;
-    # the gates (typecheck / test / lint) and the reviews decide whether it holds.
+  opencode:
+    planner: &codex-top
+      provider: codex
+      model: gpt-6.2-astra
+      options:
+        reasoning_effort: high
+    planner-top: *codex-top
+    judge: *codex-top
+    test-designer: *codex-top
+    reviewer: &codex-mid
+      provider: codex
+      model: gpt-6.2-sol
+      options:
+        reasoning_effort: high
+    reviewer-top: *codex-top
+    worker: *codex-mid
+    router: &codex-router
+      provider: codex
+      model: gpt-6.2-sol
+      options:
+        reasoning_effort: low
+    # OpenCode Go has no Sonnet / Opus. A mid-priced flagship coding model
+    # implements, the top-priced one only retries. All Go models draw on one
+    # allowance, as a share of each model's monthly limit: GLM-5.3 ($200 limit,
+    # ~2,640 requests / 5 h) lasts about 18 times longer than Kimi K3.1 Pro
+    # ($15 limit, ~147 requests / 5 h), which ran out during the second job on
+    # 2026-11-23. Chosen 2026-11-24 as a trial.
     implementer:
       provider: opencode
       model: opencode-go/glm-5.3
     implementer-retry:
       provider: opencode
       model: opencode-go/kimi-k3.1-pro
-  go-out:
-    implementer:
-      provider: codex
-      model: gpt-6.2-sol
-      options:
-        reasoning_effort: high
-    implementer-retry:
-      provider: codex
-      model: gpt-6.2-astra
-      options:
-        reasoning_effort: high
+  codex:
+    planner: *codex-top
+    planner-top: *codex-top
+    judge: *codex-top
+    test-designer: *codex-top
+    reviewer: *codex-mid
+    reviewer-top: *codex-top
+    worker: *codex-mid
+    router: *codex-router
+    # The same models the work environment implements with.
+    implementer: *codex-mid
+    implementer-retry: *codex-top

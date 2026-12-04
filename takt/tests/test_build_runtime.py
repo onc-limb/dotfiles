@@ -77,11 +77,31 @@ class WorkEnvironment(unittest.TestCase):
             # adjudication is skipped it is the only judge-model check left.
             self.assertNotIn("final-gate", targets["steps"], env)
             self.assertNotIn("final-gate-direct", targets["steps"], env)
-            supervisor = targets["personas"]["supervisor"]["profile"]
-            self.assertEqual(profiles[supervisor]["model"], "opus", env)
-            # The review that found real problems stays on the judgment model.
-            arch = targets["steps"]["architecture-review"]["profile"]
-            self.assertEqual(profiles[arch]["model"], "opus", env)
+            for persona in ("supervisor", "review-adjudicator"):
+                profile = targets["personas"][persona]["profile"]
+                self.assertEqual(profiles[profile]["model"], "opus", f"{env}: {persona}")
+
+    def test_reviewers_are_routed_by_persona(self):
+        targets = generated("work", DENY)["provider"]["targets"]
+        self.assertNotIn("architecture-review", targets["steps"])
+        for persona in ("ai-antipattern-reviewer", "coding-reviewer", "frontend-reviewer",
+                        "security-reviewer", "testing-reviewer", "cqrs-es-reviewer"):
+            self.assertEqual(targets["personas"][persona], {"profile": "reviewer"}, persona)
+        self.assertEqual(targets["personas"]["architecture-reviewer"], {"profile": "reviewer-top"})
+
+    def test_work_reviews_on_codex_and_keeps_planning_on_claude(self):
+        provider = generated("work", DENY)["provider"]
+        profiles = provider["profiles"]
+        self.assertEqual(profiles["reviewer"]["provider"], "codex")
+        self.assertEqual(profiles["reviewer-top"], {"provider": "codex", "model": "gpt-6.2-astra",
+                                                    "options": {"reasoning_effort": "high"}})
+        for role in ("planner", "planner-top", "judge", "test-designer"):
+            self.assertEqual(profiles[role]["provider"], "claude-sdk", role)
+
+    def test_private_api_reviews_with_the_same_split_as_before(self):
+        profiles = generated("private")["provider"]["profiles"]
+        self.assertEqual(profiles["reviewer"]["model"], "sonnet")
+        self.assertEqual(profiles["reviewer-top"]["model"], "opus")
 
     def test_no_profile_uses_fable(self):
         # Fable is kept out of TAKT workflows: top-model judgment happens when
@@ -101,59 +121,56 @@ class WorkEnvironment(unittest.TestCase):
             self.assertEqual(model("plan-revise"), "opus", env)
 
 
+def used_profiles(provider: dict, assignment: str | None = None) -> set[str]:
+    section = provider["assignments"][assignment] if assignment else provider
+    used = {section["defaults"]["profile"]}
+    for kind in section["targets"].values():
+        for entry in kind.values():
+            used.update(entry.get("ladder", [entry.get("profile")]))
+    return used
+
+
 class PrivateEnvironment(unittest.TestCase):
     def test_default_assignment_is_claude_only(self):
-        doc = generated("private")
-        provider = doc["provider"]
-        used = {provider["defaults"]["profile"]}
-        for kind in provider["targets"].values():
-            for entry in kind.values():
-                used.update(entry.get("ladder", [entry.get("profile")]))
-        self.assertEqual({provider["profiles"][n]["provider"] for n in used}, {"claude-sdk"})
+        provider = generated("private")["provider"]
+        self.assertEqual({provider["profiles"][n]["provider"] for n in used_profiles(provider)}, {"claude-sdk"})
 
-    def test_credit_out_moves_exactly_the_codex_roles_of_work_to_opencode(self):
-        work = generated("work", DENY)["provider"]
-        private = generated("private")["provider"]
-        credit_out = private["assignments"]["credit-out"]
-        work_profiles = work["profiles"]
-        private_profiles = private["profiles"]
+    def test_tiers_after_the_api(self):
+        self.assertEqual(set(generated("private")["provider"]["assignments"]), {"opencode", "codex"})
 
-        def flat(targets):
-            return {(kind, name): entry for kind, entries in targets.items() for name, entry in entries.items()}
+    def test_opencode_tier_implements_on_opencode_and_runs_the_rest_on_codex(self):
+        provider = generated("private")["provider"]
+        profiles = provider["profiles"]
+        targets = provider["assignments"]["opencode"]["targets"]
+        coder = targets["personas"]["coder"]["profile"]
+        self.assertEqual(profiles[coder]["provider"], "opencode")
+        for step in ("reimplement", "fix-retry"):
+            self.assertEqual(profiles[targets["steps"][step]["profile"]]["provider"], "opencode", step)
+        others = {n for n in used_profiles(provider, "opencode")
+                  if n.split("@")[0] not in ("implementer", "implementer-retry")}
+        self.assertEqual({profiles[n]["provider"] for n in others}, {"codex"})
 
-        work_targets = flat(work["targets"])
-        credit_targets = flat(credit_out["targets"])
-        self.assertEqual(set(work_targets), set(credit_targets))
-        for key, entry in credit_targets.items():
-            names = entry.get("ladder", [entry.get("profile")])
-            work_names = work_targets[key].get("ladder", [work_targets[key].get("profile")])
-            work_is_codex = any(work_profiles[n]["provider"] == "codex" for n in work_names)
-            private_is_opencode = any(private_profiles[n]["provider"] == "opencode" for n in names)
-            self.assertEqual(work_is_codex, private_is_opencode, key)
-            # Same role table: only the assignment suffix differs.
-            self.assertEqual(strip_assignment(entry, "credit-out"), work_targets[key], key)
+    def test_codex_tier_runs_everything_on_codex(self):
+        provider = generated("private")["provider"]
+        used = used_profiles(provider, "codex")
+        self.assertEqual({provider["profiles"][n]["provider"] for n in used}, {"codex"})
 
-    def test_go_out_gives_the_codex_roles_of_work_to_the_same_codex_models(self):
-        work = generated("work", DENY)["provider"]
-        private = generated("private")["provider"]
-        go_out = private["assignments"]["go-out"]
-        overridden = {n.split("@")[0] for n in private["profiles"] if n.endswith("@go-out")}
-        work_codex = {n for n, p in work["profiles"].items() if p["provider"] == "codex"}
-        self.assertEqual(overridden, work_codex)
-        for role in work_codex:
-            self.assertEqual(private["profiles"][f"{role}@go-out"], work["profiles"][role], role)
-        default = go_out["defaults"]["profile"]
-        self.assertEqual(private["profiles"][default]["provider"], "claude-sdk")
-        used = set()
-        for kind in go_out["targets"].values():
-            for entry in kind.values():
-                used.update(entry.get("ladder", [entry.get("profile")]))
-        self.assertNotIn("opencode", {private["profiles"][n]["provider"] for n in used})
+    def test_codex_tier_implements_with_the_work_models(self):
+        work = generated("work", DENY)["provider"]["profiles"]
+        private = generated("private")["provider"]["profiles"]
+        for role in ("implementer", "implementer-retry"):
+            self.assertEqual(private[f"{role}@codex"], work[role], role)
 
-    def test_credit_out_keeps_defaults_on_claude(self):
-        private = generated("private")["provider"]
-        default = private["assignments"]["credit-out"]["defaults"]["profile"]
-        self.assertEqual(private["profiles"][default]["provider"], "claude-sdk")
+    def test_codex_tiers_keep_the_judgment_on_the_top_model(self):
+        profiles = generated("private")["provider"]["profiles"]
+        for tier in ("opencode", "codex"):
+            for role in ("planner", "planner-top", "judge", "test-designer", "reviewer-top"):
+                self.assertEqual(profiles[f"{role}@{tier}"]["model"], "gpt-6.2-astra", f"{tier}: {role}")
+
+    def test_no_yaml_aliases_in_the_output(self):
+        text = build_runtime.build("private", [])
+        self.assertNotIn("&id", text)
+        self.assertNotIn("*id", text)
 
 
 class Errors(unittest.TestCase):
@@ -196,7 +213,7 @@ class Errors(unittest.TestCase):
             build_runtime.build("work", DENY, self.root)
 
     def test_assignment_overriding_an_unknown_role_fails(self):
-        self.edit("private/profiles.yaml", lambda d: d["assignments"]["credit-out"].update(nobody={"provider": "opencode", "model": "m"}))
+        self.edit("private/profiles.yaml", lambda d: d["assignments"]["opencode"].update(nobody={"provider": "opencode", "model": "m"}))
         with self.assertRaisesRegex(build_runtime.BuildError, "unknown roles: nobody"):
             build_runtime.build("private", [], self.root)
 
@@ -225,11 +242,11 @@ class AcceptedByTakt(unittest.TestCase):
     def test_work(self):
         self.assertIn("ok default", self.check("work", DENY))
 
-    def test_private_with_credit_out(self):
+    def test_private_with_every_tier(self):
         out = self.check("private", [])
         self.assertIn("ok default", out)
-        self.assertIn("ok credit-out", out)
-        self.assertIn("ok go-out", out)
+        self.assertIn("ok opencode", out)
+        self.assertIn("ok codex", out)
 
 
 if __name__ == "__main__":

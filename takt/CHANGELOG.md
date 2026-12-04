@@ -18,6 +18,15 @@
 grep -l '<目印>' <run>/workflow-bundle/objects/*.json
 ```
 
+## 2026-12-04 14:46 JST（run 名 `20261204-054648` 以降）: モデルの割当を変えた（仕事用のレビューを Codex へ、プライベートを 4 段に）
+
+ワークフローと facets は変えていない。`runtime.yaml`（3 つの置き場）と `private/config.yaml` が、この時刻に効いた。
+
+- 仕事用: レビュー役を Codex に移した。persona で振り分ける: `ai-antipattern-reviewer` / `coding-reviewer`（`fix-verifier` を含む）/ `frontend-reviewer` / `security-reviewer` / `testing-reviewer` / `cqrs-es-reviewer` / `terraform-reviewer` は `gpt-6.2-sol`、`architecture-reviewer` は `gpt-6.2-astra`。計画・計画の見直し・裁定・テスト設計・最後の確認は Opus のまま。
+- プライベート: 段を api → opencode（全部 Codex、実装だけ OpenCode Go）→ codex（全部 Codex）→ claude（全部 Claude のサブスクリプション）にした。段は共通の状態 `~/.takt-private/billing`（`takt billing`）で選ぶ。`rate_limit_fallback` を入れた。
+- 目印（run の記録）: `logs/*usage-events.phase.jsonl` の `provider`。仕事用は `*-review`・`fix-verifier` が `codex`。プライベートの段 opencode / codex は `plan` が `codex`（`gpt-6.2-astra`）。
+- 未確認: 反映後の実際の run ではまだ確かめていない。
+
 ## 2026-12-02 15:01 JST（run 名 `20261202-060107` 以降）: 実装ステップの自己点検の差し替えを直した
 
 - 直したこと: `agora-development-core` が実装のワークフローへ渡す指示の名前が同梱のまま
