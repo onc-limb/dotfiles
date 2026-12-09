@@ -73,10 +73,64 @@ class FixRoundCap(unittest.TestCase):
         monitors = load("agora-peer-review")["loopMonitors"]
         self.assertEqual(len(monitors), 1)
         monitor = monitors[0]
-        self.assertEqual(monitor["cycle"], ["reviewers", "review-adjudication", "remediation"])
+        self.assertEqual(monitor["cycle"], ["remediation", "reviewers", "review-adjudication"])
         self.assertEqual(monitor["ignoreSteps"], ["final-gate"])
         self.assertEqual(monitor["threshold"], 2)
         self.assertEqual(monitor["next"], ["ABORT"])
+
+    def stop_at(self, path: list[tuple[str, str]]):
+        """Index of the transition TAKT's CycleDetector stops, or None."""
+        monitor = load("agora-peer-review")["loopMonitors"][0]
+        monitors = [{"cycle": monitor["cycle"], "ignoreSteps": monitor["ignoreSteps"], "threshold": monitor["threshold"]}]
+        result = subprocess.run(
+            ["node", str(Path(__file__).with_name("cycle-probe.mjs")), str(installed_takt()),
+             json.dumps(monitors), json.dumps(path)],
+            capture_output=True, text=True, check=True,
+        )
+        return json.loads(result.stdout)
+
+    def test_stops_right_before_the_third_fix(self):
+        # (completed step, natural next step)
+        path = [
+            ("initial-reviewers", "review-adjudication"),
+            ("review-adjudication", "remediation"),    # fix 1
+            ("remediation", "reviewers"),
+            ("reviewers", "review-adjudication"),
+            ("review-adjudication", "remediation"),    # fix 2
+            ("remediation", "reviewers"),
+            ("reviewers", "review-adjudication"),
+            ("review-adjudication", "remediation"),    # fix 3 would start here
+        ]
+        self.assertEqual(self.stop_at(path), len(path) - 1)
+
+    def test_a_final_gate_reject_counts_as_a_round(self):
+        path = [
+            ("initial-reviewers", "final-gate-direct"),
+            ("final-gate-direct", "review-adjudication"),
+            ("review-adjudication", "remediation"),    # fix 1
+            ("remediation", "reviewers"),
+            ("reviewers", "review-adjudication"),
+            ("review-adjudication", "final-gate"),
+            ("final-gate", "remediation"),             # fix 2 (REJECT)
+            ("remediation", "reviewers"),
+            ("reviewers", "review-adjudication"),
+            ("review-adjudication", "final-gate"),
+            ("final-gate", "remediation"),             # fix 3 would start here
+        ]
+        self.assertEqual(self.stop_at(path), len(path) - 1)
+
+    def test_a_ruling_with_nothing_to_fix_reaches_the_final_gate(self):
+        path = [
+            ("initial-reviewers", "review-adjudication"),
+            ("review-adjudication", "remediation"),
+            ("remediation", "reviewers"),
+            ("reviewers", "review-adjudication"),
+            ("review-adjudication", "remediation"),
+            ("remediation", "reviewers"),
+            ("reviewers", "review-adjudication"),
+            ("review-adjudication", "final-gate"),     # nothing left to fix
+        ]
+        self.assertIsNone(self.stop_at(path))
 
 
 @unittest.skipUnless(installed_takt() and shutil.which("node"), "TAKT or node not installed")
@@ -113,6 +167,7 @@ class AdjudicationSkip(unittest.TestCase):
                 {"$param": "final_gate_instruction"},
                 "final-gate-direct",
                 "delegated-checks",
+                "minor-findings",
                 "review-remediation-problem-tracking",
                 "final-report",
             ],
@@ -132,12 +187,25 @@ class AdjudicationSkip(unittest.TestCase):
             [
                 {"$param": "final_gate_instruction"},
                 "delegated-checks",
+                "minor-findings",
                 "review-remediation-problem-tracking",
                 "final-report",
             ],
         )
         direct = next(s for s in workflow["steps"] if s["name"] == "final-gate-direct")
         self.assertEqual(direct["instruction"][-1], "final-report")
+
+    def test_both_final_gates_keep_minor_findings_out_of_fix_rounds(self):
+        workflow = yaml.safe_load((WORKFLOWS / "agora-peer-review.yaml").read_text())
+        self.assertEqual(
+            workflow["instructions"]["minor-findings"], "../facets/instructions/agora-final-gate-minor-findings.md"
+        )
+        for name in ("final-gate", "final-gate-direct"):
+            text = step(self.review, name)["instruction"]
+            self.assertIn("この確認で新しく見つけた、軽い問題の扱い", text, name)
+            self.assertIn("## 残した指摘", text, name)
+            # The builtin REJECT handling stays for everything else.
+            self.assertIn("未充足要件または未解消の問題があれば", text, name)
 
 
 @unittest.skipUnless(installed_takt() and shutil.which("node"), "TAKT or node not installed")
