@@ -1,5 +1,5 @@
 name: agora-peer-review
-description: builtin の peer-review と同じ流れに、修正の周回の上限（修正 3 回で人に戻す）を足したピアレビュー。
+description: builtin の peer-review と同じ流れに、修正の周回の上限（3 回目の修正が要るときに人に戻す）を足したピアレビュー。
 all_steps:
   rules:
     - ref: findings-handling
@@ -26,6 +26,12 @@ all_steps:
 #   hands to a human / CI is not a reason for BLOCKED; it is listed in
 #   summary.md under "人が確かめること". Checks the order says nothing about
 #   keep the builtin handling.
+# - instructions: `minor-findings` on both final gates: a problem the gate
+#   finds on its own that breaks no requirement or contract, causes no data
+#   loss, leak, crash or wrong verdict, and only shows on rare input or in
+#   display details is listed in summary.md under "残した指摘" instead of
+#   sending the run back to a fix round (run records 2026-12: such rejects
+#   cost about 55 minutes each).
 # The scope gate on adjudication and on fix verification is passed in as
 # policies (review_policy_additions / verification_policy) by the caller.
 # When TAKT is upgraded, diff the builtin peer-review.yaml against this file.
@@ -35,6 +41,7 @@ instructions:
   final-gate-direct: ../facets/instructions/agora-final-gate-direct.md
   final-report: ../facets/instructions/agora-final-report.md
   delegated-checks: ../facets/instructions/agora-final-gate-delegated-checks.md
+  minor-findings: ../facets/instructions/agora-final-gate-minor-findings.md
 
 subworkflow:
   callable: true
@@ -145,17 +152,21 @@ initial_step: initial-reviewers
 loop_monitors:
   # Hard cap on review -> fix rounds (replaces the builtin judged monitors,
   # which can keep answering "healthy"). final-gate is ignored so that the
-  # REJECT path (reviewers -> adjudication -> final-gate -> remediation) counts
-  # as the same round. The cycle only counts follow-up rounds (the first round
-  # starts at initial-reviewers), so threshold 2 stops before the 3rd
-  # follow-up review: at most 3 remediation runs in one peer review.
+  # REJECT path (adjudication -> final-gate -> remediation) counts as the same
+  # round. TAKT checks a monitor only when the natural next step is the
+  # cycle's first step, so a cycle that starts at remediation is checked only
+  # when another fix is about to start: threshold 2 stops right before the
+  # 3rd remediation, and a round whose ruling has nothing to fix still goes on
+  # to the final gate. At most 2 remediation runs in one peer review. (The
+  # cycle used to start at reviewers, which stopped after the 3rd remediation
+  # without reviewing it: run records 2026-12 lost 12-58 minutes each there.)
   # The judge has a single rule, so any decision it returns is ABORT; it only
   # writes down for the human where the loop stalled. (If the judge itself
   # fails, TAKT continues with the natural transition.)
   - cycle:
+      - remediation
       - reviewers
       - review-adjudication
-      - remediation
     ignore_steps:
       - final-gate
     threshold: 2
@@ -281,6 +292,7 @@ steps:
       - $param: final_gate_instruction
       - final-gate-direct
       - delegated-checks
+      - minor-findings
       - review-remediation-problem-tracking
       - final-report
     rules:
@@ -304,6 +316,7 @@ steps:
     instruction:
       - $param: final_gate_instruction
       - delegated-checks
+      - minor-findings
       - review-remediation-problem-tracking
       - final-report
     rules:
