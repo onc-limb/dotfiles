@@ -18,6 +18,16 @@
 grep -l '<目印>' <run>/workflow-bundle/objects/*.json
 ```
 
+## 2026-12-09 10:55 JST（run 名 `20261209-015536` 以降）: 修正の周回の上限を 3 回目の修正の前に移し、最後の確認の軽い指摘で差し戻さないようにした
+
+`agora-peer-review.yaml`（3 つの置き場にコピー）と、新しい指示 `agora-final-gate-minor-findings.md`（facets のリンク経由）が、この時刻に効いた。PR #28。
+
+- 上限: `loop_monitors` の周期を `[remediation, reviewers, review-adjudication]` にした。3 回目の修正に入る直前で止まる（修正は最大 2 回）。裁定が「修正対象なし」の回は止まらない。
+- 最後の確認: `final-gate`・`final-gate-direct` がひとりで見つけた軽い問題（受け入れ条件・契約を破らず、消失・漏れ・異常終了・誤判定につながらず、まれな入力か表示の細部に限られる）は、差し戻さずに `summary.md` の「残した指摘」に書く。
+- 反映の前に始まっていた run は、始まったときのワークフローのまま進む。
+- 目印（run の記録）: `workflow-bundle/objects/*.json` に `この確認で新しく見つけた、軽い問題の扱い` があり、`loopMonitors` の `cycle` が `remediation` で始まる。
+- 未確認: 反映後の実際の run ではまだ確かめていない。周回の数と、「残した指摘」に実害のある問題が混ざっていないかを、次の数本で確かめる。
+
 ## 2026-12-04 14:46 JST（run 名 `20261204-054648` 以降）: モデルの割当を変えた（仕事用のレビューを Codex へ、プライベートを 4 段に）
 
 ワークフローと facets は変えていない。`runtime.yaml`（3 つの置き場）と `private/config.yaml` が、この時刻に効いた。
