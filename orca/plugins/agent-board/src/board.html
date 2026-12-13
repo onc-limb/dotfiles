@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Board</title>
+  <link rel="stylesheet" href="./board.css">
+</head>
+<body>
+  <header>
+    <fieldset aria-label="表示範囲">
+      <button type="button" data-scope="all" aria-pressed="true">全部</button>
+      <button type="button" data-scope="work" aria-pressed="false">work</button>
+      <button type="button" data-scope="private" aria-pressed="false">private</button>
+    </fieldset>
+    <strong id="attention">要対応 —</strong>
+    <span id="quota">利用制限 —</span>
+    <time id="updated">更新 —</time>
+    <button type="button" id="refresh">更新</button>
+  </header>
+  <ul id="errors" aria-live="polite" hidden></ul>
+  <main>
+    <section id="tasks" aria-label="タスク一覧" aria-busy="true"><p class="empty">読み込み中…</p></section>
+    <section id="detail" aria-label="タスク詳細"></section>
+  </main>
+  <script type="module" src="./board.js"></script>
+</body>
+</html>

@@ -1,0 +1,379 @@
+// Adapters with the command runner swapped for a stand-in: no real takt, gh or git runs here.
+import { assert, describe, test } from 'orca/testing'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { AdapterTimeoutError, CommandFailedError, JsonParseError, withTimeout, type Exec } from './exec'
+import { listTaktTasks, readTaktProject, UnsafeTaktPathError } from './takt'
+import { listWorktrees } from './orca'
+import { listGoals } from './ols'
+import { listPullRequests } from './github'
+import { readGitHubRepository, readGitStatus } from './git'
+import { readQuota } from './quota'
+
+const PROJECT = '/home/example/src/example-root/projects/sample-app'
+
+type Call = { file: string; args: string[]; options: Parameters<Exec>[2] }
+
+function fakeExec(outputs: string[]) {
+  const calls: Call[] = []
+  const exec: Exec = async (file, args, options) => {
+    calls.push({ file, args, options })
+    const output = outputs[calls.length - 1]
+    if (output === undefined) throw new Error('called more often than expected')
+    return output
+  }
+  return { exec, calls }
+}
+
+const VALID = JSON.stringify({
+  tasks: [
+    {
+      kind: 'running',
+      name: 'ols-g001-e1',
+      branch: 'ols/g001-e1',
+      worktreePath: '/home/example/takt-clones/ols-g001-e1',
+      prUrl: null,
+      startedAt: '2026-01-15T10:00:00.000Z',
+      completedAt: null
+    }
+  ]
+})
+
+describe('withTimeout', () => {
+  test('rejects with a timeout error naming the source when the work takes too long', async () => {
+    const never = new Promise<string>(() => {})
+    await assert.rejects(withTimeout(never, 10, 'github'), (error: unknown) => {
+      return error instanceof AdapterTimeoutError && (error as AdapterTimeoutError & { source: string }).source === 'github'
+    })
+  })
+
+  test('passes the result through when the work finishes in time', async () => {
+    assert.equal(await withTimeout(Promise.resolve('ok'), 1000, 'git'), 'ok')
+  })
+})
+
+describe('listTaktTasks', () => {
+  test('runs takt list as JSON in the project folder with a time limit', async () => {
+    const { exec, calls } = fakeExec([VALID])
+    const tasks = await listTaktTasks(PROJECT, exec)
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].file, 'takt')
+    assert.deepEqual(calls[0].args, ['list', '--non-interactive', '--format', 'json'])
+    assert.equal(calls[0].options.cwd, PROJECT)
+    assert.equal(calls[0].options.env?.TAKT_NO_ARCHIVE, '1')
+    assert.ok(calls[0].options.timeoutMs > 0, 'every command has a time limit')
+    assert.deepEqual(
+      tasks.map((task) => [task.name, task.kind, task.worktreePath]),
+      [['ols-g001-e1', 'running', '/home/example/takt-clones/ols-g001-e1']]
+    )
+  })
+
+  test('cut-off JSON is fetched once more and the second answer is used', async () => {
+    const { exec, calls } = fakeExec([VALID.slice(0, 40), VALID])
+    const tasks = await listTaktTasks(PROJECT, exec)
+    assert.equal(calls.length, 2)
+    assert.deepEqual(tasks.map((task) => task.name), ['ols-g001-e1'])
+  })
+
+  test('two broken answers in a row fail with a parse error after exactly one retry', async () => {
+    const { exec, calls } = fakeExec([VALID.slice(0, 40), VALID.slice(0, 20), VALID])
+    await assert.rejects(listTaktTasks(PROJECT, exec), (error: unknown) => error instanceof JsonParseError)
+    assert.equal(calls.length, 2)
+  })
+
+  test('a command failure is returned without retrying', async () => {
+    let calls = 0
+    await assert.rejects(listTaktTasks(PROJECT, async () => {
+      calls += 1
+      throw new CommandFailedError('takt', 1, {})
+    }), (error: unknown) => error instanceof CommandFailedError)
+    assert.equal(calls, 1)
+  })
+})
+
+async function fixtureFiles(operation: (base: string, write: (path: string, data: unknown) => Promise<void>) => Promise<void>) {
+  const base = await mkdtemp(join(tmpdir(), 'example-agent-board-'))
+  try {
+    await operation(base, async (path, data) => {
+      const destination = join(base, path)
+      await mkdir(dirname(destination), { recursive: true })
+      await writeFile(destination, typeof data === 'string' ? data : JSON.stringify(data))
+    })
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
+}
+
+for (const entry of ['.takt', '.takt/.gitignore']) {
+  for (const targetExists of [true, false]) {
+    test(`rejects a linked ${entry} before running TAKT (target exists: ${targetExists})`, async () => {
+      await fixtureFiles(async (base, write) => {
+        const project = join(base, 'sample-app')
+        await mkdir(project)
+        const target = join(base, 'sample-target')
+        if (entry === '.takt' && targetExists) await write('sample-target/tasks.yaml', 'tasks: []')
+        if (entry === '.takt/.gitignore') {
+          await write('sample-app/.takt/tasks.yaml', 'tasks: []')
+          if (targetExists) await write('sample-target', 'example')
+        }
+        const path = join(project, entry)
+        await symlink(target, path)
+        const { exec, calls } = fakeExec([])
+        await assert.rejects(readTaktProject(project, 0, exec),
+          (error: unknown) => error instanceof UnsafeTaktPathError && error.message.includes(path))
+        assert.deepEqual(calls, [])
+      })
+    })
+  }
+}
+
+test('reads exact TAKT run slugs in the clone and prefers instructions in the project', async () => {
+  await fixtureFiles(async (base, write) => {
+    const project = join(base, 'sample-app')
+    const clone = join(base, 'sample-clone')
+    const slug = '20260115-100000-ols-g001-e1-abc123'
+    const startTime = '2026-01-15T10:00:00.000Z'
+    const now = Date.parse(startTime) + 60_000
+    const log = (instructionId: number) => JSON.stringify({ type: 'issued', instructionId })
+    const content = 'Verify the sample application'
+    await write('sample-app/.takt/tasks.yaml', 'tasks: []')
+    await write(`sample-clone/.takt/runs/${slug}/meta.json`, {
+      task: content, status: 'running', currentIteration: 1, startTime, updatedAt: startTime,
+      stepExecutions: [{ workflow: 'example-workflow', step: 'verify', count: 1 }]
+    })
+    await write('sample-clone/.takt/runs/20260115-110000-ols-g001-e10-abc123/meta.json', '{}')
+    const cloneInstructions = `sample-clone/.takt/runs/${slug}/interventions.jsonl`
+    await write(cloneInstructions, [log(1), log(2)].join('\n'))
+    await write(`sample-app/.takt/runs/${slug}/interventions.jsonl`, [
+      log(1), JSON.stringify({ type: 'delivered', instructionIds: [1] })
+    ].join('\n'))
+    const answer = JSON.stringify({ tasks: [{
+      name: 'ols-g001-e1', kind: 'running', worktreePath: clone, data: { task: content }
+    }] })
+    const { exec, calls } = fakeExec([answer, answer, answer, answer])
+    const run = (await readTaktProject(project, now, exec))?.tasks[0]
+    assert.deepEqual(run?.progress?.current, { workflow: 'example-workflow', step: 'verify' })
+    assert.equal(run?.progress?.elapsedMs, 60_000)
+    assert.deepEqual(run?.instructions, { pending: 0, delivered: 1, unconsumed: 0 })
+    await rm(join(base, `sample-app/.takt/runs/${slug}/interventions.jsonl`))
+    assert.deepEqual((await readTaktProject(project, now, exec))?.tasks[0].instructions,
+      { pending: 2, delivered: 0, unconsumed: 0 })
+    await rm(join(base, cloneInstructions))
+    assert.deepEqual((await readTaktProject(project, now, exec))?.tasks[0].instructions,
+      { pending: 0, delivered: 0, unconsumed: 0 })
+    await rm(join(base, `sample-clone/.takt/runs/${slug}`), { recursive: true })
+    const pending = (await readTaktProject(project, now, exec))?.tasks[0]
+    assert.equal(pending?.progress, undefined)
+    assert.deepEqual(pending?.instructions, { pending: 0, delivered: 0, unconsumed: 0 })
+    assert.equal(await readTaktProject(clone, now, exec), null)
+    assert.equal(calls.length, 4)
+  })
+})
+
+test('reads Orca worktrees and normalizes agent states and messages', async () => {
+  const details = { repo: 'sample-app', displayName: 'Example branch', workspaceKind: 'git' }
+  const { exec, calls } = fakeExec([JSON.stringify({ result: { worktrees: [
+    { ...details, path: PROJECT, branch: 'refs/heads/feature/x', agents: [
+      { agentType: 'claude', state: 'blocked', lastAssistantMessage: 'Approve?', prompt: 'Run the checks',
+        updatedAt: '2026-01-15T10:00:00.000Z' },
+      { agentType: null, state: 'waiting', lastAssistantMessage: 'Reply, please' }
+    ] },
+    { ...details, path: `${PROJECT}-extra`, branch: 'main',
+      agents: [{ agentType: 'codex', state: 'working', prompt: 'Running tests' }] },
+    { ...details, path: `${PROJECT}/folder`, branch: null, workspaceKind: 'folder-workspace', agents: [] }
+  ] } })])
+  const trees = await listWorktrees(exec)
+  assert.deepEqual(calls[0].args, ['worktree', 'ps', '--json'])
+  assert.ok(calls[0].options.timeoutMs > 0)
+  assert.deepEqual(trees.map(({ path, branch, kind }) => [path, branch, kind]),
+    [[PROJECT, 'feature/x', 'git'], [`${PROJECT}-extra`, 'main', 'git'], [`${PROJECT}/folder`, null, 'folder']])
+  assert.deepEqual(trees.flatMap(({ agents }) => agents.map(({ agent, state, message }) => [agent, state, message])),
+    [['claude', 'permission', 'Approve?'], [null, 'waiting', 'Reply, please'], ['codex', 'working', 'Running tests']])
+  assert.deepEqual(trees[0].agents[0], { agent: 'claude', state: 'permission', message: 'Approve?', title: null,
+    updatedAt: Date.UTC(2026, 0, 15, 10) })
+})
+
+test('reads a direct TAKT run without a suffix and restores the step from its resume stack', async () => {
+  await fixtureFiles(async (base, write) => {
+    const project = join(base, 'sample-app')
+    const slug = '20260115-100001-fix-the-login-copy-more-detail'
+    const path = `sample-app/.takt/runs/${slug}`
+    const metaPath = `${path}/meta.json`
+    const startTime = '2026-01-15T10:00:00.400Z'
+    const now = Date.parse(startTime) + 60_000
+    const content = 'Fix the login copy\nmore detail'
+    const plan = { workflow: 'agora-development-core', step: 'plan' }
+    const metadata = {
+      status: 'running', currentIteration: 7, startTime, updatedAt: startTime,
+      stepExecutions: [{ ...plan, count: 2 }, { workflow: 'agora-peer-review', step: 'final-gate', count: 1 }],
+      resume_point: { stack: [plan] }
+    }
+    await write('sample-app/.takt/tasks.yaml', 'tasks: []')
+    await write(metaPath, { ...metadata, task: content })
+    await write(`${path}/interventions.jsonl`, JSON.stringify({ type: 'issued', instructionId: 1 }))
+    const answer = JSON.stringify({ tasks: [{
+      name: 'fix-the-login-copy', kind: 'running', startedAt: startTime, data: { task: content }
+    }] })
+    const task = (await readTaktProject(project, now, fakeExec([answer]).exec))?.tasks[0]
+    assert.deepEqual(task?.progress?.current, plan)
+    assert.equal(task?.progress?.mainline[0].count, 2)
+    assert.equal(task?.progress?.mainline[0].mark, 'current')
+    assert.deepEqual(task?.instructions, { pending: 1, delivered: 0, unconsumed: 0 })
+    assert.equal(Object.hasOwn(task ?? {}, 'content'), false)
+
+    for (const candidate of [{ ...metadata, task: 'Fix the login copy\nother detail' }, metadata]) {
+      await write(metaPath, candidate)
+      const unmatched = (await readTaktProject(project, now, fakeExec([answer]).exec))?.tasks[0]
+      assert.equal(unmatched?.progress, undefined)
+      assert.deepEqual(unmatched?.instructions, { pending: 0, delivered: 0, unconsumed: 0 })
+    }
+
+    await write(metaPath, '{')
+    await assert.rejects(readTaktProject(project, now, fakeExec([answer]).exec),
+      (error: unknown) => error instanceof JsonParseError)
+  })
+})
+
+test('uses each task start time when duplicate TAKT names truncate to the same slug', async () => {
+  await fixtureFiles(async (base, write) => {
+    const name = 'example-task-'.padEnd(30, 'x')
+    const data = { task: 'Run the release checks' }
+    const times = [
+      { slugTime: '100001', startedAt: '2026-01-15T10:00:00Z', suffix: 'abc123', step: 'plan', count: 1 },
+      { slugTime: '100502', startedAt: '2026-01-15T10:05:00Z', suffix: 'def456', step: 'verify', count: 2 }
+    ]
+    await write('sample-app/.takt/tasks.yaml', 'tasks: []')
+    for (const { slugTime, startedAt, suffix, step, count } of times) {
+      const path = `sample-app/.takt/runs/20260115-${slugTime}-${name}-${suffix}`
+      await write(`${path}/meta.json`, {
+        task: data.task, status: 'running', currentIteration: count, startTime: startedAt, updatedAt: startedAt,
+        stepExecutions: [{ workflow: 'example-workflow', step, count }]
+      })
+      await write(`${path}/interventions.jsonl`, Array.from({ length: count }, (_, index) =>
+        JSON.stringify({ type: 'issued', instructionId: index + 1 })).join('\n'))
+    }
+    const answer = JSON.stringify({ tasks: [
+      { name, kind: 'running', startedAt: times[0].startedAt, data },
+      { name: `${name}-1`, kind: 'running', startedAt: times[1].startedAt, data }
+    ] })
+    const project = await readTaktProject(join(base, 'sample-app'), Date.UTC(2026, 0, 15, 11), fakeExec([answer]).exec)
+    assert.deepEqual(project?.tasks.map((task) => [task.name, task.progress?.current?.step, task.instructions?.pending]),
+      [[name, 'plan', 1], [`${name}-1`, 'verify', 2]])
+  })
+})
+
+test('attaches TAKT records to their task directory, including when waiting for a retry', async () => {
+  await fixtureFiles(async (base, write) => {
+    const project = join(base, 'sample-app')
+    const name = 'example-task-'.padEnd(30, 'x')
+    const startTime = '2026-01-15T10:00:00Z'
+    const now = Date.parse(startTime) + 60_000
+    const runPath = `sample-app/.takt/runs/20260115-100001-${name}-abc123`
+    const step = { workflow: 'example-workflow', step: 'plan', count: 1 }
+    const first = {
+      name, kind: 'completed', startedAt: startTime,
+      data: { task: 'Implement using only the files in `.takt/tasks/example-a`.\nPrimary spec: `.takt/tasks/example-a/order.md`.' }
+    }
+    const second = {
+      name: `${name}-1`, kind: 'pending', startedAt: null,
+      data: { task: 'Implement using only the files in `.takt/tasks/example-b`.\nPrimary spec: `.takt/tasks/example-b/order.md`.' }
+    }
+    await write('sample-app/.takt/tasks.yaml', 'tasks: []')
+    await write(`${runPath}/meta.json`, {
+      task: 'Task: Example\nTask directory: example-a\n\nExample task body',
+      status: 'completed', startTime, updatedAt: startTime, stepExecutions: [step]
+    })
+    await write(`${runPath}/interventions.jsonl`, JSON.stringify({ type: 'issued', instructionId: 1 }))
+    const answer = JSON.stringify({ tasks: [first, second] })
+    const runs = await readTaktProject(project, now, fakeExec([answer]).exec)
+    assert.deepEqual(runs?.tasks.map((task) => ({
+      name: task.name,
+      step: task.progress?.mainline[0].step,
+      instructions: task.instructions
+    })), [
+      { name, step: 'plan', instructions: { pending: 1, delivered: 0, unconsumed: 0 } },
+      { name: second.name, step: undefined, instructions: { pending: 0, delivered: 0, unconsumed: 0 } }
+    ])
+    assert.equal(runs?.tasks[1].progress, undefined)
+
+    const retry = JSON.stringify({ tasks: [{ ...first, kind: 'pending', startedAt: null }] })
+    const retried = (await readTaktProject(project, now, fakeExec([retry]).exec))?.tasks[0]
+    assert.deepEqual(retried?.progress, runs?.tasks[0].progress)
+    assert.deepEqual(retried?.instructions, runs?.tasks[0].instructions)
+  })
+})
+
+test('reads GitHub PR checks and reviews and sorts an open PR ahead of a closed PR', async () => {
+  const first = 'https://github.com/example-org/sample-app/pull/1'
+  const second = 'https://github.com/example-org/sample-app/pull/2'
+  const open = { url: second, headRefName: 'feature/example', state: 'OPEN', isDraft: true, reviewDecision: 'CHANGES_REQUESTED',
+    statusCheckRollup: [{ state: 'SUCCESS' }, { status: 'COMPLETED', conclusion: 'FAILURE' }] }
+  const { exec, calls } = fakeExec([
+    JSON.stringify([open]),
+    JSON.stringify([
+      { url: first, headRefName: 'feature/example', state: 'MERGED', mergedAt: '2026-01-15T10:00:00Z' },
+      { url: second, headRefName: 'feature/example', state: 'OPEN', isDraft: true }
+    ])
+  ])
+  const prs = await listPullRequests('example-org/sample-app', exec)
+  assert.equal(calls.length, 2)
+  // Only the open PRs carry the slow check rollup; the full list is read without it.
+  assert.deepEqual(calls[0].args.slice(0, 6), ['pr', 'list', '--repo', 'github.com/example-org/sample-app', '--state', 'open'])
+  assert.match(calls[0].args.at(-1) ?? '', /statusCheckRollup/)
+  assert.deepEqual(calls[1].args.slice(0, 6), ['pr', 'list', '--repo', 'github.com/example-org/sample-app', '--state', 'all'])
+  assert.doesNotMatch(calls[1].args.at(-1) ?? '', /statusCheckRollup/)
+  assert.ok(calls.every(({ args }) => args[args.indexOf('--limit') + 1] === '200'))
+  assert.ok(calls[0].options.timeoutMs > 8_000)
+  assert.deepEqual(prs.map(({ url, state, checks, changesRequested, draft }) => [url, state, checks, changesRequested, draft]),
+    [[second, 'open', 'failure', true, true], [first, 'merged', 'none', false, false]])
+})
+
+test('reads git changes, unpushed commits and the GitHub repository from origin', async () => {
+  const status = '# branch.oid 0123abc\n# branch.head feature/example\n# branch.upstream origin/feature/example\n' +
+    '# branch.ab +3 -1\n? readme.md\n'
+  const { exec, calls } = fakeExec([status, 'git@github.com:example-org/sample-app.git\n'])
+  assert.deepEqual(await readGitStatus(PROJECT, exec), { dirty: true, unpushed: 3 })
+  assert.equal(await readGitHubRepository(PROJECT, exec), 'example-org/sample-app')
+  assert.ok(calls.every(({ file, options }) => file === 'git' && options.cwd === PROJECT && options.timeoutMs > 0))
+  assert.deepEqual(calls[0].args.slice(-3), ['status', '--porcelain=v2', '--branch'])
+  assert.equal(await readGitHubRepository(PROJECT, fakeExec(['ssh://git@example.com/example-org/sample-app']).exec), null)
+  // A clean branch with nothing ahead.
+  assert.deepEqual(await readGitStatus(PROJECT, fakeExec(['# branch.head main\n# branch.upstream origin/main\n# branch.ab +0 -0\n']).exec),
+    { dirty: false, unpushed: 0 })
+})
+
+test('a branch without an upstream has an unknown unpushed count, not an error', async () => {
+  assert.deepEqual(await readGitStatus(PROJECT, fakeExec(['# branch.oid 0123abc\n# branch.head feature/local\n']).exec),
+    { dirty: false, unpushed: null })
+})
+
+test('reads ols title, status and execution conclusions from their files', async () => {
+  await fixtureFiles(async (base, write) => {
+    const dir = '.ol-soldiers/goals/g001'
+    await write(`${dir}/goal.json`, { title: 'Sample goal' })
+    await write(`${dir}/state.json`, { status: 'confirmed' })
+    await write(`${dir}/executions/g001-e1/evaluation/evaluation.json`, { conclusion: 'not_achieved' })
+    await write(`${dir}/executions/g001-e2/order.md`, 'Example task')
+    await write('.ol-soldiers/goals/g002/goal.json', '{"title": "half writ')
+    const skipped: string[] = []
+    const [goal, ...rest] = await listGoals(base, (gid) => skipped.push(gid))
+    assert.equal(rest.length, 0)
+    assert.deepEqual(skipped, ['g002'])
+    assert.equal(goal.title, 'Sample goal')
+    assert.equal(goal.status, 'confirmed')
+    assert.deepEqual(goal.executions.sort((a, b) => a.eid.localeCompare(b.eid)),
+      [{ eid: 'g001-e1', conclusion: 'not_achieved' }, { eid: 'g001-e2', conclusion: null }])
+  })
+})
+
+test('uses the newest Claude quota file across profiles', async () => {
+  await fixtureFiles(async (base, write) => {
+    const dir = '.local/state/agents'
+    assert.equal(await readQuota(base), null)
+    await write(`${dir}/quota-claude-work.json`, { updated_at: 1, windows: { '5h': { pct: 7, resets_at: 4 } } })
+    await write(`${dir}/quota-claude-private.json`, { updated_at: 3, windows: { week: { pct: 42, resets_at: 5 } } })
+    await write(`${dir}/quota-codex-work.json`, { updated_at: 4, windows: { week: { pct: 1 } } })
+    assert.deepEqual(await readQuota(base), { updatedAt: 3, windows: { week: { pct: 42, resetsAt: 5 } } })
+  })
+})

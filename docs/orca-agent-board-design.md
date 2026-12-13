@@ -116,14 +116,14 @@ push していないコミットが無い、動いているエージェントが
 |---|---|---|
 | Orca | ワークツリーと今動いているエージェント | `orca worktree ps --json` |
 | Orca | 保存されたワークスペースの状態 | host API `workspace.list`（`includeStatus`、権限 `workspace:read`） |
-| Orca | 過去の会話の一覧（休止中のものを補う） | host API `agent.listSessions`（権限 `history:read`） |
-| TAKT | タスクの一覧 | `.takt/tasks.yaml` を直接読む |
-| TAKT | ステップの進み具合 | `.takt/runs/<runSlug>/meta.json` の `stepExecutions` と `status` |
-| TAKT | 積んだ指示の状態 | `.takt/runs/<runSlug>/interventions.jsonl` |
-| ols | ゴールのタイトルと判定 | `~/.ol-soldiers/goals/` を読む（`ols goal list` は 1 行の文字列なので補助） |
-| GitHub | PR の状態・CI・レビュー | `gh pr list --json` をリポジトリごとに 1 回 |
+| Orca | 過去の会話の一覧（休止中のものを補う） | host API `agent.listSessions` をワークスペースごとに呼ぶ（権限 `history:read`） |
+| TAKT | タスクの一覧 | `.takt/tasks.yaml` があるプロジェクトで `takt list --non-interactive --format json` を実行する。JSON を解析できなかったときは 1 回取り直す |
+| TAKT | ステップの進み具合 | 共有クローンまたはプロジェクトの `.takt/runs/<runSlug>/meta.json` の `stepExecutions`、`resume_point.stack`、状態と時刻 |
+| TAKT | 積んだ指示の状態 | プロジェクトの `.takt/runs/<runSlug>/interventions.jsonl` を優先し、無ければ共有クローンを読む |
+| ols | ゴールのタイトル・状態・実行ごとの判定 | `~/.ol-soldiers/goals/` の `goal.json`、`state.json`、`executions/<eid>/evaluation/evaluation.json` |
+| GitHub | PR の状態・CI・レビュー | Git の `origin` から GitHub リポジトリを判定し、`gh pr list --json` をリポジトリごとに 1 回呼ぶ |
 | ワークツリーの汚れ | 未コミット・未 push | `git status --porcelain` / `git rev-list @{u}..` |
-| 利用制限 | 5 時間・週 | `~/.local/state/agents/quota-claude-<profile>.json` と Codex のセッションログ（WezTerm と同じ） |
+| 利用制限 | 5 時間・週 | `~/.local/state/agents/quota-claude-<profile>.json` のうち更新が最も新しいファイル |
 
 更新の仕方:
 
@@ -133,7 +133,7 @@ push していないコミットが無い、動いているエージェントが
 - 通知は画面（custom editor）で `orca.on(...)` で受ける（画面を開いている間だけ届く）。受けたら、裏のコードにそのワークスペースの
   取り直しを頼む。ワークスペースの増減（`workspace.created` / `workspace.removed`）も同じ
 - 通知を取りこぼしても戻るように、取り直しは定期でも行う: Orca・TAKT のファイルは 15 秒、`gh` と `git` は 60 秒、ボタンでいつでも
-- 裏のコードが値を持ち、画面は差分だけ受け取る
+- 裏のコードが値を持ち、画面は更新後のスナップショットを受け取る。選択中の行と開いている詳細はキーで引き継ぐ
 
 ## 操作
 
@@ -188,15 +188,15 @@ push していないコミットが無い、動いているエージェントが
 
 ```
 orca/plugins/agent-board/
-├─ orca-plugin.json        execution: trusted-worker、custom editor `.agentboard`、権限 workspace:read / history:read / agent:read
+├─ orca-plugin.json        execution: trusted-worker、custom editor `.agentboard`、権限 workspace:read / history:read / agent:read / settings:own
 ├─ src/worker.ts           取り出し元ごとのアダプターを集めて、タスクの一覧を作る
-├─ src/adapters/           orca / takt / ols / github / git / quota
+├─ src/adapters/           orca / host / takt / ols / github / git / quota
 ├─ src/model.ts            タスクのモデルと状態の決め方（純粋な関数。テストを書く）
 ├─ src/protocol.ts         画面と裏のコードの取り決め
-└─ src/board.*             画面
+└─ src/board.*             画面（表示対象の計算と更新通知の処理は board-view.js）
 ```
 
-- 依存は増やさない（YAML の読み込みも、必要な範囲を自作するか TAKT の出力をファイルで受ける）
+- 追加のパッケージ依存は不要。TAKT のタスク一覧は CLI の JSON 出力を使う
 - 入れ方は `orca plugin install <このフォルダ>`。権限を増やしたときは、承認し直す
 
 ## 試作でわかったこと
@@ -226,4 +226,11 @@ orca/plugins/agent-board/
 
 ## 未決事項
 
+- 一覧・詳細の実装では `agora-development-core` の本筋を 5 ステップに固定した。ほかのワークフローではステップの初出順を使う。`plan-revise` と `plan-review-2` はワークフローの定義に従い、常に `plan-review` に付ける。`replan` は記録上で直前の本筋に付ける。記録は初出順なので、実際の遷移元と異なる場合がある。再投入で先行する本筋の記録がないときは、詳細に `replan` を表示し、一覧の現在位置と進捗バーの「いま」は省く。子ワークフローの記録は、そのワークフローが最初に現れた本筋に付ける。定義から本筋と入れ子の親子関係を取得する方法は未決定。
+- `takt list` の JSON から `runSlug` が取れないため、TAKT の命名規則に従ってタスク名・内容から候補を作る。開始時刻のあるタスクはその秒以降の候補を古い順に、開始時刻のないタスクは名前の新しい順に調べる。`meta.json` の `task` がタスクの内容または元のタスクディレクトリ名と一致した最初の候補から、進捗と指示件数を取得する。内容が完全に同じタスクの区別は未決定
+- 差分の転送は未実装。画面はスナップショット全体を受け取り、一覧と詳細を更新する
+- Codex の利用制限の取得と表示は今後の検討事項
+- TAKT の `exceeded` と `pr_failed` は、一覧の「要対応」に含める
+- 休止中の会話には最後の発言が含まれないため、履歴のタイトルを表示する
+- ルートの設定は Orca が扱える複数行の文字列にした。会話履歴は、Orca の API が 1 回あたり 500 件を受け付けないため、ワークスペースごとに取得する
 - `takt_tell_run` の実機での確認（次に本物のタスクを流すとき、害の無い一言を送って確かめる）
