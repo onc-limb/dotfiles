@@ -232,7 +232,7 @@ push していないコミットが無い、動いているエージェントが
 
 ```
 orca/plugins/agent-board/
-├─ orca-plugin.json        execution: trusted-worker、custom editor `.agentboard`、権限 workspace:read / history:read / agent:read / settings:own / terminal:send
+├─ orca-plugin.json        execution: trusted-worker、custom editor `.agentboard`、権限 workspace:read / history:read / agent:read / settings:own
 ├─ src/worker.ts           スナップショットの取得、会話と歩みの取得、送り先の再確認と送信
 ├─ src/adapters/           orca / host / takt / mcp / ols / github / git / quota
 ├─ src/model.ts            タスクのモデルと状態の決め方（純粋な関数。テストを書く）
@@ -281,9 +281,11 @@ orca/plugins/agent-board/
 
 ## 未決事項
 
-- 2 本目では、ターミナルへの送信に host API `terminal.sendText` を使う。チャットは `orca agent send` の正常終了で受付を表示する。操作表にある `orca orchestration send` と、受付後の `orca agent wait` は今後の検討事項。
+- 2 本目では、ターミナルへの送信に `orca terminal send --enter` を使う（host API の `terminal.sendText` はアクティブなワークツリーのターミナルしか受け付けず、ボードのタブを見ている間は別のワークツリーに届かないため。権限 `terminal:send` も要らなくなった）。チャットは `orca agent send` の正常終了で受付を表示する。受付後の `orca agent wait` と `--retry-request` を使った送り直しは今後の検討事項。
 - チャットかターミナルかは `worktree ps` の paneKey を通知と同じ規則で解釈する。一覧の `address` と通知の `terminalId` のどちらからも pane に対応する ID を得られないターミナルは、送信先に含めない。ID と実際のターミナルの照合は実機で確認する。
-- Orca の `terminal.sendText` はアクティブなワークツリー内のターミナルだけを受け付ける。送信前に Orca で対象のワークツリーをアクティブにする。別のワークツリーなら Orca が拒否し、ボードは拒否理由を表示して本文を保持する。
+- 送ったかどうか分からないとき（時間切れ、または Orca が `runtime_timeout`・`runtime_unavailable`・`operation_unknown` で答えたとき）は、失敗とは分けて「届いたか確認できませんでした。会話を確かめてから送り直してください」と出し、本文は残す。
+- 送り先は、書きかけの本文があり、その相手がまだ候補にいる間は替えない（あとから動いたエージェントに替わらない）。帯の行の詳細を開いたときは送り先を外す。
+- `takt-mcp` は道具を呼ぶたびに TAKT の manager の自動実行（`ensureManagerRun`）を確かめ、TAKT のゴールに紐づく待ちのタスクがあると、bin/takt の wrapper を通さずに `takt run` を始める。ols から積んだタスクは TAKT のゴールを持たないので今は起きないが、TAKT のゴールを使い始めるときは見直す。
 - Orca で開く、PR を開く、会話の再開、エージェントの起動、片付けは 3 本目で扱う。
 - 一覧・詳細の実装では `agora-development-core` の本筋を 5 ステップに固定した。ほかのワークフローではステップの初出順を使う。`plan-revise` と `plan-review-2` はワークフローの定義に従い、常に `plan-review` に付ける。`replan` は記録上で直前の本筋に付ける。記録は初出順なので、実際の遷移元と異なる場合がある。再投入で先行する本筋の記録がないときは、詳細に `replan` を表示し、一覧の現在位置と進捗バーの「いま」は省く。子ワークフローの記録は、そのワークフローが最初に現れた本筋に付ける。定義から本筋と入れ子の親子関係を取得する方法は未決定。
 - `takt list` の JSON から `runSlug` が取れないため、TAKT の命名規則に従ってタスク名・内容から候補を作る。開始時刻のあるタスクはその秒以降の候補を古い順に、開始時刻のないタスクは名前の新しい順に調べる。`meta.json` の `task` がタスクの内容または元のタスクディレクトリ名と一致した最初の候補から、進捗と指示件数を取得する。内容が完全に同じタスクの区別は未決定

@@ -294,7 +294,7 @@ describe('send targets', () => {
     assert.equal(state.target, null)
   })
 
-  test('does not redirect a draft when the displayed default disappears but follows a new default when both remain', () => {
+  test('does not redirect a draft when its recipient disappears, and keeps it while it remains', () => {
     const replacement = { ...chat, paneKey: 'structured-agent-session-2', orcaSessionId: 'sess-2', updatedAt: NOW }
     const task = row('draft', NOW, { agents: [chat] })
     const ids = new Map()
@@ -303,9 +303,10 @@ describe('send targets', () => {
     const draft = { key: targetKey(initial.target) }
     const both = grouped([{ ...task, agents: [chat, replacement] }])
     const replaced = grouped([{ ...task, agents: [replacement] }])
-    const newDefault = resolveSelection(both, task.key, undefined, ids, draft).target
-    assert.ok(newDefault?.kind === 'chat')
-    assert.equal(newDefault.orcaSessionId, 'sess-2')
+    // A newer agent appearing must not take over a message that is being written.
+    const kept = resolveSelection(both, task.key, undefined, ids, draft).target
+    assert.ok(kept?.kind === 'chat')
+    assert.equal(kept.orcaSessionId, 'sess-1')
     const lost = resolveSelection(replaced, task.key, undefined, ids, draft)
     assert.equal(lost.target, null)
     assert.equal(lost.missingTargetKey, draft.key)

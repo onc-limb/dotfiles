@@ -3,7 +3,7 @@
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { createActivate } from './worker'
 import { CONVERSATION, SEND, SNAPSHOT, TAKT_STEPS } from './requests.js'
-import { listSessions, listWorkspaces, sendToTerminal } from './adapters/host'
+import { listSessions, listWorkspaces } from './adapters/host'
 import { CommandFailedError, SOURCE_TIMEOUT } from './adapters/exec'
 import { listWorktrees, sendToChat } from './adapters/orca'
 import { TaktMcpError } from './adapters/mcp'
@@ -49,7 +49,7 @@ function project(kind: string, clone: boolean): TaktProject {
   }
 }
 
-type Calls = { chat: unknown[][]; tell: unknown[][]; read: unknown[][]; steps: unknown[]; trees: number; takt: number }
+type Calls = { chat: unknown[][]; tell: unknown[][]; read: unknown[][]; steps: unknown[]; terminal: unknown[]; trees: number; takt: number }
 
 function setup(options: {
   agents?: () => Agent[]
@@ -62,13 +62,12 @@ function setup(options: {
   listWorktreesFails?: () => boolean
   terminal?: (params: { terminalId: string; text: string; enter?: boolean }) => unknown
 } = {}) {
-  const calls: Calls = { chat: [], tell: [], read: [], steps: [], trees: 0, takt: 0 }
+  const calls: Calls = { chat: [], tell: [], read: [], steps: [], terminal: [], trees: 0, takt: 0 }
   const host = mockHost({
     settings: { roots: rootsSetting },
-    capabilities: ['workspace:read', 'history:read', 'agent:read', 'settings:own', 'terminal:send'],
+    capabilities: ['workspace:read', 'history:read', 'agent:read', 'settings:own'],
     results: {
-      'workspace.list': () => ({ workspaces: [], truncated: false }),
-      'terminal.sendText': options.terminal ?? (() => ({ accepted: true }))
+      'workspace.list': () => ({ workspaces: [], truncated: false })
     }
   })
   const activate = createActivate({
@@ -91,7 +90,12 @@ function setup(options: {
       calls.chat.push([id, text, now])
       await options.sendToChat?.(id, text, now)
     },
-    sendToTerminal,
+    sendToTerminal: async (terminalId: string, text: string) => {
+      const params = { terminalId, text, enter: true }
+      calls.terminal.push(params)
+      const answer = await (options.terminal ?? (() => ({ accepted: true })))(params) as { accepted?: boolean }
+      if (answer?.accepted === false) throw new Error('ターミナルが送信を受け付けませんでした')
+    },
     tellRun: async (projectPath: string, runSlug: string, content: string) => {
       calls.tell.push([projectPath, runSlug, content])
       return options.tellRun ? options.tellRun(projectPath, runSlug, content)
@@ -198,12 +202,12 @@ test('chat: an interrupt is refused if the fresh state no longer permits it on t
   })
 })
 
-test('terminal: an accepted send goes through terminal.sendText with enter', async () => {
+test('terminal: an accepted send types the text and Enter into the terminal', async () => {
   const context = setup()
   await withWorker(context, async (worker) => {
     const result = await worker.request(SEND, { target: TERMINAL, text: 'run the checks', mode: 'queue' }) as { status: string }
     assert.equal(result.status, 'accepted')
-    assert.deepEqual(context.host.callsOf('terminal.sendText'), [{ terminalId: 'terminal-7', text: 'run the checks', enter: true }])
+    assert.deepEqual(context.calls.terminal, [{ terminalId: 'terminal-7', text: 'run the checks', enter: true }])
     assert.deepEqual(worker.refusals, [])
   })
 })
@@ -232,7 +236,7 @@ test('terminal: snapshot address is selectable without notifications and reaches
       assert.equal(selection.target.terminalId, id)
       assert.equal((await worker.request(SEND, { target: sendAddress(selection.target), text: 'hello', mode: 'queue' })).status, 'accepted')
     }
-    assert.deepEqual(context.host.callsOf('terminal.sendText'), [
+    assert.deepEqual(context.calls.terminal, [
       { terminalId: 'terminal-from-ps', text: 'hello', enter: true },
       { terminalId: 'terminal-from-refresh', text: 'hello', enter: true }
     ])
@@ -281,7 +285,7 @@ for (const [scenario, firstTitle, secondTitle, labelEnd] of [
 
 for (const [label, answer, reason] of [
   ['not accepted', () => ({ accepted: false }), 'ターミナルが送信を受け付けませんでした'],
-  ['refused by the host', () => { throw hostError('action_failed', 'terminal is outside the active worktree') }, 'terminal is outside the active worktree']
+  ['refused by Orca', () => { throw new Error('terminal not found') }, 'terminal not found']
 ] as const) {
   test(`terminal: a send ${label} is a failure with a reason`, async () => {
     const context = setup({ terminal: answer })
@@ -302,7 +306,7 @@ test('terminal: a terminal agent gone from the fresh list is not sent to', async
     present = false
     const result = await worker.request(SEND, { target: TERMINAL, text: 'run the checks', mode: 'queue' }) as { status: string }
     assert.equal(result.status, 'gone')
-    assert.deepEqual(context.host.callsOf('terminal.sendText'), [])
+    assert.deepEqual(context.calls.terminal, [])
   })
 })
 
@@ -313,7 +317,7 @@ test('terminal: a new session in the same pane cannot receive a stale send', asy
     session = 'replacement-session'
     const result = await worker.request(SEND, { target: TERMINAL, text: 'run the checks', mode: 'queue' })
     assert.equal(result.status, 'gone')
-    assert.deepEqual(context.host.callsOf('terminal.sendText'), [])
+    assert.deepEqual(context.calls.terminal, [])
   })
 })
 
@@ -376,7 +380,7 @@ test('refuses blank text, interrupting a terminal or TAKT, an unknown mode and a
     }
     assert.deepEqual(context.calls.chat, [])
     assert.deepEqual(context.calls.tell, [])
-    assert.deepEqual(context.host.callsOf('terminal.sendText'), [])
+    assert.deepEqual(context.calls.terminal, [])
   })
 })
 

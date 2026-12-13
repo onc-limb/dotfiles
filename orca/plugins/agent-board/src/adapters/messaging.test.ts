@@ -4,8 +4,8 @@ import { EventEmitter } from 'node:events'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { assert, test } from 'orca/testing'
-import { AdapterTimeoutError, CommandFailedError } from './exec'
-import { listWorktrees, readConversation, sendToChat } from './orca'
+import { AdapterTimeoutError, CommandFailedError, SendOutcomeUnknownError } from './exec'
+import { listWorktrees, readConversation, sendToChat, sendToTerminal } from './orca'
 import { readStepLog, readTaktProject, tellRun } from './takt'
 import { TaktMcpError } from './mcp'
 import { fakeExec, fixtureFiles } from './test-fixtures'
@@ -79,14 +79,14 @@ test('sends to a chat as separate arguments, with --now only when interrupting',
   await sendToChat('sess-1', 'テストを先に直して', true, interrupt.exec)
   assert.equal(interrupt.calls[0].file, 'orca')
   assert.deepEqual(interrupt.calls[0].args,
-    ['agent', 'send', 'orca_session_id:sess-1', 'テストを先に直して', '--now', '--json'])
+    ['agent', 'send', 'orca_session_id:sess-1', '--text=テストを先に直して', '--now', '--json'])
   assert.ok(interrupt.calls[0].options.timeoutMs > 0)
 
   for (const [text, argument] of [
     ['--now と書いた文', '--text=--now と書いた文'],
     ['--now', '--text=--now'],
     ['--environment=other-host', '--text=--environment=other-host'],
-    ['$(rm -rf ~)', '$(rm -rf ~)']
+    ['$(rm -rf ~)', '--text=$(rm -rf ~)']
   ]) {
     const queued = fakeExec(['{}'])
     await sendToChat('sess-1', text, false, queued.exec)
@@ -110,8 +110,28 @@ test('only structured chat refusal reasons replace the command diagnostic', asyn
   }
   await assert.rejects(sendToChat('sess-1', text, false, async () => {
     throw new CommandFailedError('orca', 1, { stdout: JSON.stringify({ error: { message: `Chat is closed. ${text}` } }) })
-  }), (error: unknown) => error instanceof Error && error.name === 'ChatSendError' &&
+  }), (error: unknown) => error instanceof Error && error.name === 'OrcaSendError' &&
     error.message.includes('Chat is closed.') && !error.message.includes(text))
+})
+
+test('a send whose outcome Orca cannot tell, or that times out, is unknown rather than failed', async () => {
+  for (const code of ['runtime_timeout', 'runtime_unavailable', 'operation_unknown']) {
+    await assert.rejects(sendToChat('sess-1', 'hello', false, async () => {
+      throw new CommandFailedError('orca', 1, { stdout: JSON.stringify({ error: { code, message: 'The message may have been accepted.' } }) })
+    }), (error: unknown) => error instanceof SendOutcomeUnknownError)
+  }
+  await assert.rejects(sendToTerminal('term_1', 'hello', async () => { throw new AdapterTimeoutError('orca') }),
+    (error: unknown) => error instanceof SendOutcomeUnknownError)
+})
+
+test('sends to a terminal with the CLI, which reaches terminals outside the active worktree', async () => {
+  const sent = fakeExec(['{}'])
+  await sendToTerminal('term_1', '--continue the checks', sent.exec)
+  assert.deepEqual(sent.calls[0].args,
+    ['terminal', 'send', '--terminal', 'term_1', '--text=--continue the checks', '--enter', '--json'])
+  await assert.rejects(sendToTerminal('term_1', 'hello', async () => {
+    throw new CommandFailedError('orca', 1, { stdout: JSON.stringify({ error: { code: 'not_found', message: 'terminal not found' } }) })
+  }), (error: unknown) => error instanceof Error && error.message === 'terminal not found' && !(error instanceof SendOutcomeUnknownError))
 })
 
 test('returns the run slug and the run folder it read for each TAKT task', async () => {

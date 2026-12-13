@@ -401,7 +401,10 @@ function renderSendState() {
   submit.disabled = !selection.target || sender.busy || !sender.text.trim()
   submit.textContent = sender.busy ? '送信中…' : '送信'
   sendResult.textContent = sender.result
-    ? (sender.result.status === 'accepted' ? sender.result.message : `送信できませんでした（${sender.result.message}）`) : ''
+    ? (sender.result.status === 'accepted' ? sender.result.message
+      : sender.result.status === 'unknown'
+        ? `届いたか確認できませんでした（${sender.result.message}）。会話を確かめてから送り直してください`
+        : `送信できませんでした（${sender.result.message}）`) : ''
   sendResult.classList.toggle('attention', !!sender.result && sender.result.status !== 'accepted')
 }
 
@@ -423,7 +426,12 @@ function selectTile(key) {
 /** @param {string} key */
 function openDetail(key) {
   if (!canOpenTaskDetail(key, selection.key, tileButtons.has(key), sender.busy)) return
-  selectTile(key)
+  if (tileButtons.has(key)) selectTile(key)
+  else {
+    // A strip row is not a tile: clear the target so a message cannot go to the previously selected tile.
+    selection = resolveSelection(tiled, undefined, undefined, terminalIds, undefined)
+    renderComposer()
+  }
   detailKey = key
   render()
   back.focus()

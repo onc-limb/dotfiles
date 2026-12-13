@@ -259,13 +259,43 @@ test('SCN-U7-N3: refresh keeps the first returned answer when repeated text matc
 
   source.append([question, toolItem, answer])
   await feed.refresh()
+  // The shown 90 messages match from the second entry of the window, so the new exchange is shown and
+  // the one older duplicate answer before it stays hidden until requested.
   const { entries, limited, canLoadOlder } = feed.current()
-  assert.equal(entries.length, 91)
-  assert.deepEqual(entries, [...initial.slice(1), question, answer])
+  assert.equal(entries.length, 90)
+  assert.deepEqual(entries.slice(-2), [question, answer])
   assert.equal(limited, true)
-  assert.equal(canLoadOlder, false)
+  assert.equal(canLoadOlder, true)
   await feed.loadOlder()
-  assert.deepEqual(source.limits.slice(requestsBeforeRefresh), [100])
+  assert.equal(feed.current().entries.length, 91)
+  assert.equal(feed.current().canLoadOlder, false)
+  assert.deepEqual(source.limits.slice(requestsBeforeRefresh), [100, 100])
+})
+
+test('a refresh does not widen the view when the newest message matches the oldest one in the window', async () => {
+  // The latest user message repeats one at the start of the 100-item window; with no new messages the
+  // view must stay at its 20 messages.
+  const source = conversationSource([{ role: 'user', text: '続けて' }, ...messages(1, 98), { role: 'user', text: '続けて' }, ...messages(99, 117)])
+  const feed = conversationFeed(source.load)
+  await feed.start()
+  assert.equal(feed.current().entries.length, 20)
+  await feed.refresh()
+  assert.equal(feed.current().entries.length, 20)
+})
+
+test('a refresh keeps the view size when the last message changed while it was being written', async () => {
+  const history: ConversationItem[] = [...messages(1, 60), { role: 'assistant', text: '途中まで' }]
+  const load = async (limit: number) => {
+    const items = history.slice(-limit)
+    return { entries: items.filter((item) => 'role' in item), items, limited: history.length > limit, state: null }
+  }
+  const feed = conversationFeed(load)
+  await feed.start()
+  assert.equal(feed.current().entries.length, 20)
+  history[history.length - 1] = { role: 'assistant', text: '途中まで書いた返事の全体' }
+  await feed.refresh()
+  assert.equal(feed.current().entries.length, 20)
+  assert.deepEqual(feed.current().entries.at(-1), { role: 'assistant', text: '途中まで書いた返事の全体' })
 })
 
 test('SCN-U7-P3: refresh keeps unique older messages hidden until requested', async () => {
