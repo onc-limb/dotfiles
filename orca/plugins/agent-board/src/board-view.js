@@ -1,0 +1,134 @@
+import { REFRESH_WORKSPACE, SNAPSHOT } from './requests.js'
+
+/** @typedef {import('./protocol').BoardSnapshot} BoardSnapshot */
+/** @typedef {import('./protocol').BoardScope} BoardScope */
+/** @typedef {import('./protocol').GroupedRow} GroupedRow */
+/** @typedef {import('./protocol').SnapshotScope} SnapshotScope */
+/** @typedef {import('./protocol').WorkspaceRefresh} WorkspaceRefresh */
+
+const FAST_MS = 15_000
+const SLOW_MS = 60_000
+
+const REQUEST_OPTIONS = { timeoutMs: 120_000 }
+
+/** @param {BoardSnapshot} snapshot @param {BoardScope} scope @param {boolean} cleanupOnly */
+export function visibleRows(snapshot, scope, cleanupOnly) {
+  /** @param {GroupedRow} entry */
+  const inScope = ({ row }) => scope === 'all' || row.kind === scope
+  const pinned = snapshot.pinned.filter(inScope)
+  const groups = snapshot.groups.map(({ group, rows }) => ({
+    group,
+    rows: rows.filter((entry) => inScope(entry) && (group !== 'idle' || !cleanupOnly || entry.cleanupCandidate))
+  }))
+  return {
+    pinned, groups,
+    attention: snapshot.pinned.filter(({ group }) => group === 'attention').length +
+      (snapshot.groups.find(({ group }) => group === 'attention')?.rows.length ?? 0),
+    keys: [...pinned, ...groups.flatMap(({ rows }) => rows)].map(({ row }) => row.key)
+  }
+}
+
+/** @param {string[]} keys @param {string | undefined} key @param {-1 | 1} direction */
+export function moveSelection(keys, key, direction) {
+  const index = key === undefined ? -1 : keys.indexOf(key)
+  if (index === -1) return keys[0]
+  return keys[Math.max(0, Math.min(keys.length - 1, index + direction))]
+}
+
+/** @param {string[]} keys @param {string | undefined} focusedKey @param {string | undefined} selectedKey */
+export function focusTarget(keys, focusedKey, selectedKey) {
+  if (focusedKey !== undefined && keys.includes(focusedKey)) return focusedKey
+  if (selectedKey !== undefined && keys.includes(selectedKey)) return selectedKey
+  return keys[0]
+}
+
+/**
+ * @param {import('orca/frame').OrcaFrameApi} orca
+ * @param {(snapshot: BoardSnapshot) => void} render
+ * @param {(error: unknown) => void} reportError
+ * @param {{setInterval(callback: () => void, delay: number): number, clearInterval(id: number): void}} clock
+ */
+export function connectBoard(orca, render, reportError, clock) {
+  let closed = false
+  let draining = false
+  /** @type {unknown} */
+  let requestError
+  /** @type {Set<SnapshotScope>} */
+  const scopes = new Set()
+  /** @type {Map<string, WorkspaceRefresh>} */
+  const targets = new Map()
+
+  async function drain() {
+    if (draining || closed) return
+    draining = true
+    try {
+      while (!closed && (scopes.size || targets.size)) {
+        const scope = scopes.has('all') ? 'all' : targets.size ? null : scopes.has('slow') ? 'slow' : 'fast'
+        try {
+          /** @type {BoardSnapshot} */
+          let snapshot
+          if (scope) {
+            if (scope === 'all') scopes.clear()
+            else scopes.delete(scope)
+            snapshot = await orca.plugin.request(SNAPSHOT, { scope }, REQUEST_OPTIONS)
+          } else {
+            const key = targets.keys().next().value
+            if (key === undefined) break
+            const target = targets.get(key)
+            targets.delete(key)
+            if (!target) continue
+            snapshot = await orca.plugin.request(REFRESH_WORKSPACE, target, REQUEST_OPTIONS)
+          }
+          if (!closed) {
+            requestError = undefined
+            render(snapshot)
+          }
+        } catch (error) {
+          if (!closed) {
+            requestError = error
+            reportError(error)
+          }
+        }
+      }
+    } finally {
+      draining = false
+    }
+  }
+
+  /** @param {SnapshotScope} scope */
+  function refresh(scope) {
+    scopes.add(scope)
+    return drain()
+  }
+
+  const subscriptions = /** @type {const} */ (['agent.status.changed', 'workspace.created', 'workspace.removed'])
+    .map((event) => orca.on(event, (payload) => {
+      const { workspaceId, workspaceListId } = payload
+      const path = 'path' in payload ? payload.path : undefined
+      const key = workspaceListId ?? workspaceId ?? path ?? ''
+      const target = {
+        ...targets.get(key),
+        ...(workspaceId ? { workspaceId } : {}),
+        ...(workspaceListId ? { workspaceListId } : {}),
+        ...(path ? { path } : {})
+      }
+      if (event === 'workspace.removed') target.removed = true
+      else if (event === 'workspace.created') delete target.removed
+      targets.set(key, target)
+      return drain()
+    }))
+  const fast = clock.setInterval(() => void refresh('fast'), FAST_MS)
+  const slow = clock.setInterval(() => void refresh('slow'), SLOW_MS)
+  void refresh('all')
+
+  return {
+    refresh: () => refresh('all'),
+    currentError: () => requestError,
+    dispose() {
+      closed = true
+      clock.clearInterval(fast)
+      clock.clearInterval(slow)
+      for (const subscription of subscriptions) subscription.dispose()
+    }
+  }
+}

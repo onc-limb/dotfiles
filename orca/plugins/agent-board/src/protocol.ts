@@ -1,0 +1,133 @@
+import { REFRESH_WORKSPACE, SNAPSHOT } from './requests.js'
+
+type RootKind = 'work' | 'private'
+export type BoardScope = 'all' | RootKind
+export type Root = { name: string; kind: RootKind; path: string }
+export type AgentState = 'working' | 'waiting' | 'permission' | 'done' | 'unknown'
+export type Agent = {
+  agent: string | null
+  state: AgentState
+  title: string | null
+  message: string | null
+  updatedAt: number | null
+}
+export type Worktree = {
+  repo: string
+  kind: 'git' | 'folder' | 'unknown'
+  displayName: string
+  path: string
+  branch: string | null
+  lastActivityAt: number | null
+  agents: Agent[]
+  hostId?: string | null
+  isMainWorktree?: boolean
+}
+export type Workspace = {
+  id: string
+  path: string
+  hostId?: string | null
+  status?: { state: string; lastActivityAt: number | null }
+}
+export type Session = {
+  sessionId: string
+  agent: string
+  title: string
+  workspaceId: string | null
+  branch: string | null
+  updatedAt: number
+  running: boolean
+}
+export type PullRequest = {
+  branch: string
+  url: string
+  state: 'open' | 'merged' | 'closed'
+  draft: boolean
+  checks: 'failure' | 'pending' | 'success' | 'none'
+  changesRequested: boolean
+  completedAt: number | null
+}
+export type GitStatus = { dirty: boolean; unpushed: number | null }
+export type Step = { workflow: string; step: string }
+export type StepExecution = Step & { count: number }
+export type RunProgress = {
+  mainline: (StepExecution & { mark: 'done' | 'current' | 'pending'; children: StepExecution[] })[]
+  current: Step | null
+  status: string
+  iteration: number
+  elapsedMs: number
+}
+export type InterventionCounts = { pending: number; delivered: number; unconsumed: number }
+export type TaktTask = {
+  name: string
+  kind: string
+  branch: string | null
+  worktreePath: string | null
+  prUrl: string | null
+  startedAt: number | null
+  completedAt: number | null
+  progress?: RunProgress
+  instructions?: InterventionCounts
+}
+export type TaktProject = { projectPath: string; tasks: TaktTask[] }
+export type TaktRun = TaktTask & { key: string; sessions: Session[]; pr: PullRequest | null }
+export type OlsGoal = {
+  gid: string
+  title: string
+  status: string
+  executions: { eid: string; conclusion: string | null }[]
+}
+export type GoalEntry = {
+  gid: string
+  title: string
+  status: string
+  executions: { eid: string; conclusion: string | null; run: TaktRun }[]
+}
+export type TaskRow = {
+  key: string
+  path: string
+  name: string
+  kind: RootKind | null
+  isRoot: boolean
+  isMainWorktree: boolean
+  branch: string | null
+  workspaceStatus: Workspace['status'] | null
+  agents: Agent[]
+  sessions: Session[]
+  taktRuns: TaktRun[]
+  goals: GoalEntry[]
+  pr: PullRequest | null
+  prKnown: boolean
+  git: GitStatus | null
+  lastActivityAt: number | null
+  completedAt: number | null
+}
+export type Group = 'attention' | 'active' | 'recent' | 'idle'
+export type RowSummary = {
+  agent: Agent | null
+  runCount: number
+  goalCount: number
+  run: { name: string; kind: string; step: string | null; position: number; total: number } | null
+}
+export type GroupedRow = { row: TaskRow; group: Group; summary: RowSummary; cleanupCandidate: boolean }
+export type Quota = {
+  windows: Partial<Record<'5h' | 'week', { pct: number; resetsAt: number | null }>>
+  updatedAt: number
+}
+export type AdapterErrorEntry = { source: string; message: string }
+export type BoardSnapshot = {
+  pinned: GroupedRow[]
+  groups: { group: Group; rows: GroupedRow[] }[]
+  defaultScope: BoardScope
+  quota: Quota | null
+  updatedAt: number
+  errors: AdapterErrorEntry[]
+}
+export type SnapshotScope = 'fast' | 'slow' | 'all'
+export type WorkspaceRefresh = { workspaceId?: string; workspaceListId?: string; path?: string; removed?: true }
+
+declare module 'orca' {
+  interface PluginRequests {
+    [SNAPSHOT]: { input: { scope: SnapshotScope }; output: BoardSnapshot }
+    [REFRESH_WORKSPACE]: { input: WorkspaceRefresh; output: BoardSnapshot }
+  }
+}

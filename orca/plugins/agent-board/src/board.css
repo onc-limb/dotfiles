@@ -1,0 +1,41 @@
+:root {
+  color-scheme: light dark;
+  color: var(--orca-foreground, CanvasText);
+  background: var(--orca-background, Canvas);
+  font: 13px/1.45 system-ui, sans-serif;
+  --edge: color-mix(in srgb, currentColor 18%, transparent);
+  --muted: color-mix(in srgb, currentColor 70%, transparent);
+  --active: color-mix(in srgb, Highlight 17%, transparent);
+}
+body { margin: 0; }
+header { position: sticky; top: 0; z-index: 1; background: var(--orca-background, Canvas); }
+header, fieldset, .group-title { display: flex; align-items: center; flex-wrap: wrap; gap: 0.65rem; }
+header { padding: 0.8rem 1rem; border-bottom: 1px solid var(--edge); }
+fieldset { margin: 0; padding: 0; border: 0; gap: 0.2rem; }
+#updated { margin-inline-start: auto; color: var(--muted); }
+button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--edge); border-radius: 4px; padding: 0.25rem 0.55rem; cursor: pointer; }
+button:hover, [aria-pressed="true"], .task[aria-current="true"] { background: var(--active); }
+:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
+main { display: grid; grid-template-columns: minmax(19rem, 1fr) minmax(20rem, 1fr); align-items: start; }
+#tasks, #detail { padding: 1rem; min-width: 0; }
+#detail { border-inline-start: 1px solid var(--edge); min-height: 12rem; }
+#errors { padding: 0.5rem 2rem; margin: 0; border-bottom: 1px solid var(--edge); }
+#errors, .attention { color: light-dark(#8b3c00, #ffc08c); }
+h2 { font-size: 1rem; margin: 0.2rem 0 0.5rem; }
+h3 { font-size: 0.95rem; margin: 1rem 0 0.4rem; }
+.group { margin-bottom: 0.7rem; }
+.group-title { border-bottom: 1px solid var(--edge); margin-bottom: 0.2rem; justify-content: space-between; }
+.task { display: grid; grid-template-columns: 1fr auto; width: 100%; text-align: start; gap: 0.1rem 0.55rem; border-color: transparent; padding: 0.45rem; }
+.task-summary { grid-column: 1 / -1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
+.task-name, summary, #detail { overflow-wrap: anywhere; }
+.task small { color: var(--muted); }
+details { border: 1px solid var(--edge); border-radius: 4px; margin: 0.3rem 0; padding: 0.35rem 0.55rem; }
+summary { cursor: pointer; }
+.steps { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: flex-start; }
+.steps details[data-mark="current"] { border-color: Highlight; background: var(--active); }
+.progress-line { margin: 0.45rem 0; color: var(--muted); }
+.empty { color: var(--muted); }
+@media (max-width: 720px) {
+  main { grid-template-columns: 1fr; }
+  #detail { border-inline-start: 0; border-top: 1px solid var(--edge); }
+}
