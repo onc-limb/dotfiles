@@ -363,7 +363,8 @@ TAKT_GLOBS = os.environ.get(
 # Colon-separated globs of run meta.json files of takt-wt runs (<worktrees>/<project>/<worktree>/.takt/runs/<slug>)
 TAKT_RUN_GLOBS = os.environ.get(
     "AGENT_DASHBOARD_TAKT_RUN_GLOBS",
-    "~/Documents/*/projects/worktrees/*/*/.takt/runs/*/meta.json:~/work/*/projects/worktrees/*/*/.takt/runs/*/meta.json",
+    "~/Documents/*/worktrees/*/*/.takt/runs/*/meta.json:~/work/*/worktrees/*/*/.takt/runs/*/meta.json"
+    ":~/Documents/*/projects/worktrees/*/*/.takt/runs/*/meta.json:~/work/*/projects/worktrees/*/*/.takt/runs/*/meta.json",
 )
 # A finished job stays while it waits for a person (its PR is open / its takt-wt worktree has uncommitted changes)
 # and goes as soon as it is settled (PR merged or closed / the changes committed). Jobs that cannot be told apart
@@ -667,7 +668,9 @@ def takt_jobs():
             seen.add(real)
             # <worktrees>/<project>/<worktree>/.takt/runs/<slug>/meta.json
             wt = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(real))))
-            if wt in queued_dirs:
+            # TAKT's own clones (a .git directory, not a worktree's .git file) also sit under worktrees/;
+            # their runs are reported through tasks.yaml.
+            if wt in queued_dirs or os.path.isdir(os.path.join(wt, ".git")):
                 continue
             meta = read_json(path)
             # A worktree is reused for several runs: only its latest run tells where it stands

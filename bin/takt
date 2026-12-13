@@ -280,6 +280,19 @@ else
   esac
 fi
 
+# --- worktree location -----------------------------------------------------
+
+# The clones TAKT makes for its tasks go to <root>/worktrees/<project>/, the
+# same place as every other worktree of the project (Orca's, ols's), where
+# <root> is the directory that holds projects/.
+# Only for a project whose main checkout sits directly in <root>/projects/;
+# elsewhere TAKT's own default (../takt-worktrees) is left as it is.
+projects_dir="$(dirname "$main_checkout")"
+if [[ "$(basename "$projects_dir")" == projects ]]; then
+  export TAKT_WORKTREE_DIR="$(dirname "$projects_dir")/worktrees/$(basename "$main_checkout")"
+  mkdir -p "$TAKT_WORKTREE_DIR"
+fi
+
 # --- 2. agora's design knowledge -------------------------------------------
 
 # Runs the real takt; after run / watch, also the PR report (its failure does
