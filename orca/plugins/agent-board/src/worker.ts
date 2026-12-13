@@ -13,10 +13,10 @@ import { listGoals } from './adapters/ols'
 import { listPullRequests } from './adapters/github'
 import { readGitHubRepository, readGitStatus } from './adapters/git'
 import { readQuota } from './adapters/quota'
-import { SOURCE_TIMEOUT, withTimeout } from './adapters/exec'
+import { GITHUB_SOURCE_TIMEOUT, SOURCE_TIMEOUT, withTimeout } from './adapters/exec'
 
 const realDeps = {
-  home: homedir, now: Date.now, sourceTimeoutMs: SOURCE_TIMEOUT,
+  home: homedir, now: Date.now, sourceTimeoutMs: SOURCE_TIMEOUT, githubTimeoutMs: GITHUB_SOURCE_TIMEOUT,
   listWorktrees, listSessions, listWorkspaces, readTaktProject,
   listGoals, listPullRequests, readGitHubRepository, readGitStatus, readQuota
 }
@@ -92,8 +92,8 @@ export function createActivate(deps: Dependencies) {
       else errors.delete(source)
     }
 
-    async function source<T>(name: string, read: () => Promise<T>): Promise<T | undefined> {
-      const settled = await collect([withTimeout(Promise.resolve().then(read), deps.sourceTimeoutMs, name)])
+    async function source<T>(name: string, read: () => Promise<T>, timeoutMs = deps.sourceTimeoutMs): Promise<T | undefined> {
+      const settled = await collect([withTimeout(Promise.resolve().then(read), timeoutMs, name)])
       recordError(name, settled.failure)
       return settled.values[0]
     }
@@ -162,7 +162,10 @@ export function createActivate(deps: Dependencies) {
           historyFailures.set(workspaceId, errorMessage(result.reason))
           return []
         }
-        if (result.value.truncated) historyFailures.set(workspaceId, `会話の履歴が上限の ${SESSION_LIMIT} 件で切れた`)
+        if (result.value.truncated) {
+          const where = workspaces.find((workspace) => workspace.id === workspaceId)?.path ?? workspaceId
+          historyFailures.set(workspaceId, `${where}: 会話の履歴が上限の ${SESSION_LIMIT} 件で切れた`)
+        }
         else historyFailures.delete(workspaceId)
         updated.add(workspaceId)
         return result.value.sessions
@@ -180,15 +183,13 @@ export function createActivate(deps: Dependencies) {
       return paths.flatMap((path) => found.values.has(path) ? found.values.get(path) ?? [] : previous.get(path) ?? [])
     }
 
+    // git is only used to decide cleanup candidates, so an unread path stays unknown rather than
+    // reusing a stale "clean" value.
     async function readGit(paths: string[]) {
       const found = await source('git', () => collectByKey(paths, (path) => deps.readGitStatus(path)))
-      const git = new Map<string, GitStatus>()
-      for (const path of paths) {
-        const value = found?.values.has(path) ? found.values.get(path) : gitByPath.get(path)
-        if (value) git.set(path, value)
-      }
-      if (found) recordError('git', found.failure)
-      return git
+      if (!found) return new Map<string, GitStatus>()
+      recordError('git', found.failure)
+      return found.values
     }
 
     async function readGitHub(paths: string[]) {
@@ -204,7 +205,7 @@ export function createActivate(deps: Dependencies) {
             return value ? [[path, value] as const] : []
           })
         }
-      })
+      }, deps.githubTimeoutMs)
       const prs = new Map(paths.flatMap((path) => {
         const value = prsByPath.get(path)
         return value ? [[path, value] as const] : []
