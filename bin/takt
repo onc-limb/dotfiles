@@ -73,6 +73,12 @@
 set -euo pipefail
 
 die() { printf 'takt wrapper: %s\n' "$*" >&2; exit 2; }
+# TAKT runs quality gate commands without HOME. Fall back to the account's home
+# folder (bash expands ~ from the user database when HOME is unset).
+if [[ -z "${HOME:-}" ]]; then
+  HOME="$(cd ~ 2>/dev/null && pwd)" || die "HOME is not set and the home folder cannot be found"
+  export HOME
+fi
 # realpath for paths that may not exist (macOS realpath has no -m).
 canon() { if [[ -e "$1" ]]; then realpath "$1"; else printf '%s\n' "$1"; fi; }
 under() { [[ "$1" == "$2" || "$1" == "$2"/* ]]; }
