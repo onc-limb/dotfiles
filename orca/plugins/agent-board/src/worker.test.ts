@@ -37,7 +37,7 @@ const rootsSetting = 'example | work | ~/src/example-root'
 function mountBoard(host: ReturnType<typeof mockHost>, overrides: Partial<Parameters<typeof createActivate>[0]>) {
   return mountWorker({
     default: createActivate({
-      home: () => HOME, now: () => NOW, sourceTimeoutMs: SOURCE_TIMEOUT,
+      home: () => HOME, now: () => NOW, sourceTimeoutMs: SOURCE_TIMEOUT, githubTimeoutMs: SOURCE_TIMEOUT,
       listWorktrees: async () => [], listSessions, listWorkspaces,
       readTaktProject: async () => null, listGoals: async () => [], readQuota: async () => null,
       readGitHubRepository: async () => null, readGitStatus: async () => ({ dirty: false, unpushed: 0 }),
@@ -95,7 +95,7 @@ test('shows an unsafe TAKT project error and keeps runs from other projects', as
   }
 })
 
-test('a failed TAKT or git read keeps the values it last returned for that path', async () => {
+test('a failed TAKT read keeps its last runs, and a failed git read leaves git unknown', async () => {
   const host = mockHost({
     settings: { roots: rootsSetting },
     results: { 'workspace.list': () => ({ workspaces: [], truncated: false }) }
@@ -127,7 +127,7 @@ test('a failed TAKT or git read keeps the values it last returned for that path'
     const failed = await worker.request(SNAPSHOT, { scope: 'all' })
     const row = rows(failed).find(({ row }) => row.path === MAIN)?.row
     assert.deepEqual(row?.taktRuns.map(({ name }) => name), ['ols-g001-e1'])
-    assert.deepEqual(row?.git, { dirty: true, unpushed: 2 })
+    assert.equal(row?.git, null)
     const sources = failed.errors.map(({ source }) => source).sort()
     assert.deepEqual(sources, ['git', 'takt'])
     assert.ok(failed.errors.find(({ source }) => source === 'git')?.message.includes(MAIN))
