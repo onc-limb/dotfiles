@@ -1,5 +1,5 @@
 import type { Agent, AgentState, Conversation, ConversationItem, Worktree } from '../protocol'
-import { array, COMMAND_TIMEOUT, CommandFailedError, exec, optionalString, parseJson, record, string, timestamp, type Exec } from './exec'
+import { array, COMMAND_TIMEOUT, CommandFailedError, exec, optionalString, parseJson, record, string, timestamp, type Exec, AdapterTimeoutError, SendOutcomeUnknownError } from './exec'
 
 function agentState(value: unknown): AgentState {
   switch (value) {
@@ -50,31 +50,45 @@ export async function readConversation(id: string, limit: number, run: Exec = ex
   }
 }
 
-export async function sendToChat(id: string, text: string, now: boolean, run: Exec = exec): Promise<void> {
-  // Orca parses a positional argument beginning with "--" as a flag.
-  const body = text.startsWith('--') ? `--text=${text}` : text
+// Orca answers these when it cannot tell whether it delivered the message.
+const UNKNOWN_CODES = new Set(['runtime_timeout', 'runtime_unavailable', 'operation_unknown'])
+
+async function sendWithOrca(args: string[], text: string, run: Exec) {
   try {
-    await run('orca', ['agent', 'send', sessionAddress(id), body, ...(now ? ['--now'] : []), '--json'],
-      { timeoutMs: COMMAND_TIMEOUT })
+    await run('orca', [...args, '--json'], { timeoutMs: COMMAND_TIMEOUT })
   } catch (error) {
-    const reason = error instanceof CommandFailedError && error.stdout ? chatFailureReason(error.stdout) : null
-    if (!reason) throw error
-    throw new ChatSendError(text ? reason.replaceAll(text, '［本文省略］') : reason)
+    if (error instanceof AdapterTimeoutError) throw new SendOutcomeUnknownError('応答が時間内に返らなかった', { cause: error })
+    const failure = error instanceof CommandFailedError && error.stdout ? orcaFailure(error.stdout) : null
+    if (!failure) throw error
+    const reason = text ? failure.message.replaceAll(text, '［本文省略］') : failure.message
+    if (failure.code && UNKNOWN_CODES.has(failure.code)) throw new SendOutcomeUnknownError(reason)
+    throw new OrcaSendError(reason)
   }
 }
 
-class ChatSendError extends Error {
+export async function sendToChat(id: string, text: string, now: boolean, run: Exec = exec): Promise<void> {
+  // --text= keeps a body beginning with "--" from being read as a flag.
+  await sendWithOrca(['agent', 'send', sessionAddress(id), `--text=${text}`, ...(now ? ['--now'] : [])], text, run)
+}
+
+// The CLI reaches a terminal in any worktree; the host API terminal.sendText only reaches the active one.
+export async function sendToTerminal(terminalId: string, text: string, run: Exec = exec): Promise<void> {
+  await sendWithOrca(['terminal', 'send', '--terminal', terminalId, `--text=${text}`, '--enter'], text, run)
+}
+
+class OrcaSendError extends Error {
   constructor(reason: string) {
     super(reason)
-    this.name = 'ChatSendError'
+    this.name = 'OrcaSendError'
   }
 }
 
-function chatFailureReason(stdout: string): string | null {
+function orcaFailure(stdout: string): { message: string; code: string | null } | null {
   try {
-    const failure = record(parseJson(stdout, 'orca agent send'))
-    const { message } = record(failure.error)
-    return typeof message === 'string' && message.trim() ? message : null
+    const failure = record(record(parseJson(stdout, 'orca send')).error)
+    const { message, code } = failure
+    return typeof message === 'string' && message.trim()
+      ? { message, code: typeof code === 'string' ? code : null } : null
   } catch {
     return null
   }

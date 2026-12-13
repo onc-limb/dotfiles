@@ -6,11 +6,6 @@ export async function listWorkspaces(host: OrcaWorkerApi['host']): Promise<Works
   return workspaces.map(({ id, path, hostId, status }) => ({ id, path, hostId, ...(status ? { status } : {}) }))
 }
 
-export async function sendToTerminal(host: OrcaWorkerApi['host'], terminalId: string, text: string, signal: AbortSignal) {
-  const { accepted } = await host.call('terminal.sendText', { terminalId, text, enter: true }, { signal })
-  if (!accepted) throw new Error('ターミナルが送信を受け付けませんでした')
-}
-
 // Orca accepts at most 200 sessions per call.
 export const SESSION_LIMIT = 200
 

@@ -147,7 +147,7 @@ export type SendTarget =
   | ({ kind: 'takt' } & TaktRunAddress)
 export type SendMode = 'queue' | 'now'
 export type SendInput = { target: SendTarget; text: string; mode: SendMode }
-export type SendResult = { status: 'accepted' | 'failed' | 'gone'; message: string }
+export type SendResult = { status: 'accepted' | 'failed' | 'gone' | 'unknown'; message: string }
 
 declare module 'orca' {
   interface PluginRequests {

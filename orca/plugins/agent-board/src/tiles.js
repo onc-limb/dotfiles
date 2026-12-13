@@ -152,11 +152,12 @@ export function resolveSelection(tiles, selectedKey, chosenTarget, terminalIds, 
   const entry = tiles[index]
   const { row } = entry
   const candidates = targetCandidates(row, terminalIds)
-  const chosen = candidates.find((target) => targetKey(target) === chosenTarget)
+  // While a draft is being written, keep its recipient as long as it is still a candidate.
+  const chosen = candidates.find((target) => targetKey(target) === (chosenTarget ?? draftTarget?.key))
   const missingTargetKey = draftTarget &&
     (draftTarget.missing || !candidates.some((target) => targetKey(target) === draftTarget.key)) ? draftTarget.key : undefined
   return {
-    key: row.key, targetKey: chosen ? chosenTarget : undefined, number: index + 1, row,
+    key: row.key, targetKey: chosen ? targetKey(chosen) : undefined, number: index + 1, row,
     target: missingTargetKey ? null : chosen ?? defaultTarget(entry, terminalIds), candidates,
     missingTargetKey, targetError: missingTargetKey ? MISSING_RECIPIENT : null
   }

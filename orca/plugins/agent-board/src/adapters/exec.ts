@@ -15,6 +15,14 @@ export class AdapterTimeoutError extends Error {
   }
 }
 
+// The send may or may not have reached the recipient (a timeout, or Orca saying it cannot tell).
+export class SendOutcomeUnknownError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'SendOutcomeUnknownError'
+  }
+}
+
 export class CommandFailedError extends Error {
   readonly stdout?: string
 

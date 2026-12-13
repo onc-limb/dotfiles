@@ -65,16 +65,19 @@ function sameConversationItem(previous, current) {
 
 /** @param {Conversation['entries']} previous @param {Conversation['entries']} window @param {boolean} limited */
 function findDisplayedMessageStart(previous, window, limited) {
-  // A limited response may have clipped part of the previous sequence, so try those starts first.
-  const firstStart = limited ? 1 - previous.length : 0
-  for (let start = firstStart; start <= window.length - previous.length; start += 1) {
-    const skipped = Math.max(0, -start)
-    const visibleStart = start + skipped
-    if (previous.slice(skipped).every((entry, index) => sameConversationItem(entry, window[visibleStart + index]))) {
-      return visibleStart
+  // Prefer a position where every shown message is still in the window.
+  for (let start = 0; start <= window.length - previous.length; start += 1) {
+    if (previous.every((entry, index) => sameConversationItem(entry, window[start + index]))) return start
+  }
+  // A limited window may have cut off the oldest shown messages; try the largest overlap first.
+  if (limited) {
+    for (let skipped = 1; skipped < previous.length; skipped += 1) {
+      const rest = previous.slice(skipped)
+      if (rest.length <= window.length && rest.every((entry, index) => sameConversationItem(entry, window[index]))) return 0
     }
   }
-  return 0
+  // No match (for example the last message was still being written): keep showing as many as before.
+  return Math.max(0, window.length - previous.length)
 }
 
 /** @param {(limit: number) => Promise<Conversation>} load @param {(older: boolean) => void} changed */

@@ -54,9 +54,9 @@ test('contributes exactly one isolated custom editor for .agentboard files', () 
   assert.match(editor.entry ?? '', /\.html$/)
 })
 
-test('asks for exactly the four read and own-settings capabilities plus terminal:send', () => {
+test('asks for exactly the four read and own-settings capabilities', () => {
   const kinds = (manifest.capabilities ?? []).map((capability) => capability.kind).sort()
-  assert.deepEqual(kinds, ['agent:read', 'history:read', 'settings:own', 'terminal:send', 'workspace:read'])
+  assert.deepEqual(kinds, ['agent:read', 'history:read', 'settings:own', 'workspace:read'])
 })
 
 test('raises the version above the first read-only release', () => {

@@ -7,14 +7,14 @@ import type {
   WorkspaceRefresh, Worktree
 } from './protocol'
 import { CONVERSATION, MAX_CONVERSATION_MESSAGES, REFRESH_WORKSPACE, SEND, SNAPSHOT, TAKT_STEPS } from './requests.js'
-import { listWorktrees, readConversation, sendToChat } from './adapters/orca'
-import { listSessions, listWorkspaces, sendToTerminal, SESSION_LIMIT } from './adapters/host'
+import { listWorktrees, readConversation, sendToChat, sendToTerminal } from './adapters/orca'
+import { listSessions, listWorkspaces, SESSION_LIMIT } from './adapters/host'
 import { readStepLog, readTaktProject, tellRun } from './adapters/takt'
 import { listGoals } from './adapters/ols'
 import { listPullRequests } from './adapters/github'
 import { readGitHubRepository, readGitStatus } from './adapters/git'
 import { readQuota } from './adapters/quota'
-import { GITHUB_SOURCE_TIMEOUT, SOURCE_TIMEOUT, withTimeout } from './adapters/exec'
+import { GITHUB_SOURCE_TIMEOUT, SOURCE_TIMEOUT, withTimeout, AdapterTimeoutError, SendOutcomeUnknownError } from './adapters/exec'
 
 const realDeps = {
   home: homedir, now: Date.now, sourceTimeoutMs: SOURCE_TIMEOUT, githubTimeoutMs: GITHUB_SOURCE_TIMEOUT,
@@ -310,6 +310,7 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
       if (!previousRun && !previousTree) throw invalidParams('ボードにない送り先です')
 
       const gone = { status: 'gone', message: '送り先は現在利用できません' } as const
+      let sending = false
       try {
         signal.throwIfAborted()
         if (target.kind === 'takt') {
@@ -318,6 +319,7 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
           if (run?.kind !== 'running' || run.name !== previousRun?.name) return gone
           if (!run.worktreePath) return { status: 'failed', message: 'TAKT のワークツリークローンがありません' }
           signal.throwIfAborted()
+          sending = true
           await io.tellRun(target.projectPath, target.runSlug, text)
         } else {
           const trees = await withTimeout(deps.listWorktrees(), deps.sourceTimeoutMs, 'orca')
@@ -327,16 +329,23 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
             matchesAgent(agent, target) && agent.orcaSessionId === previousAgent?.orcaSessionId)
           if (!freshAgent) return gone
           signal.throwIfAborted()
-          if (target.kind === 'terminal') await io.sendToTerminal(orca.host, target.terminalId, text, signal)
+          if (target.kind === 'terminal') {
+            sending = true
+            await io.sendToTerminal(target.terminalId, text)
+          }
           else {
             if (mode === 'now' && freshAgent.state !== 'working') {
               return { status: 'failed', message: '送り先は作業中ではありません。並ぶを選んでください' }
             }
+            sending = true
             await io.sendToChat(target.orcaSessionId, text, mode === 'now')
           }
         }
         return { status: 'accepted', message: '送信を受け付けました' }
       } catch (error) {
+        if (sending && (error instanceof SendOutcomeUnknownError || error instanceof AdapterTimeoutError)) {
+          return { status: 'unknown', message: errorMessage(error) }
+        }
         return { status: 'failed', message: errorMessage(error) }
       }
     }
