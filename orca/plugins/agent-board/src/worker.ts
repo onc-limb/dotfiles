@@ -1,0 +1,252 @@
+import { homedir } from 'node:os'
+import type { OrcaWorkerApi } from 'orca/worker'
+import { pathKey, rootForPath, buildTasks, groupAndSort, parseRootsSetting } from './model'
+import type {
+  AdapterErrorEntry, BoardScope, BoardSnapshot, GitStatus, PullRequest, Quota, Root,
+  Session, SnapshotScope, TaktProject, Workspace, WorkspaceRefresh, Worktree
+} from './protocol'
+import { REFRESH_WORKSPACE, SNAPSHOT } from './requests.js'
+import { listWorktrees } from './adapters/orca'
+import { listSessions, listWorkspaces } from './adapters/host'
+import { readTaktProject } from './adapters/takt'
+import { listGoals } from './adapters/ols'
+import { listPullRequests } from './adapters/github'
+import { readGitHubRepository, readGitStatus } from './adapters/git'
+import { readQuota } from './adapters/quota'
+import { SOURCE_TIMEOUT, withTimeout } from './adapters/exec'
+
+const realDeps = {
+  home: homedir, now: Date.now, sourceTimeoutMs: SOURCE_TIMEOUT,
+  listWorktrees, listSessions, listWorkspaces, readTaktProject,
+  listGoals, listPullRequests, readGitHubRepository, readGitStatus, readQuota
+}
+
+type Dependencies = typeof realDeps
+
+type Settled<T> = { values: T[]; failure?: string }
+
+function errorMessage(reason: unknown) {
+  return reason instanceof Error ? reason.message : String(reason)
+}
+
+function combineErrors(messages: Iterable<string>) {
+  return [...new Set(messages)].join(' / ') || undefined
+}
+
+async function collect<T>(jobs: Promise<T>[]): Promise<Settled<T>> {
+  const outcomes = await Promise.allSettled(jobs)
+  const failures = outcomes.filter((result) => result.status === 'rejected')
+  return {
+    values: outcomes.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []),
+    failure: combineErrors(failures.map(({ reason }) => errorMessage(reason)))
+  }
+}
+
+function localWorktrees(roots: Root[], worktrees: Worktree[]) {
+  return worktrees.filter(({ path, hostId, repo }) => repo && (!hostId || hostId === 'local') && rootForPath(roots, path))
+}
+
+function workspaceFor(workspaces: Workspace[], target: WorkspaceRefresh) {
+  const id = target.workspaceListId ?? target.workspaceId
+  const path = target.path
+  return workspaces.find((ws) => ws.id === id) ??
+    (path ? workspaces.find((ws) => pathKey(ws.path) === pathKey(path)) : undefined)
+}
+
+export function createActivate(deps: Dependencies) {
+  return function activate(orca: OrcaWorkerApi) {
+    const home = deps.home()
+    const errors = new Map<string, string>()
+    const historyFailures = new Map<string, string>()
+    let roots: Root[] = []
+    let defaultScope: BoardScope = 'all'
+    let cleanupDays = 7
+    let worktrees: Worktree[] = []
+    let workspaces: Workspace[] = []
+    let sessions: Session[] = []
+    let taktProjects: TaktProject[] = []
+    let goals: Awaited<ReturnType<Dependencies['listGoals']>> = []
+    let quota: Quota | null = null
+    let prsByPath = new Map<string, PullRequest[]>()
+    let gitByPath = new Map<string, GitStatus>()
+    let initialized = false
+
+    function recordError(source: string, message?: string) {
+      if (message) errors.set(source, message)
+      else errors.delete(source)
+    }
+
+    async function source<T>(name: string, read: () => Promise<T>): Promise<T | undefined> {
+      const settled = await collect([withTimeout(Promise.resolve().then(read), deps.sourceTimeoutMs, name)])
+      recordError(name, settled.failure)
+      return settled.values[0]
+    }
+
+    async function loadSettings() {
+      const settings = await source('settings', () => orca.settings.get())
+      if (!settings) return false
+      const { roots: parsed, errors: invalid } = parseRootsSetting(typeof settings.roots === 'string' ? settings.roots : '', home)
+      recordError('settings', invalid.length ? `ルートの形式を確認してください（${invalid.map(({ line }) => line).join(', ')} 行目）` : undefined)
+      const changed = JSON.stringify(roots) !== JSON.stringify(parsed)
+      roots = parsed
+      defaultScope = settings.defaultScope === 'work' || settings.defaultScope === 'private' ? settings.defaultScope : 'all'
+      cleanupDays = typeof settings.cleanupDays === 'number' && Number.isInteger(settings.cleanupDays) &&
+        settings.cleanupDays >= 0 ? settings.cleanupDays : 7
+      return changed
+    }
+
+    async function refreshOrca(target?: WorkspaceRefresh) {
+      const [trees, spaces] = await Promise.all([
+        source('orca', deps.listWorktrees), source('workspace', () => deps.listWorkspaces(orca.host))
+      ])
+      const before = target ? workspaceFor(workspaces, target) : undefined
+      const after = target && !target.removed && spaces ? workspaceFor(spaces, target) : undefined
+      const requestedId = target?.workspaceListId ?? target?.workspaceId
+      const removed = target?.removed === true || (spaces !== undefined && !after && !!before)
+      const id = removed ? requestedId ?? before?.id : after?.id ?? before?.id ?? requestedId
+      const path = after?.path ?? before?.path ?? target?.path
+      if (!removed && (!target || !path)) {
+        if (trees) worktrees = trees
+        if (spaces) workspaces = spaces
+      } else {
+        const host = after?.hostId ?? before?.hostId ?? 'local'
+        const matches = (item: { path: string; hostId?: string | null }) =>
+          path !== undefined && pathKey(item.path) === pathKey(path) && (item.hostId ?? 'local') === host
+        if (trees || removed) {
+          worktrees = [
+            ...worktrees.filter((tree) => !matches(tree)),
+            ...(!removed ? trees?.filter(matches) ?? [] : [])
+          ]
+        }
+        if (spaces || removed) {
+          workspaces = [...workspaces.filter((ws) => ws.id !== id && ws.id !== before?.id && !matches(ws)),
+            ...(after ? [after] : [])]
+        }
+      }
+      const ids = removed ? [] : id ? [id] : workspaces.map((workspace) => workspace.id)
+      const results = await Promise.allSettled(ids.map((workspaceId) =>
+        withTimeout(Promise.resolve().then(() => deps.listSessions(orca.host, workspaceId)), deps.sourceTimeoutMs, 'history')))
+      if (!removed && !id && spaces) {
+        const present = new Set(ids)
+        sessions = sessions.filter((session) => session.workspaceId !== null && present.has(session.workspaceId))
+        for (const workspaceId of historyFailures.keys()) {
+          if (!present.has(workspaceId)) historyFailures.delete(workspaceId)
+        }
+      }
+      const updated = new Set<string>()
+      const invalidated = removed ? [id, before?.id] : before && after && before.id !== after.id ? [before.id] : []
+      for (const workspaceId of invalidated) {
+        if (workspaceId === undefined) continue
+        historyFailures.delete(workspaceId)
+        updated.add(workspaceId)
+      }
+      const fresh = results.flatMap((result, index) => {
+        const workspaceId = ids[index]
+        if (result.status === 'rejected') {
+          historyFailures.set(workspaceId, errorMessage(result.reason))
+          return []
+        }
+        historyFailures.delete(workspaceId)
+        updated.add(workspaceId)
+        return result.value
+      })
+      sessions = [...sessions.filter((session) => !updated.has(session.workspaceId ?? '')), ...fresh]
+      recordError('history', combineErrors(historyFailures.values()))
+    }
+
+    async function readProjects(paths: string[], now: number) {
+      const found = await source('takt', () => collect(paths.map(async (path) => deps.readTaktProject(path, now))))
+      if (!found) return []
+      recordError('takt', found.failure)
+      return found.values.filter((project) => project !== null)
+    }
+
+    async function readGit(paths: string[]) {
+      const found = await source('git', () => collect(paths.map(async (path) => [path, await deps.readGitStatus(path)] as const)))
+      if (!found) return new Map<string, GitStatus>()
+      recordError('git', found.failure)
+      return new Map(found.values)
+    }
+
+    async function readGitHub(paths: string[]) {
+      const found = await source('github', async () => {
+        const repos = await collect(paths.map(async (path) => [path, await deps.readGitHubRepository(path)] as const))
+        const names = [...new Set(repos.values.flatMap(([, repo]) => repo ? [repo] : []))]
+        const prs = await collect(names.map(async (repo) => [repo, await deps.listPullRequests(repo)] as const))
+        const byRepo = new Map(prs.values)
+        return {
+          failure: [repos.failure, prs.failure].filter(Boolean).join(' / '),
+          entries: repos.values.flatMap(([path, repo]) => {
+            const value = repo === null ? [] : byRepo.get(repo)
+            return value ? [[path, value] as const] : []
+          })
+        }
+      })
+      if (!found) return new Map<string, PullRequest[]>()
+      recordError('github', found.failure)
+      return new Map(found.entries)
+    }
+
+    async function refresh(scope: SnapshotScope, target?: WorkspaceRefresh): Promise<BoardSnapshot> {
+      const settingsChanged = await loadSettings()
+      if (!initialized || settingsChanged) {
+        scope = 'all'
+        target = undefined
+      }
+      const fast = scope !== 'slow'
+      if (fast) {
+        const [, freshGoals, freshQuota] = await Promise.all([
+          refreshOrca(target),
+          target ? undefined : source('ols', () => deps.listGoals(home)),
+          target ? undefined : source('quota', () => deps.readQuota(home))
+        ])
+        if (freshGoals !== undefined) goals = freshGoals
+        if (freshQuota !== undefined) quota = freshQuota
+      }
+      const local = localWorktrees(roots, worktrees)
+      const worktreePaths = [...new Set(local.filter(({ kind }) => kind === 'git').map(({ path }) => pathKey(path)))]
+      const projectPaths = [...new Set([...roots, ...local].map(({ path }) => pathKey(path)))]
+      const now = deps.now()
+      const slow = scope !== 'fast'
+      const [projects, git, prs] = await Promise.all([
+        fast && !target ? readProjects(projectPaths, now) : taktProjects,
+        slow ? readGit(worktreePaths) : gitByPath,
+        slow ? readGitHub(worktreePaths) : prsByPath
+      ])
+      taktProjects = projects
+      gitByPath = git
+      prsByPath = prs
+      initialized = true
+      const rows = buildTasks({
+        roots, worktrees, workspaces, sessions, taktProjects, goals, prsByPath, gitByPath
+      })
+      const updatedAt = deps.now()
+      return {
+        ...groupAndSort(rows, updatedAt, cleanupDays), defaultScope, quota, updatedAt,
+        errors: [...errors].map(([source, message]): AdapterErrorEntry => ({ source, message }))
+      }
+    }
+
+    // Requests from multiple tabs share these caches. Commit each refresh before the next starts.
+    let tail: Promise<unknown> = Promise.resolve()
+    function enqueue(scope: SnapshotScope, signal: AbortSignal, target?: WorkspaceRefresh) {
+      const result = tail.then(() => {
+        signal.throwIfAborted()
+        return refresh(scope, target)
+      })
+      tail = result.catch(() => undefined)
+      return result
+    }
+
+    orca.panels.handle(SNAPSHOT, (input, { signal }) => {
+      const scope = input?.scope
+      if (scope !== 'all' && scope !== 'fast' && scope !== 'slow') {
+        throw Object.assign(new Error('Expected a snapshot scope of all, fast or slow'), { code: 'invalid_params' })
+      }
+      return enqueue(scope, signal)
+    })
+    orca.panels.handle(REFRESH_WORKSPACE, (input, { signal }) => enqueue('fast', signal, input))
+  }
+}
+
+export default createActivate(realDeps)
