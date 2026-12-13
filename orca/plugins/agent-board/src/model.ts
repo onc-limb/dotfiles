@@ -128,6 +128,7 @@ export function buildTasks(input: TaskInputs): TaskRow[] {
     const pr = prs?.find((candidate) => candidate.branch === branch) ?? null
     rows.set(key, {
       key, path, branch, workspaceStatus, pr, prKnown: prs !== undefined, isRoot: !!root,
+      isMainWorktree: worktree?.isMainWorktree === true,
       name: root?.name ?? worktree?.displayName ?? path,
       kind: root?.kind ?? ((!worktree?.hostId || worktree.hostId === 'local') ? rootForPath(input.roots, path)?.kind : null) ?? null,
       agents: worktree?.agents ?? [], sessions: [], taktRuns: [], goals: [],
@@ -172,7 +173,7 @@ export function classifyRow(row: TaskRow, now: number): Group {
 }
 
 export function isCleanupCandidate(row: TaskRow, group: Group, now: number, cleanupDays: number) {
-  return group === 'idle' && !row.isRoot && row.prKnown && row.pr?.state !== 'open' &&
+  return group === 'idle' && !row.isRoot && !row.isMainWorktree && row.prKnown && row.pr?.state !== 'open' &&
     !row.taktRuns.some((run) => run.pr?.state === 'open') &&
     row.git !== null && !row.git.dirty && row.git.unpushed === 0 &&
     row.agents.length === 0 && row.lastActivityAt != null && now - row.lastActivityAt > cleanupDays * DAY
@@ -272,7 +273,12 @@ export function countInterventions(text: string | null): InterventionCounts {
   const delivered = new Set<number>()
   const unconsumed = new Set<number>()
   for (const line of (text ?? '').split('\n').filter((line) => line.trim())) {
-    const entry = JSON.parse(line)
+    let entry
+    try {
+      entry = JSON.parse(line)
+    } catch {
+      continue // TAKT appends under a lock the board does not take; skip a line still being written.
+    }
     if (entry.type === 'issued') issued.add(entry.instructionId)
     if (entry.type === 'delivered') for (const id of entry.instructionIds) delivered.add(id)
     if (entry.type === 'terminal') for (const id of entry.unconsumedInstructionIds) unconsumed.add(id)

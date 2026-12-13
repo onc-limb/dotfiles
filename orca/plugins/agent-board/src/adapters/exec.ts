@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process'
 
 export const COMMAND_TIMEOUT = 8_000
-export const SOURCE_TIMEOUT = 20_000
+export const GH_TIMEOUT = 20_000
+export const SOURCE_TIMEOUT = 30_000
 
 export class AdapterTimeoutError extends Error {
   readonly source: string

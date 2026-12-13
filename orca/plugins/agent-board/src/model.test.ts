@@ -26,6 +26,7 @@ function makeRow(overrides: Partial<TaskRow> = {}): TaskRow {
     name: 't1',
     kind: 'private',
     isRoot: false,
+    isMainWorktree: false,
     branch: 'feature/t1',
     workspaceStatus: null,
     agents: [],
@@ -292,6 +293,11 @@ describe('isCleanupCandidate', () => {
 
   test('unknown git state is not treated as clean', () => {
     assert.equal(isCleanupCandidate({ ...candidate, git: null } as TaskRow, 'idle', NOW, DAYS), false)
+    assert.equal(isCleanupCandidate({ ...candidate, git: { dirty: false, unpushed: null } } as TaskRow, 'idle', NOW, DAYS), false)
+  })
+
+  test('the main checkout of a project is never a candidate', () => {
+    assert.equal(isCleanupCandidate({ ...candidate, isMainWorktree: true } as TaskRow, 'idle', NOW, DAYS), false)
   })
 
   test('unavailable PR data is not treated as no PR', () => {

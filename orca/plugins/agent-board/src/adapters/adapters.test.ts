@@ -307,27 +307,45 @@ test('attaches TAKT records to their task directory, including when waiting for 
 test('reads GitHub PR checks and reviews and sorts an open PR ahead of a closed PR', async () => {
   const first = 'https://github.com/example-org/sample-app/pull/1'
   const second = 'https://github.com/example-org/sample-app/pull/2'
-  const { exec, calls } = fakeExec([JSON.stringify([
-    { url: first, headRefName: 'feature/example', state: 'MERGED', mergedAt: '2026-01-15T10:00:00Z' },
-    { url: second, headRefName: 'feature/example', state: 'OPEN', isDraft: true, reviewDecision: 'CHANGES_REQUESTED',
-      statusCheckRollup: [{ state: 'SUCCESS' }, { status: 'COMPLETED', conclusion: 'FAILURE' }] }
-  ])])
+  const open = { url: second, headRefName: 'feature/example', state: 'OPEN', isDraft: true, reviewDecision: 'CHANGES_REQUESTED',
+    statusCheckRollup: [{ state: 'SUCCESS' }, { status: 'COMPLETED', conclusion: 'FAILURE' }] }
+  const { exec, calls } = fakeExec([
+    JSON.stringify([open]),
+    JSON.stringify([
+      { url: first, headRefName: 'feature/example', state: 'MERGED', mergedAt: '2026-01-15T10:00:00Z' },
+      { url: second, headRefName: 'feature/example', state: 'OPEN', isDraft: true }
+    ])
+  ])
   const prs = await listPullRequests('example-org/sample-app', exec)
-  assert.equal(calls.length, 1)
-  assert.deepEqual(calls[0].args.slice(0, 6), ['pr', 'list', '--repo', 'github.com/example-org/sample-app', '--state', 'all'])
-  assert.ok(calls[0].options.timeoutMs > 0)
+  assert.equal(calls.length, 2)
+  // Only the open PRs carry the slow check rollup; the full list is read without it.
+  assert.deepEqual(calls[0].args.slice(0, 6), ['pr', 'list', '--repo', 'github.com/example-org/sample-app', '--state', 'open'])
+  assert.match(calls[0].args.at(-1) ?? '', /statusCheckRollup/)
+  assert.deepEqual(calls[1].args.slice(0, 6), ['pr', 'list', '--repo', 'github.com/example-org/sample-app', '--state', 'all'])
+  assert.doesNotMatch(calls[1].args.at(-1) ?? '', /statusCheckRollup/)
+  assert.ok(calls.every(({ args }) => args[args.indexOf('--limit') + 1] === '200'))
+  assert.ok(calls[0].options.timeoutMs > 8_000)
   assert.deepEqual(prs.map(({ url, state, checks, changesRequested, draft }) => [url, state, checks, changesRequested, draft]),
     [[second, 'open', 'failure', true, true], [first, 'merged', 'none', false, false]])
 })
 
 test('reads git changes, unpushed commits and the GitHub repository from origin', async () => {
-  const { exec, calls } = fakeExec(['?? readme.md\n', '3\n', 'git@github.com:example-org/sample-app.git\n'])
+  const status = '# branch.oid 0123abc\n# branch.head feature/example\n# branch.upstream origin/feature/example\n' +
+    '# branch.ab +3 -1\n? readme.md\n'
+  const { exec, calls } = fakeExec([status, 'git@github.com:example-org/sample-app.git\n'])
   assert.deepEqual(await readGitStatus(PROJECT, exec), { dirty: true, unpushed: 3 })
   assert.equal(await readGitHubRepository(PROJECT, exec), 'example-org/sample-app')
   assert.ok(calls.every(({ file, options }) => file === 'git' && options.cwd === PROJECT && options.timeoutMs > 0))
-  assert.deepEqual(calls[1].args, ['rev-list', '--count', '@{u}..HEAD'])
+  assert.deepEqual(calls[0].args.slice(-3), ['status', '--porcelain=v2', '--branch'])
   assert.equal(await readGitHubRepository(PROJECT, fakeExec(['ssh://git@example.com/example-org/sample-app']).exec), null)
-  await assert.rejects(readGitStatus(PROJECT, fakeExec(['', 'error']).exec), /Invalid git ahead count/)
+  // A clean branch with nothing ahead.
+  assert.deepEqual(await readGitStatus(PROJECT, fakeExec(['# branch.head main\n# branch.upstream origin/main\n# branch.ab +0 -0\n']).exec),
+    { dirty: false, unpushed: 0 })
+})
+
+test('a branch without an upstream has an unknown unpushed count, not an error', async () => {
+  assert.deepEqual(await readGitStatus(PROJECT, fakeExec(['# branch.oid 0123abc\n# branch.head feature/local\n']).exec),
+    { dirty: false, unpushed: null })
 })
 
 test('reads ols title, status and execution conclusions from their files', async () => {
@@ -337,7 +355,11 @@ test('reads ols title, status and execution conclusions from their files', async
     await write(`${dir}/state.json`, { status: 'confirmed' })
     await write(`${dir}/executions/g001-e1/evaluation/evaluation.json`, { conclusion: 'not_achieved' })
     await write(`${dir}/executions/g001-e2/order.md`, 'Example task')
-    const [goal] = await listGoals(base)
+    await write('.ol-soldiers/goals/g002/goal.json', '{"title": "half writ')
+    const skipped: string[] = []
+    const [goal, ...rest] = await listGoals(base, (gid) => skipped.push(gid))
+    assert.equal(rest.length, 0)
+    assert.deepEqual(skipped, ['g002'])
     assert.equal(goal.title, 'Sample goal')
     assert.equal(goal.status, 'confirmed')
     assert.deepEqual(goal.executions.sort((a, b) => a.eid.localeCompare(b.eid)),
