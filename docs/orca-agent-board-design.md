@@ -156,8 +156,10 @@ push していないコミットが無い、動いているエージェントが
 | Orca | 保存されたワークスペースの状態 | host API `workspace.list`（`includeStatus`、権限 `workspace:read`） |
 | Orca | 過去の会話の一覧（休止中のものを補う） | host API `agent.listSessions` をワークスペースごとに、上限の 200 件で呼ぶ（権限 `history:read`）。切れたらそう出す |
 | Orca | エージェントとのやり取り | `orca agent read orca_session_id:<id> --limit <n> --json`（上限 100 件。host API は会話の中身を返さない） |
+| Orca | 送信先のターミナル ID | `worktree ps --json` のターミナルエージェントの `address` を使う。同じ `paneKey` の `agent.status.changed` に `terminalId` があれば、その値を優先する |
 | TAKT | タスクの一覧 | `.takt/tasks.yaml` があるプロジェクトで `takt list --non-interactive --format json` を実行する。JSON を解析できなかったときは 1 回取り直す |
 | TAKT | ステップの進み具合 | 共有クローンまたはプロジェクトの `.takt/runs/<runSlug>/meta.json` の `stepExecutions`、`resume_point.stack`、状態と時刻 |
+| TAKT | ステップの歩み | 対応する実行フォルダーの `logs/*.jsonl` にある `step_start` と `step_complete` を時刻順に並べた直近 50 件 |
 | TAKT | 積んだ指示の状態 | プロジェクトの `.takt/runs/<runSlug>/interventions.jsonl` を優先し、無ければ共有クローンを読む |
 | ols | ゴールのタイトル・状態・実行ごとの判定 | `~/.ol-soldiers/goals/` の `goal.json`、`state.json`、`executions/<eid>/evaluation/evaluation.json` |
 | GitHub | PR の状態・CI・レビュー | Git の `origin` から GitHub リポジトリを判定し、リポジトリごとに `gh pr list` を 2 回呼ぶ: open の PR を CI の結果付きで、全部の状態を CI の結果無しで（どちらも 200 件まで。CI の結果付きで全部を取ると、PR の多いリポジトリで時間切れになる） |
@@ -230,12 +232,15 @@ push していないコミットが無い、動いているエージェントが
 
 ```
 orca/plugins/agent-board/
-├─ orca-plugin.json        execution: trusted-worker、custom editor `.agentboard`、権限 workspace:read / history:read / agent:read / settings:own
-├─ src/worker.ts           取り出し元ごとのアダプターを集めて、タスクの一覧を作る
-├─ src/adapters/           orca / host / takt / ols / github / git / quota
+├─ orca-plugin.json        execution: trusted-worker、custom editor `.agentboard`、権限 workspace:read / history:read / agent:read / settings:own / terminal:send
+├─ src/worker.ts           スナップショットの取得、会話と歩みの取得、送り先の再確認と送信
+├─ src/adapters/           orca / host / takt / mcp / ols / github / git / quota
 ├─ src/model.ts            タスクのモデルと状態の決め方（純粋な関数。テストを書く）
 ├─ src/protocol.ts         画面と裏のコードの取り決め
-└─ src/board.*             画面（表示対象の計算と更新通知の処理は board-view.js）
+├─ src/tiles.js            タイルと送り先の選定
+├─ src/feeds.js            タイルごとの会話と歩みの取得状態
+├─ src/sender.js           入力と送信の状態
+└─ src/board.*             画面（範囲・更新通知は board-view.js、会話と歩みの描画は tile-view.js）
 ```
 
 - 追加のパッケージ依存は不要。TAKT のタスク一覧は CLI の JSON 出力を使う
@@ -276,6 +281,10 @@ orca/plugins/agent-board/
 
 ## 未決事項
 
+- 2 本目では、ターミナルへの送信に host API `terminal.sendText` を使う。チャットは `orca agent send` の正常終了で受付を表示する。操作表にある `orca orchestration send` と、受付後の `orca agent wait` は今後の検討事項。
+- チャットかターミナルかは `worktree ps` の paneKey を通知と同じ規則で解釈する。一覧の `address` と通知の `terminalId` のどちらからも pane に対応する ID を得られないターミナルは、送信先に含めない。ID と実際のターミナルの照合は実機で確認する。
+- Orca の `terminal.sendText` はアクティブなワークツリー内のターミナルだけを受け付ける。送信前に Orca で対象のワークツリーをアクティブにする。別のワークツリーなら Orca が拒否し、ボードは拒否理由を表示して本文を保持する。
+- Orca で開く、PR を開く、会話の再開、エージェントの起動、片付けは 3 本目で扱う。
 - 一覧・詳細の実装では `agora-development-core` の本筋を 5 ステップに固定した。ほかのワークフローではステップの初出順を使う。`plan-revise` と `plan-review-2` はワークフローの定義に従い、常に `plan-review` に付ける。`replan` は記録上で直前の本筋に付ける。記録は初出順なので、実際の遷移元と異なる場合がある。再投入で先行する本筋の記録がないときは、詳細に `replan` を表示し、一覧の現在位置と進捗バーの「いま」は省く。子ワークフローの記録は、そのワークフローが最初に現れた本筋に付ける。定義から本筋と入れ子の親子関係を取得する方法は未決定。
 - `takt list` の JSON から `runSlug` が取れないため、TAKT の命名規則に従ってタスク名・内容から候補を作る。開始時刻のあるタスクはその秒以降の候補を古い順に、開始時刻のないタスクは名前の新しい順に調べる。`meta.json` の `task` がタスクの内容または元のタスクディレクトリ名と一致した最初の候補から、進捗と指示件数を取得する。内容が完全に同じタスクの区別は未決定
 - 差分の転送は未実装。画面はスナップショット全体を受け取り、一覧と詳細を更新する
@@ -286,3 +295,6 @@ orca/plugins/agent-board/
 - `takt_tell_run` の実機での確認（次に本物のタスクを流すとき、害の無い一言を送って確かめる）
 - 周回数に TAKT の `meta.json` の `currentIteration` をそのまま出しているが、ステップの実行の通し番号で、「何周目か」とは合わない（ある実行では 21 で、記録の回数の合計は 27）。何を「周回」と見せるかは使ってみて決める
 - ターミナルのエージェントのやり取りを `orca agent read` で取れるかの実機での確認（チャットは確認済み。ヘルプでは、開いているか休止中なら読める）
+- 会話の発言に ID がなく同じ発言の並びが繰り返されると、再取得時に遡る操作をしなくても古い発言まで表示が広がることがある。打ち切りの有無にかかわらず表示済みの発言を応答内で見失わない位置を選ぶため、同じ並びが複数の位置で一致する場合は 1 回の遡りでも 20 件を超えて表示が広がることがある。表示するのは Orca が返した履歴の末尾から連続する最大 100 件。
+- 最新の 20 項目がすべてツールの実行で発言が無いときは、最新 100 項目を取り直して、その中の新しい方から発言を 20 件出す（空のタイルにしない）。
+- Orca の取得上限は発言やツール実行などを合わせた最新 100 項目で、約 1.9 MB でも打ち切られる。表示できる発言は 100 件より少ない場合があり、再取得や遡りでこの範囲より古くなった発言は表示から外れる。

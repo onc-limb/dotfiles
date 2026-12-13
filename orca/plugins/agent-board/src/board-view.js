@@ -42,13 +42,20 @@ export function focusTarget(keys, focusedKey, selectedKey) {
   return keys[0]
 }
 
+/** @param {string} key @param {string | undefined} selectedKey
+ * @param {boolean} isTile @param {boolean} sending */
+export function canOpenTaskDetail(key, selectedKey, isTile, sending) {
+  return !sending || !isTile || key === selectedKey
+}
+
 /**
  * @param {import('orca/frame').OrcaFrameApi} orca
- * @param {(snapshot: BoardSnapshot) => void} render
+ * @param {(snapshot: BoardSnapshot, refreshFeeds: boolean) => void} render
  * @param {(error: unknown) => void} reportError
  * @param {{setInterval(callback: () => void, delay: number): number, clearInterval(id: number): void}} clock
+ * @param {(payload: import('orca/frame').FrameEvents['agent.status.changed']) => void} [onAgentStatus]
  */
-export function connectBoard(orca, render, reportError, clock) {
+export function connectBoard(orca, render, reportError, clock, onAgentStatus) {
   let closed = false
   let draining = false
   /** @type {unknown} */
@@ -81,7 +88,7 @@ export function connectBoard(orca, render, reportError, clock) {
           }
           if (!closed) {
             requestError = undefined
-            render(snapshot)
+            render(snapshot, scope === 'all' || scope === 'fast')
           }
         } catch (error) {
           if (!closed) {
@@ -103,6 +110,8 @@ export function connectBoard(orca, render, reportError, clock) {
 
   const subscriptions = /** @type {const} */ (['agent.status.changed', 'workspace.created', 'workspace.removed'])
     .map((event) => orca.on(event, (payload) => {
+      if (closed) return
+      if (event === 'agent.status.changed' && 'paneKey' in payload) onAgentStatus?.(payload)
       const { workspaceId, workspaceListId } = payload
       const path = 'path' in payload ? payload.path : undefined
       const key = workspaceListId ?? workspaceId ?? path ?? ''

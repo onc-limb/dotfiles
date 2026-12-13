@@ -1,30 +1,17 @@
 // Adapters with the command runner swapped for a stand-in: no real takt, gh or git runs here.
 import { assert, describe, test } from 'orca/testing'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { AdapterTimeoutError, CommandFailedError, JsonParseError, withTimeout, type Exec } from './exec'
+import { mkdir, rm, symlink } from 'node:fs/promises'
+import { join } from 'node:path'
+import { AdapterTimeoutError, CommandFailedError, JsonParseError, withTimeout } from './exec'
 import { listTaktTasks, readTaktProject, UnsafeTaktPathError } from './takt'
 import { listWorktrees } from './orca'
 import { listGoals } from './ols'
 import { listPullRequests } from './github'
 import { readGitHubRepository, readGitStatus } from './git'
 import { readQuota } from './quota'
+import { fakeExec, fixtureFiles } from './test-fixtures'
 
 const PROJECT = '/home/example/src/example-root/projects/sample-app'
-
-type Call = { file: string; args: string[]; options: Parameters<Exec>[2] }
-
-function fakeExec(outputs: string[]) {
-  const calls: Call[] = []
-  const exec: Exec = async (file, args, options) => {
-    calls.push({ file, args, options })
-    const output = outputs[calls.length - 1]
-    if (output === undefined) throw new Error('called more often than expected')
-    return output
-  }
-  return { exec, calls }
-}
 
 const VALID = JSON.stringify({
   tasks: [
@@ -91,19 +78,6 @@ describe('listTaktTasks', () => {
     assert.equal(calls, 1)
   })
 })
-
-async function fixtureFiles(operation: (base: string, write: (path: string, data: unknown) => Promise<void>) => Promise<void>) {
-  const base = await mkdtemp(join(tmpdir(), 'example-agent-board-'))
-  try {
-    await operation(base, async (path, data) => {
-      const destination = join(base, path)
-      await mkdir(dirname(destination), { recursive: true })
-      await writeFile(destination, typeof data === 'string' ? data : JSON.stringify(data))
-    })
-  } finally {
-    await rm(base, { recursive: true, force: true })
-  }
-}
 
 for (const entry of ['.takt', '.takt/.gitignore']) {
   for (const targetExists of [true, false]) {
@@ -322,7 +296,7 @@ test('reads GitHub PR checks and reviews and sorts an open PR ahead of a closed 
   assert.deepEqual(calls[0].args.slice(0, 6), ['pr', 'list', '--repo', 'github.com/example-org/sample-app', '--state', 'open'])
   assert.match(calls[0].args.at(-1) ?? '', /statusCheckRollup/)
   assert.deepEqual(calls[1].args.slice(0, 6), ['pr', 'list', '--repo', 'github.com/example-org/sample-app', '--state', 'all'])
-  assert.doesNotMatch(calls[1].args.at(-1) ?? '', /statusCheckRollup/)
+  assert.ok(!calls[1].args.at(-1)?.includes('statusCheckRollup'))
   assert.ok(calls.every(({ args }) => args[args.indexOf('--limit') + 1] === '200'))
   assert.ok(calls[0].options.timeoutMs > 8_000)
   assert.deepEqual(prs.map(({ url, state, checks, changesRequested, draft }) => [url, state, checks, changesRequested, draft]),

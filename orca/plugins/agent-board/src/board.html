@@ -13,16 +13,49 @@
       <button type="button" data-scope="work" aria-pressed="false">work</button>
       <button type="button" data-scope="private" aria-pressed="false">private</button>
     </fieldset>
+    <span id="parallel">並行 —</span>
     <strong id="attention">要対応 —</strong>
     <span id="quota">利用制限 —</span>
     <time id="updated">更新 —</time>
     <button type="button" id="refresh">更新</button>
   </header>
   <ul id="errors" aria-live="polite" hidden></ul>
-  <main>
-    <section id="tasks" aria-label="タスク一覧" aria-busy="true"><p class="empty">読み込み中…</p></section>
-    <section id="detail" aria-label="タスク詳細"></section>
+  <main id="main">
+    <div id="board">
+      <section id="tiles" aria-label="並行タスク" aria-busy="true"><p class="empty">読み込み中…</p></section>
+      <details id="band" hidden>
+        <summary id="band-title"></summary>
+        <label class="cleanup-filter"><input type="checkbox" id="cleanup-only">片付けの候補だけ</label>
+        <section id="tasks" aria-label="帯のタスク一覧"></section>
+      </details>
+    </div>
+    <section id="detail" aria-label="タスク詳細" hidden>
+      <div class="detail-header"><button type="button" id="back">← 戻る</button><h2 id="detail-title"></h2></div>
+      <div class="detail-columns">
+        <div id="detail-content"></div>
+        <div id="detail-history"></div>
+      </div>
+    </section>
   </main>
+  <form id="composer">
+    <div class="destination">
+      <strong id="target-label" aria-live="polite">送り先を選んでください</strong>
+      <span id="takt-note" hidden>次のステップの開始時に渡る</span>
+      <button type="button" id="choose-target" aria-controls="targets" aria-expanded="false" hidden>変える</button>
+      <select id="targets" aria-label="送り先" hidden></select>
+      <label id="mode-label" hidden>送信方法
+        <select id="send-mode">
+          <option value="queue">今の作業の後に並ぶ</option>
+          <option value="now">割り込む</option>
+        </select>
+      </label>
+    </div>
+    <div class="compose-row">
+      <textarea id="message" aria-label="指示" placeholder="指示" rows="2"></textarea>
+      <button type="submit" id="send" disabled>送信</button>
+    </div>
+    <div id="send-result" role="status"></div>
+  </form>
   <script type="module" src="./board.js"></script>
 </body>
 </html>
