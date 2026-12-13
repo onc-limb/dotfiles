@@ -407,6 +407,14 @@ describe('countInterventions', () => {
     ].join('\n')
     assert.deepEqual(countInterventions(text), { pending: 0, delivered: 1, unconsumed: 1 })
   })
+
+  test('a line still being appended is skipped, not fatal', () => {
+    const text = [
+      line({ type: 'issued', instructionId: 1, issuedAt: START, content: 'a' }),
+      '{"type":"issued","instructionId":2,"iss'
+    ].join('\n')
+    assert.deepEqual(countInterventions(text), { pending: 1, delivered: 0, unconsumed: 0 })
+  })
 })
 
 test('without the Agora core definition, steps follow first recorded order', () => {

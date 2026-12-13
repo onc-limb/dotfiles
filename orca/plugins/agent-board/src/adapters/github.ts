@@ -1,14 +1,21 @@
 import type { PullRequest } from '../protocol'
-import { array, COMMAND_TIMEOUT, exec, parseJson, record, string, timestamp, type Exec } from './exec'
+import { array, exec, GH_TIMEOUT, parseJson, record, string, timestamp, type Exec } from './exec'
 
-const FIELDS = ['headRefName', 'url', 'state', 'isDraft', 'statusCheckRollup', 'reviewDecision', 'closedAt', 'mergedAt']
+// The check rollup is slow on repositories with many PRs, so only open PRs carry it.
+// Closed and merged PRs are read without it, newest first, to tell whether a branch is done.
+const OPEN_FIELDS = ['headRefName', 'url', 'state', 'isDraft', 'statusCheckRollup', 'reviewDecision']
+const ALL_FIELDS = ['headRefName', 'url', 'state', 'isDraft', 'closedAt', 'mergedAt']
+export const PR_LIMIT = '200'
 
 export async function listPullRequests(repo: string, run: Exec = exec): Promise<PullRequest[]> {
-  const text = await run('gh', ['pr', 'list', '--repo', `github.com/${repo}`, '--state', 'all',
-    '--limit', '500', '--json', FIELDS.join(',')], {
-    timeoutMs: COMMAND_TIMEOUT, env: { ...process.env, GH_PROMPT_DISABLED: '1' }
-  })
-  return array(parseJson(text, 'github')).map((value): PullRequest => {
+  const options = { timeoutMs: GH_TIMEOUT, env: { ...process.env, GH_PROMPT_DISABLED: '1' } }
+  const list = (state: string, fields: string[]) => run('gh', ['pr', 'list', '--repo', `github.com/${repo}`,
+    '--state', state, '--limit', PR_LIMIT, '--json', fields.join(',')], options)
+  const [open, all] = await Promise.all([list('open', OPEN_FIELDS), list('all', ALL_FIELDS)])
+  const byUrl = new Map<string, unknown>()
+  for (const value of array(parseJson(all, 'github'))) byUrl.set(string(record(value).url), value)
+  for (const value of array(parseJson(open, 'github'))) byUrl.set(string(record(value).url), value)
+  return [...byUrl.values()].map((value): PullRequest => {
     const pr = record(value)
     const state = string(pr.state).toLowerCase()
     if (state !== 'open' && state !== 'merged' && state !== 'closed') throw new Error('Unknown PR state')

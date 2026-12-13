@@ -95,6 +95,47 @@ test('shows an unsafe TAKT project error and keeps runs from other projects', as
   }
 })
 
+test('a failed TAKT or git read keeps the values it last returned for that path', async () => {
+  const host = mockHost({
+    settings: { roots: rootsSetting },
+    results: { 'workspace.list': () => ({ workspaces: [], truncated: false }) }
+  })
+  let failing = false
+  const project: TaktProject = {
+    projectPath: MAIN,
+    tasks: [{
+      name: 'ols-g001-e1', kind: 'running', branch: 'ols/g001-e1',
+      worktreePath: null, prUrl: null, startedAt: NOW, completedAt: null
+    }]
+  }
+  const worker = await mountBoard(host, {
+    listWorktrees: async () => [worktree(MAIN, 'working')],
+    readTaktProject: async (path) => {
+      if (failing) throw new Error('takt list failed')
+      return path === MAIN ? project : null
+    },
+    readGitStatus: async () => {
+      if (failing) throw new Error('git failed (128)')
+      return { dirty: true, unpushed: 2 }
+    }
+  })
+  try {
+    const first = await worker.request(SNAPSHOT, { scope: 'all' })
+    assert.deepEqual(rows(first)[0].row.taktRuns.map(({ name }) => name), ['ols-g001-e1'])
+
+    failing = true
+    const failed = await worker.request(SNAPSHOT, { scope: 'all' })
+    const row = rows(failed).find(({ row }) => row.path === MAIN)?.row
+    assert.deepEqual(row?.taktRuns.map(({ name }) => name), ['ols-g001-e1'])
+    assert.deepEqual(row?.git, { dirty: true, unpushed: 2 })
+    const sources = failed.errors.map(({ source }) => source).sort()
+    assert.deepEqual(sources, ['git', 'takt'])
+    assert.ok(failed.errors.find(({ source }) => source === 'git')?.message.includes(MAIN))
+  } finally {
+    await worker.deactivate()
+  }
+})
+
 test('keeps other sources, caches slow data, and updates the same worker through agent changes and workspace creation and removal', async () => {
   const repository = 'example-org/sample-app'
   let worktrees = [worktree(MAIN, 'working')]
@@ -134,7 +175,7 @@ test('keeps other sources, caches slow data, and updates the same worker through
     assert.equal(initial.quota?.windows['5h']?.pct, 73)
     assert.deepEqual(initial.errors, [{ source: 'ols', message: 'ols timed out' }])
     assert.deepEqual(host.callsOf('workspace.list'), [{ includeStatus: true }])
-    assert.deepEqual(host.callsOf('agent.listSessions'), [{ workspaceId: 'list-main' }])
+    assert.deepEqual(host.callsOf('agent.listSessions'), [{ workspaceId: 'list-main', limit: 200 }])
     assert.equal(rows(initial)[0].group, 'active')
     assert.equal(rows(initial)[0].row.sessions[0].title, 'Initial conversation')
     assert.deepEqual(taktCalls.sort(), [ROOT, MAIN].sort())
@@ -147,13 +188,13 @@ test('keeps other sources, caches slow data, and updates the same worker through
     assert.equal(rows(changed)[0].group, 'attention')
     assert.equal(rows(changed)[0].summary.agent?.message, 'waiting')
     assert.deepEqual(rows(changed)[0].row.sessions.map(({ title }) => title), ['Updated conversation'])
-    assert.deepEqual(host.callsOf('agent.listSessions').at(-1), { workspaceId: 'list-main' })
+    assert.deepEqual(host.callsOf('agent.listSessions').at(-1), { workspaceId: 'list-main', limit: 200 })
 
     worktrees = [...worktrees, worktree(OTHER, 'done')]
     workspaces = [...workspaces, { id: 'list-other', path: OTHER }]
     const created = await worker.request(REFRESH_WORKSPACE, { workspaceId: 'event-other', path: OTHER })
     assert.deepEqual(rows(created).map(({ row }) => row.path), [MAIN, OTHER])
-    assert.deepEqual(host.callsOf('agent.listSessions').at(-1), { workspaceId: 'list-other' })
+    assert.deepEqual(host.callsOf('agent.listSessions').at(-1), { workspaceId: 'list-other', limit: 200 })
     assert.equal(rows(created)[0].row.sessions[0].title, 'Updated conversation')
 
     workspaces = workspaces.filter(({ id }) => id !== 'list-main')
@@ -280,8 +321,8 @@ test('history errors persist across other workspace updates and clear on recover
     }
   })
   const worker = await mountBoard(host, { listWorktrees: async () => workspaces.map(({ path }) => worktree(path, 'working')) })
-  const main = { workspaceId: 'list-main' }
-  const other = { workspaceId: 'list-other' }
+  const main = { workspaceId: 'list-main', limit: 200 }
+  const other = { workspaceId: 'list-other', limit: 200 }
   const failure = { source: 'history', message: 'example history unavailable' }
   try {
     assert.deepEqual((await worker.request(SNAPSHOT, { scope: 'all' })).errors, [failure])

@@ -30,7 +30,8 @@ export async function listWorktrees(run: Exec = exec): Promise<Worktree[]> {
       repo: string(tree.repo), displayName: string(tree.displayName), path: string(tree.path),
       kind: tree.workspaceKind === 'git' ? 'git' : tree.workspaceKind === 'folder-workspace' ? 'folder' : 'unknown',
       branch: optionalString(tree.branch)?.replace(/^refs\/heads\//, '') ?? null, hostId: optionalString(tree.hostId),
-      lastActivityAt: timestamp(tree.lastActivityAt), agents: array(tree.agents).map(parseAgent)
+      lastActivityAt: timestamp(tree.lastActivityAt), agents: array(tree.agents).map(parseAgent),
+      isMainWorktree: tree.isMainWorktree === true
     }
   })
 }

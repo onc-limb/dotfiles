@@ -7,7 +7,7 @@ import type {
 } from './protocol'
 import { REFRESH_WORKSPACE, SNAPSHOT } from './requests.js'
 import { listWorktrees } from './adapters/orca'
-import { listSessions, listWorkspaces } from './adapters/host'
+import { listSessions, listWorkspaces, SESSION_LIMIT } from './adapters/host'
 import { readTaktProject } from './adapters/takt'
 import { listGoals } from './adapters/ols'
 import { listPullRequests } from './adapters/github'
@@ -39,6 +39,22 @@ async function collect<T>(jobs: Promise<T>[]): Promise<Settled<T>> {
   return {
     values: outcomes.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []),
     failure: combineErrors(failures.map(({ reason }) => errorMessage(reason)))
+  }
+}
+
+function withKey(key: string, message: string) {
+  return message.includes(key) ? message : `${key}: ${message}`
+}
+
+// Like collect, but keyed by input, so a failed key can fall back to its previous value.
+async function collectByKey<T>(keys: string[], read: (key: string) => Promise<T>) {
+  const outcomes = await Promise.allSettled(keys.map((key) => Promise.resolve().then(() => read(key))))
+  const values = new Map<string, T>()
+  outcomes.forEach((result, index) => { if (result.status === 'fulfilled') values.set(keys[index], result.value) })
+  return {
+    values,
+    failure: combineErrors(outcomes.flatMap((result, index) =>
+      result.status === 'rejected' ? [withKey(keys[index], errorMessage(result.reason))] : []))
   }
 }
 
@@ -146,26 +162,33 @@ export function createActivate(deps: Dependencies) {
           historyFailures.set(workspaceId, errorMessage(result.reason))
           return []
         }
-        historyFailures.delete(workspaceId)
+        if (result.value.truncated) historyFailures.set(workspaceId, `会話の履歴が上限の ${SESSION_LIMIT} 件で切れた`)
+        else historyFailures.delete(workspaceId)
         updated.add(workspaceId)
-        return result.value
+        return result.value.sessions
       })
       sessions = [...sessions.filter((session) => !updated.has(session.workspaceId ?? '')), ...fresh]
       recordError('history', combineErrors(historyFailures.values()))
     }
 
+    // When a source fails or times out, keep what it last returned, per path, instead of blanking it.
     async function readProjects(paths: string[], now: number) {
-      const found = await source('takt', () => collect(paths.map(async (path) => deps.readTaktProject(path, now))))
-      if (!found) return []
+      const previous = new Map(taktProjects.map((project) => [pathKey(project.projectPath), project]))
+      const found = await source('takt', () => collectByKey(paths, (path) => deps.readTaktProject(path, now)))
+      if (!found) return paths.flatMap((path) => previous.get(path) ?? [])
       recordError('takt', found.failure)
-      return found.values.filter((project) => project !== null)
+      return paths.flatMap((path) => found.values.has(path) ? found.values.get(path) ?? [] : previous.get(path) ?? [])
     }
 
     async function readGit(paths: string[]) {
-      const found = await source('git', () => collect(paths.map(async (path) => [path, await deps.readGitStatus(path)] as const)))
-      if (!found) return new Map<string, GitStatus>()
-      recordError('git', found.failure)
-      return new Map(found.values)
+      const found = await source('git', () => collectByKey(paths, (path) => deps.readGitStatus(path)))
+      const git = new Map<string, GitStatus>()
+      for (const path of paths) {
+        const value = found?.values.has(path) ? found.values.get(path) : gitByPath.get(path)
+        if (value) git.set(path, value)
+      }
+      if (found) recordError('git', found.failure)
+      return git
     }
 
     async function readGitHub(paths: string[]) {
@@ -182,9 +205,14 @@ export function createActivate(deps: Dependencies) {
           })
         }
       })
-      if (!found) return new Map<string, PullRequest[]>()
+      const prs = new Map(paths.flatMap((path) => {
+        const value = prsByPath.get(path)
+        return value ? [[path, value] as const] : []
+      }))
+      if (!found) return prs
       recordError('github', found.failure)
-      return new Map(found.entries)
+      for (const [path, value] of found.entries) prs.set(path, value)
+      return prs
     }
 
     async function refresh(scope: SnapshotScope, target?: WorkspaceRefresh): Promise<BoardSnapshot> {
@@ -197,7 +225,12 @@ export function createActivate(deps: Dependencies) {
       if (fast) {
         const [, freshGoals, freshQuota] = await Promise.all([
           refreshOrca(target),
-          target ? undefined : source('ols', () => deps.listGoals(home)),
+          target ? undefined : source('ols', async () => {
+            const skipped: string[] = []
+            const found = await deps.listGoals(home, (gid) => skipped.push(gid))
+            recordError('ols goals', skipped.length ? `読めないゴールを省いた: ${skipped.sort().join(', ')}` : undefined)
+            return found
+          }),
           target ? undefined : source('quota', () => deps.readQuota(home))
         ])
         if (freshGoals !== undefined) goals = freshGoals

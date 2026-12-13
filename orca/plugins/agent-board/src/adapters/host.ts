@@ -6,8 +6,15 @@ export async function listWorkspaces(host: OrcaWorkerApi['host']): Promise<Works
   return workspaces.map(({ id, path, hostId, status }) => ({ id, path, hostId, ...(status ? { status } : {}) }))
 }
 
-export async function listSessions(host: OrcaWorkerApi['host'], workspaceId: string): Promise<Session[]> {
-  const { sessions } = await host.call('agent.listSessions', { workspaceId })
-  return sessions.map(({ sessionId, agent, title, workspaceId, branch, updatedAt, running }) =>
-    ({ sessionId, agent, title, workspaceId, branch, updatedAt, running }))
+// Orca accepts at most 200 sessions per call.
+export const SESSION_LIMIT = 200
+
+export async function listSessions(host: OrcaWorkerApi['host'], workspaceId: string):
+  Promise<{ sessions: Session[]; truncated: boolean }> {
+  const { sessions, truncated } = await host.call('agent.listSessions', { workspaceId, limit: SESSION_LIMIT })
+  return {
+    truncated: truncated === true,
+    sessions: sessions.map(({ sessionId, agent, title, workspaceId, branch, updatedAt, running }) =>
+      ({ sessionId, agent, title, workspaceId, branch, updatedAt, running }))
+  }
 }

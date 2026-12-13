@@ -20,6 +20,7 @@ export type Worktree = {
   lastActivityAt: number | null
   agents: Agent[]
   hostId?: string | null
+  isMainWorktree?: boolean
 }
 export type Workspace = {
   id: string
@@ -45,7 +46,7 @@ export type PullRequest = {
   changesRequested: boolean
   completedAt: number | null
 }
-export type GitStatus = { dirty: boolean; unpushed: number }
+export type GitStatus = { dirty: boolean; unpushed: number | null }
 export type Step = { workflow: string; step: string }
 export type StepExecution = Step & { count: number }
 export type RunProgress = {
@@ -87,6 +88,7 @@ export type TaskRow = {
   name: string
   kind: RootKind | null
   isRoot: boolean
+  isMainWorktree: boolean
   branch: string | null
   workspaceStatus: Workspace['status'] | null
   agents: Agent[]

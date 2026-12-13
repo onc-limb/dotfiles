@@ -2,13 +2,16 @@ import type { GitStatus } from '../protocol'
 import { COMMAND_TIMEOUT, CommandFailedError, exec, type Exec } from './exec'
 
 export async function readGitStatus(path: string, run: Exec = exec): Promise<GitStatus> {
-  const options = { cwd: path, timeoutMs: COMMAND_TIMEOUT }
-  const [status, ahead] = await Promise.all([
-    run('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'status', '--porcelain'], options),
-    run('git', ['rev-list', '--count', '@{u}..HEAD'], options)
-  ])
-  if (!/^\d+$/.test(ahead.trim())) throw new Error('Invalid git ahead count')
-  return { dirty: status.trim().length > 0, unpushed: Number(ahead.trim()) }
+  const status = await run('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'status',
+    '--porcelain=v2', '--branch'], { cwd: path, timeoutMs: COMMAND_TIMEOUT })
+  const lines = status.split('\n').filter((line) => line.length > 0)
+  const ahead = lines.map((line) => /^# branch\.ab \+(\d+) -\d+$/.exec(line)).find((match) => match)
+  const hasUpstream = lines.some((line) => line.startsWith('# branch.upstream '))
+  // Without an upstream the unpushed count is unknown, not an error.
+  return {
+    dirty: lines.some((line) => !line.startsWith('# ')),
+    unpushed: hasUpstream && ahead ? Number(ahead[1]) : null
+  }
 }
 
 export async function readGitHubRepository(path: string, run: Exec = exec): Promise<string | null> {
