@@ -40,7 +40,10 @@ DEFAULT_ROOTS = [
     (HOME / "Documents/onclimb-industries/projects", HOME / "Documents/onclimb-industries/data/takt-runs"),
     (HOME / "work/xmile/projects", HOME / "work/xmile/data/takt-runs"),
 ]
-# How deep below a projects dir a `.takt` may sit (projects/worktrees/<p>/<w>/.takt = 4).
+# Worktrees and TAKT clones live next to each projects dir, in <root>/worktrees/<project>/<worktree>
+# (bin/takt sets TAKT_WORKTREE_DIR); their records go to the same archive.
+DEFAULT_ROOTS += [(src.parent / "worktrees", dst) for src, dst in DEFAULT_ROOTS]
+# How deep below a root a `.takt` may sit (projects/worktrees/<p>/<w>/.takt = 4; worktrees/<p>/<w>/.takt = 2).
 MAX_DEPTH = 5
 SKIP_DIRS = {"node_modules", ".git", "target", "dist", ".next", ".venv"}
 
@@ -111,7 +114,15 @@ def project_index(takt_dirs: list[Path]) -> tuple[dict[str, str], dict[str, str]
     return by_clone, by_run
 
 
-def project_of(worktree: Path, run: str, by_clone: dict[str, str], by_run: dict[str, str]) -> str:
+def in_worktrees_root(worktree: Path, source_root: Path) -> bool:
+    """True for <root>/worktrees/<project>/<worktree>: the project is the parent directory's name."""
+    return source_root.name == "worktrees" and worktree.parent.parent == source_root
+
+
+def project_of(worktree: Path, run: str, by_clone: dict[str, str], by_run: dict[str, str],
+               source_root: Path) -> str:
+    if in_worktrees_root(worktree, source_root):
+        return worktree.parent.name
     real = os.path.realpath(worktree)
     if real in by_clone:
         return by_clone[real]
@@ -120,7 +131,9 @@ def project_of(worktree: Path, run: str, by_clone: dict[str, str], by_run: dict[
     return main_checkout_name(worktree) or by_run.get(run) or worktree.name
 
 
-def worktree_label(worktree: Path) -> str:
+def worktree_label(worktree: Path, source_root: Path) -> str:
+    if in_worktrees_root(worktree, source_root):
+        return worktree.name
     if (worktree / ".git").is_dir() and worktree.parent.name != "takt-worktrees":
         return "_main"
     return worktree.name
@@ -168,7 +181,9 @@ def archive_conversations(source_root: Path, archive_root: Path) -> int:
     for projects in sorted(HOME.glob(".claude*/projects")):
         for conv in projects.iterdir():
             rest = conv.name[len(prefix):] if conv.name.startswith(prefix) else ""
-            if rest.startswith(("takt-worktrees-", "worktrees-")) and conv.is_dir():
+            # Under a worktrees root every directory is a worktree; under projects/ only the worktree folders.
+            worktree_session = source_root.name == "worktrees" or rest.startswith(("takt-worktrees-", "worktrees-"))
+            if rest and worktree_session and conv.is_dir():
                 copied += copy_tree(conv, archive_root / "_conversations" / projects.parent.name / conv.name)
     return copied
 
@@ -186,8 +201,8 @@ def main() -> int:
         for takt in takt_dirs:
             worktree = takt.parent
             # The orders handed to TAKT (.takt/tasks/<task>/order.md) and the task list.
-            label = worktree_label(worktree)
-            project = project_of(worktree, "", by_clone, by_run)
+            label = worktree_label(worktree, source_root)
+            project = project_of(worktree, "", by_clone, by_run, source_root)
             for extra in ("tasks", "tasks.yaml"):
                 source = takt / extra
                 if source.is_dir():
@@ -197,8 +212,8 @@ def main() -> int:
             for run_dir in sorted((takt / "runs").iterdir()):
                 if not run_dir.is_dir():
                     continue
-                project = project_of(worktree, run_dir.name, by_clone, by_run)
-                home = archive_root / project / worktree_label(worktree)
+                project = project_of(worktree, run_dir.name, by_clone, by_run, source_root)
+                home = archive_root / project / worktree_label(worktree, source_root)
                 copied = copy_tree(run_dir, home / run_dir.name)
                 if copied:
                     total_runs += 1
