@@ -1,0 +1,168 @@
+import { preferredTaktTarget, rootAgent, runAddress } from './tiles.js'
+import { MAX_CONVERSATION_MESSAGES } from './requests.js'
+
+const PAGE_SIZE = 20
+
+/** @template {{entries: unknown[], limited: boolean}} T
+ * @param {(previous: T | undefined, older: boolean) => Promise<{data: T, canLoadOlder: boolean}>} load
+ * @param {(older: boolean) => void} changed */
+function createFeed(load, changed) {
+  /** @type {{data: T, canLoadOlder: boolean} | undefined} */
+  let page
+  /** @type {string | null} */
+  let error = null
+  /** @type {Promise<void> | undefined} */
+  let pending
+  let refreshQueued = false
+
+  /** @param {boolean} older */
+  function read(older) {
+    pending = Promise.resolve().then(async () => {
+      try {
+        page = await load(page?.data, older)
+        error = null
+      } catch (reason) {
+        error = reason instanceof Error ? reason.message : String(reason)
+      }
+      changed(older)
+    }).finally(() => {
+      pending = undefined
+      if (refreshQueued) {
+        refreshQueued = false
+        return read(false)
+      }
+    })
+    return pending
+  }
+
+  return {
+    start: () => pending ?? read(false),
+    refresh() {
+      if (!pending) return read(false)
+      refreshQueued = true
+      return pending
+    },
+    loadOlder() {
+      if (pending || !page?.canLoadOlder) return pending
+      return read(true)
+    },
+    current: () => ({ ...(page?.data ?? { entries: [], limited: false, state: null }), error,
+      canLoadOlder: page?.canLoadOlder ?? false, loaded: page !== undefined })
+  }
+}
+
+/** @typedef {{row: Pick<import('./protocol').TaskRow, 'key' | 'agents' | 'taktRuns'>,
+ * summary: Pick<import('./protocol').RowSummary, 'run'>}} HistoryRow */
+/** @typedef {import('./protocol').Conversation} Conversation */
+/** @typedef {import('./protocol').TaktRunAddress} TaktRunAddress */
+/** @typedef {import('./protocol').StepLogEntry} StepLogEntry */
+
+/** @param {Conversation['items'][number]} previous @param {Conversation['items'][number]} current */
+function sameConversationItem(previous, current) {
+  if ('role' in previous) return 'role' in current && previous.role === current.role && previous.text === current.text
+  return 'kind' in current && previous.kind === current.kind && previous.name === current.name
+}
+
+/** @param {Conversation['entries']} previous @param {Conversation['entries']} window @param {boolean} limited */
+function findDisplayedMessageStart(previous, window, limited) {
+  // A limited response may have clipped part of the previous sequence, so try those starts first.
+  const firstStart = limited ? 1 - previous.length : 0
+  for (let start = firstStart; start <= window.length - previous.length; start += 1) {
+    const skipped = Math.max(0, -start)
+    const visibleStart = start + skipped
+    if (previous.slice(skipped).every((entry, index) => sameConversationItem(entry, window[visibleStart + index]))) {
+      return visibleStart
+    }
+  }
+  return 0
+}
+
+/** @param {(limit: number) => Promise<Conversation>} load @param {(older: boolean) => void} changed */
+function createConversationFeed(load, changed) {
+  return createFeed(/** @param {Conversation | undefined} previous @param {boolean} older */ async (previous, older) => {
+    if (!previous) {
+      const latest = await load(PAGE_SIZE)
+      if (latest.entries.length || !latest.limited) return { data: latest, canLoadOlder: latest.limited }
+
+      // The newest items were all tool calls: read the wider window and show its newest messages
+      // instead of an empty tile.
+      const window = await load(MAX_CONVERSATION_MESSAGES)
+      const start = Math.max(0, window.entries.length - PAGE_SIZE)
+      return { data: { ...window, entries: window.entries.slice(start) }, canLoadOlder: start > 0 }
+    }
+
+    const window = await load(MAX_CONVERSATION_MESSAGES)
+    const displayStart = previous.entries.length
+      ? findDisplayedMessageStart(previous.entries, window.entries, window.limited)
+      : Math.max(0, window.entries.length - PAGE_SIZE)
+    const start = Math.max(0, displayStart - (older ? PAGE_SIZE : 0))
+    return {
+      data: { ...window, entries: window.entries.slice(start) },
+      canLoadOlder: start > 0
+    }
+  }, changed)
+}
+
+/** @param {HistoryRow} entry */
+function historySource(entry) {
+  const { row } = entry
+  const { agent } = rootAgent(row.agents)
+  if (agent?.orcaSessionId) {
+    return { kind: /** @type {const} */ ('conversation'), id: agent.orcaSessionId, paneKey: agent.paneKey,
+      terminal: agent.channel === 'terminal' }
+  }
+  if (!row.agents.length) {
+    const run = preferredTaktTarget(entry)?.run ??
+      row.taktRuns.find(({ kind, runSlug }) => kind === 'running' && runSlug)
+    const address = run && runAddress(run)
+    if (address) return { kind: /** @type {const} */ ('steps'), address }
+  }
+  return { kind: /** @type {const} */ ('unavailable'), terminal: agent?.channel === 'terminal' }
+}
+
+/** @param {{conversation: (id: string, limit: number) => Promise<Conversation>,
+ * steps: (address: TaktRunAddress) => Promise<StepLogEntry[]>}} readers
+ * @param {(rowKey: string, older: boolean) => void} changed */
+export function createTileFeeds(readers, changed) {
+  /** @type {Map<string, {identity: string, history: ReturnType<typeof createHistory>}>} */
+  const histories = new Map()
+
+  /** @param {ReturnType<typeof historySource>} source @param {(older: boolean) => void} notify */
+  function createHistory(source, notify) {
+    if (source.kind === 'conversation') return { ...source, feed: createConversationFeed((limit) => readers.conversation(source.id, limit), notify) }
+    if (source.kind === 'steps') return { ...source, feed: createFeed(async () =>
+      ({ data: { entries: await readers.steps(source.address), limited: false }, canLoadOlder: false }), notify) }
+    return source
+  }
+
+  return {
+    /** @param {HistoryRow[]} rows @param {boolean} refresh */
+    sync(rows, refresh) {
+      const visible = new Set(rows.map(({ row }) => row.key))
+      for (const key of histories.keys()) if (!visible.has(key)) histories.delete(key)
+      for (const entry of rows) {
+        const { row } = entry
+        const source = historySource(entry)
+        const identity = JSON.stringify(source)
+        const previous = histories.get(row.key)
+        if (previous?.identity === identity) {
+          if (refresh && previous.history.kind !== 'unavailable') void previous.history.feed.refresh()
+          continue
+        }
+        const history = createHistory(source, (older) => {
+          if (histories.get(row.key)?.history === history) changed(row.key, older)
+        })
+        histories.set(row.key, { identity, history })
+        if (history.kind !== 'unavailable') void history.feed.start()
+      }
+    },
+    /** @param {string} paneKey */
+    refreshAgent(paneKey) {
+      for (const { history } of histories.values()) {
+        if (history.kind === 'conversation' && history.paneKey === paneKey) void history.feed.refresh()
+      }
+    },
+    /** @param {string} rowKey */
+    get(rowKey) { return histories.get(rowKey)?.history }
+  }
+}

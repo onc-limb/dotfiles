@@ -2,13 +2,14 @@ import { homedir } from 'node:os'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { pathKey, rootForPath, buildTasks, groupAndSort, parseRootsSetting } from './model'
 import type {
-  AdapterErrorEntry, BoardScope, BoardSnapshot, GitStatus, PullRequest, Quota, Root,
-  Session, SnapshotScope, TaktProject, Workspace, WorkspaceRefresh, Worktree
+  AdapterErrorEntry, Agent, BoardScope, BoardSnapshot, GitStatus, PullRequest, Quota, Root,
+  SendInput, SendResult, SendTarget, Session, SnapshotScope, TaktProject, TaktRunAddress, Workspace,
+  WorkspaceRefresh, Worktree
 } from './protocol'
-import { REFRESH_WORKSPACE, SNAPSHOT } from './requests.js'
-import { listWorktrees } from './adapters/orca'
-import { listSessions, listWorkspaces, SESSION_LIMIT } from './adapters/host'
-import { readTaktProject } from './adapters/takt'
+import { CONVERSATION, MAX_CONVERSATION_MESSAGES, REFRESH_WORKSPACE, SEND, SNAPSHOT, TAKT_STEPS } from './requests.js'
+import { listWorktrees, readConversation, sendToChat } from './adapters/orca'
+import { listSessions, listWorkspaces, sendToTerminal, SESSION_LIMIT } from './adapters/host'
+import { readStepLog, readTaktProject, tellRun } from './adapters/takt'
 import { listGoals } from './adapters/ols'
 import { listPullRequests } from './adapters/github'
 import { readGitHubRepository, readGitStatus } from './adapters/git'
@@ -22,11 +23,46 @@ const realDeps = {
 }
 
 type Dependencies = typeof realDeps
+const realIO = { sendToChat, sendToTerminal, tellRun, readConversation, readStepLog }
+type BoardIO = typeof realIO
 
 type Settled<T> = { values: T[]; failure?: string }
 
 function errorMessage(reason: unknown) {
   return reason instanceof Error ? reason.message : String(reason)
+}
+
+function invalidParams(message: string) {
+  return Object.assign(new Error(message), { code: 'invalid_params' })
+}
+
+function nonBlank(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+function isRunAddress(target: TaktRunAddress | undefined | null) {
+  return nonBlank(target?.projectPath) && nonBlank(target?.runSlug)
+}
+
+function isSendInput(input: SendInput | undefined) {
+  if (!nonBlank(input?.text)) return false
+  const { mode, target } = input
+  if (target?.kind === 'chat') {
+    return (mode === 'queue' || mode === 'now') && nonBlank(target.orcaSessionId) && nonBlank(target.paneKey)
+  }
+  if (mode !== 'queue') return false
+  if (target?.kind === 'terminal') return nonBlank(target.paneKey) && nonBlank(target.terminalId) &&
+    (target.orcaSessionId === undefined || nonBlank(target.orcaSessionId))
+  return target?.kind === 'takt' && isRunAddress(target)
+}
+
+function matchesAgent(agent: Agent, target: Exclude<SendTarget, { kind: 'takt' }>) {
+  return agent.channel === target.kind && agent.paneKey === target.paneKey &&
+    (target.orcaSessionId === undefined || agent.orcaSessionId === target.orcaSessionId)
+}
+
+function findRun(project: TaktProject | null | undefined, { projectPath, runSlug }: TaktRunAddress) {
+  return project?.projectPath === projectPath ? project.tasks.find((task) => task.runSlug === runSlug) : undefined
 }
 
 function combineErrors(messages: Iterable<string>) {
@@ -69,7 +105,7 @@ function workspaceFor(workspaces: Workspace[], target: WorkspaceRefresh) {
     (path ? workspaces.find((ws) => pathKey(ws.path) === pathKey(path)) : undefined)
 }
 
-export function createActivate(deps: Dependencies) {
+export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
   return function activate(orca: OrcaWorkerApi) {
     const home = deps.home()
     const errors = new Map<string, string>()
@@ -261,6 +297,50 @@ export function createActivate(deps: Dependencies) {
       }
     }
 
+    function cachedRun(target: TaktRunAddress) {
+      return findRun(taktProjects.find(({ projectPath }) => projectPath === target.projectPath), target)
+    }
+
+    async function send(input: SendInput, signal: AbortSignal): Promise<SendResult> {
+      if (!isSendInput(input)) throw invalidParams('送信先・本文・送信方法を確認してください')
+      const { target, text, mode } = input
+      const previousRun = target.kind === 'takt' ? cachedRun(target) : undefined
+      const previousTree = target.kind !== 'takt'
+        ? worktrees.find(({ agents }) => agents.some((agent) => matchesAgent(agent, target))) : undefined
+      if (!previousRun && !previousTree) throw invalidParams('ボードにない送り先です')
+
+      const gone = { status: 'gone', message: '送り先は現在利用できません' } as const
+      try {
+        signal.throwIfAborted()
+        if (target.kind === 'takt') {
+          const project = await withTimeout(deps.readTaktProject(target.projectPath, deps.now()), deps.sourceTimeoutMs, 'takt')
+          const run = findRun(project, target)
+          if (run?.kind !== 'running' || run.name !== previousRun?.name) return gone
+          if (!run.worktreePath) return { status: 'failed', message: 'TAKT のワークツリークローンがありません' }
+          signal.throwIfAborted()
+          await io.tellRun(target.projectPath, target.runSlug, text)
+        } else {
+          const trees = await withTimeout(deps.listWorktrees(), deps.sourceTimeoutMs, 'orca')
+          const previousAgent = previousTree?.agents.find((agent) => matchesAgent(agent, target))
+          const freshAgent = trees.find((tree) => tree.path === previousTree?.path &&
+            (tree.hostId ?? 'local') === (previousTree?.hostId ?? 'local'))?.agents.find((agent) =>
+            matchesAgent(agent, target) && agent.orcaSessionId === previousAgent?.orcaSessionId)
+          if (!freshAgent) return gone
+          signal.throwIfAborted()
+          if (target.kind === 'terminal') await io.sendToTerminal(orca.host, target.terminalId, text, signal)
+          else {
+            if (mode === 'now' && freshAgent.state !== 'working') {
+              return { status: 'failed', message: '送り先は作業中ではありません。並ぶを選んでください' }
+            }
+            await io.sendToChat(target.orcaSessionId, text, mode === 'now')
+          }
+        }
+        return { status: 'accepted', message: '送信を受け付けました' }
+      } catch (error) {
+        return { status: 'failed', message: errorMessage(error) }
+      }
+    }
+
     // Requests from multiple tabs share these caches. Commit each refresh before the next starts.
     let tail: Promise<unknown> = Promise.resolve()
     function enqueue(scope: SnapshotScope, signal: AbortSignal, target?: WorkspaceRefresh) {
@@ -275,11 +355,28 @@ export function createActivate(deps: Dependencies) {
     orca.panels.handle(SNAPSHOT, (input, { signal }) => {
       const scope = input?.scope
       if (scope !== 'all' && scope !== 'fast' && scope !== 'slow') {
-        throw Object.assign(new Error('Expected a snapshot scope of all, fast or slow'), { code: 'invalid_params' })
+        throw invalidParams('Expected a snapshot scope of all, fast or slow')
       }
       return enqueue(scope, signal)
     })
     orca.panels.handle(REFRESH_WORKSPACE, (input, { signal }) => enqueue('fast', signal, input))
+    orca.panels.handle(CONVERSATION, (input, { signal }) => {
+      const id = input?.orcaSessionId
+      const limit = input?.limit
+      if (!nonBlank(id) || typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > MAX_CONVERSATION_MESSAGES ||
+        !worktrees.some(({ agents }) => agents.some(({ orcaSessionId }) => id === orcaSessionId))) {
+        throw invalidParams('会話の送り先または取得件数が無効です')
+      }
+      signal.throwIfAborted()
+      return io.readConversation(id, limit)
+    })
+    orca.panels.handle(TAKT_STEPS, (input, { signal }) => {
+      const path = isRunAddress(input) ? cachedRun(input)?.runPath : undefined
+      if (!path) throw invalidParams('ボードにない TAKT の実行です')
+      signal.throwIfAborted()
+      return io.readStepLog(path)
+    })
+    orca.panels.handle(SEND, (input, { signal }) => send(input, signal))
   }
 }
 
