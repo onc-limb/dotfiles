@@ -54,9 +54,9 @@ test('contributes exactly one isolated custom editor for .agentboard files', () 
   assert.match(editor.entry ?? '', /\.html$/)
 })
 
-test('asks for exactly the four read and own-settings capabilities', () => {
+test('asks for the read and own-settings capabilities, plus workspace:write to open the board in a tab', () => {
   const kinds = (manifest.capabilities ?? []).map((capability) => capability.kind).sort()
-  assert.deepEqual(kinds, ['agent:read', 'history:read', 'settings:own', 'workspace:read'])
+  assert.deepEqual(kinds, ['agent:read', 'history:read', 'settings:own', 'workspace:read', 'workspace:write'])
 })
 
 test('raises the version above the first read-only release', () => {
@@ -69,9 +69,10 @@ test('does not subscribe the worker to events (the editor listens instead)', () 
   assert.equal(manifest.contributes?.events, undefined)
 })
 
-test('declares the three settings: roots, cleanup days and default scope', () => {
+test('declares the four settings: roots, cleanup days, board file and default scope', () => {
   const settings = manifest.contributes?.settings ?? []
-  assert.equal(settings.length, 3)
+  assert.equal(settings.length, 4)
+  assert.ok(settings.some((setting) => setting.key === 'boardFile' && setting.type === 'string' && setting.default === ''))
 
   const roots = settings.filter((setting) => setting.type === 'string' && setting.multiline === true)
   assert.equal(roots.length, 1, 'one multiline string setting holds the roots')
