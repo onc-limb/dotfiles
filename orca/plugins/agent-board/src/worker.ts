@@ -396,7 +396,12 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
       return io.readStepLog(path)
     })
     orca.panels.handle(SEND, (input, { signal }) => send(input, signal))
-    orca.commands.register(OPEN_BOARD_COMMAND, async () => openBoard(orca.host, (await orca.settings.get()).boardFile, home))
+    orca.commands.register(OPEN_BOARD_COMMAND, async () => {
+      orca.log('open-board: run')
+      const message = await openBoard(orca.host, await orca.settings.get(), home)
+      if (message) orca.log(`open-board: ${message}`)
+      return message
+    })
   }
 }
 

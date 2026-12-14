@@ -72,9 +72,9 @@ test('does not subscribe the worker to events (the editor listens instead)', () 
 test('declares the four settings: roots, cleanup days, board file and default scope', () => {
   const settings = manifest.contributes?.settings ?? []
   assert.equal(settings.length, 4)
-  assert.ok(settings.some((setting) => setting.key === 'boardFile' && setting.type === 'string' && setting.default === ''))
+  assert.ok(settings.some((setting) => setting.key === 'boardFile' && setting.type === 'string' && setting.multiline === true && setting.default === ''))
 
-  const roots = settings.filter((setting) => setting.type === 'string' && setting.multiline === true)
+  const roots = settings.filter((setting) => setting.key === 'roots' && setting.type === 'string' && setting.multiline === true)
   assert.equal(roots.length, 1, 'one multiline string setting holds the roots')
 
   const days = settings.filter((setting) => setting.type === 'integer')
