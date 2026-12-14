@@ -331,7 +331,8 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
           signal.throwIfAborted()
           if (target.kind === 'terminal') {
             sending = true
-            await io.sendToTerminal(target.terminalId, text)
+            // Prefer the handle Orca just listed for this agent over the one the screen remembered.
+            await io.sendToTerminal(freshAgent.terminalId ?? target.terminalId, text)
           }
           else {
             if (mode === 'now' && freshAgent.state !== 'working') {
