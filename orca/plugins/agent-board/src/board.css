@@ -19,14 +19,15 @@ button:disabled { opacity: 0.55; cursor: default; }
 button:not(:disabled):hover, [aria-pressed="true"] { background: var(--active); }
 :focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
 main { flex: 1; min-height: 0; overflow: auto; }
-#board { display: flex; flex-direction: column; gap: 0.65rem; min-height: 100%; padding: 0.65rem; box-sizing: border-box; }
+/* The board fills the view and never scrolls as a whole: each tile scrolls inside its own frame. */
+#board { display: flex; flex-direction: column; gap: 0.65rem; height: 100%; padding: 0.65rem; box-sizing: border-box; }
+/* The tile count alone sets the grid (tileLayout), so every tile gets an equal share of the view. */
 #tiles {
-  --fit: 3;
   flex: 1;
+  min-height: 0;
   display: grid;
-  grid-template-columns: repeat(min(var(--fit), var(--tile-columns, 1)), minmax(18rem, 1fr));
-  grid-template-rows: repeat(var(--tile-rows, 1), minmax(14rem, 1fr));
-  grid-auto-rows: minmax(14rem, 1fr);
+  grid-template-columns: repeat(var(--tile-columns, 1), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--tile-rows, 1), minmax(0, 1fr));
   gap: 0.65rem;
 }
 .tile {
@@ -53,7 +54,7 @@ main { flex: 1; min-height: 0; overflow: auto; }
 .history-list { list-style: none; margin: 0; padding: 0; }
 .history-list li + li { margin-top: 0.35rem; }
 .history-message p { margin: 0; white-space: pre-wrap; }
-#band { margin: 0; }
+#band { flex: none; margin: 0; max-height: 35%; overflow: auto; }
 .cleanup-filter { display: inline-flex; align-items: center; gap: 0.3rem; margin-block: 0.45rem; }
 #detail { padding: 0.65rem; box-sizing: border-box; height: 100%; display: flex; flex-direction: column; gap: 0.65rem; }
 .detail-header { display: flex; align-items: center; gap: 0.65rem; }
@@ -86,10 +87,6 @@ summary { cursor: pointer; }
 #message { flex: 1; box-sizing: border-box; min-width: 0; resize: none; padding: 0.4rem; }
 #send { border-color: Highlight; background: var(--active); min-width: 4.75rem; }
 #send-result { overflow-wrap: anywhere; }
-@media (max-width: 57rem) {
-  #tiles { --fit: 2; }
-}
 @media (max-width: 38rem) {
-  #tiles { --fit: 1; }
   .detail-columns { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(10rem, 1fr) minmax(10rem, 1fr); }
 }
