@@ -1,6 +1,7 @@
 // The worker's conversation, step-log and send requests with every outside call swapped:
 // the chat send, takt-mcp and logs are stand-ins and terminal.sendText is answered by mockHost.
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
+import { AdapterTimeoutError } from './adapters/exec'
 import { createActivate } from './worker'
 import { CONVERSATION, SEND, SNAPSHOT, TAKT_STEPS } from './requests.js'
 import { listSessions, listWorkspaces } from './adapters/host'
@@ -298,6 +299,37 @@ for (const [label, answer, reason] of [
     })
   })
 }
+
+test('a timeout while sending is unknown, but a timeout while rechecking the target is a failure', async () => {
+  const sendTimeout = setup({ sendToChat: async () => { throw new AdapterTimeoutError('orca') } })
+  await withWorker(sendTimeout, async (worker) => {
+    const sender = createSender((input) => worker.request(SEND, input))
+    sender.setText('hello')
+    const result = await sender.submit(CHAT, 'queue')
+    assert.equal(result?.status, 'unknown')
+    assert.equal(sender.text, 'hello')
+  })
+  const tellTimeout = setup({ tellRun: async () => { throw new AdapterTimeoutError('takt-mcp') } })
+  await withWorker(tellTimeout, async (worker) => {
+    assert.equal((await worker.request(SEND, { target: TAKT, text: 'hello', mode: 'queue' })).status, 'unknown')
+  })
+  let failing = false
+  const recheck = setup({ listWorktreesFails: () => failing })
+  await withWorker(recheck, async (worker) => {
+    failing = true
+    assert.equal((await worker.request(SEND, { target: CHAT, text: 'hello', mode: 'queue' })).status, 'failed')
+    assert.deepEqual(recheck.calls.chat, [])
+  })
+})
+
+test('terminal: the send uses the handle Orca lists now, not the one the screen remembered', async () => {
+  const context = setup({ agents: () => [CHAT_AGENT, { ...TERMINAL_AGENT, terminalId: 'terminal-now' }] })
+  await withWorker(context, async (worker) => {
+    const result = await worker.request(SEND, { target: { ...TERMINAL, terminalId: 'terminal-stale' }, text: 'hello', mode: 'queue' })
+    assert.equal(result.status, 'accepted')
+    assert.deepEqual(context.calls.terminal, [{ terminalId: 'terminal-now', text: 'hello', enter: true }])
+  })
+})
 
 test('terminal: a terminal agent gone from the fresh list is not sent to', async () => {
   let present = true
