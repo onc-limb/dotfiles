@@ -1,5 +1,5 @@
-import type { Agent, AgentState, Worktree } from '../protocol'
-import { array, COMMAND_TIMEOUT, exec, optionalString, parseJson, record, string, timestamp, type Exec } from './exec'
+import type { Agent, AgentState, Conversation, ConversationItem, Worktree } from '../protocol'
+import { array, COMMAND_TIMEOUT, CommandFailedError, exec, optionalString, parseJson, record, string, timestamp, type Exec, AdapterTimeoutError, SendOutcomeUnknownError } from './exec'
 
 function agentState(value: unknown): AgentState {
   switch (value) {
@@ -14,11 +14,83 @@ function agentState(value: unknown): AgentState {
 
 function parseAgent(value: unknown): Agent {
   const agent = record(value)
+  const paneKey = optionalString(agent.paneKey)
+  const orcaSessionId = optionalString(agent.orcaSessionId)
+  const parentPaneKey = optionalString(agent.parentPaneKey)
+  // ASSUMPTION: worktree ps uses the same structured chat pane prefix as status notifications.
+  const channel = paneKey ? (paneKey.startsWith('structured-agent-session-') ? 'chat' : 'terminal') : undefined
+  const terminalId = channel === 'terminal' && typeof agent.address === 'string' ? agent.address : undefined
   return {
     agent: optionalString(agent.agentType), state: agentState(agent.state),
     title: optionalString(agent.conversationName),
     message: optionalString(agent.lastAssistantMessage) ?? optionalString(agent.prompt),
-    updatedAt: timestamp(agent.updatedAt)
+    updatedAt: timestamp(agent.updatedAt),
+    ...(orcaSessionId ? { orcaSessionId } : {}),
+    ...(agent.parentPaneKey !== undefined ? { parentPaneKey } : {}),
+    ...(paneKey ? { paneKey, channel } : {}),
+    ...(terminalId ? { terminalId } : {})
+  }
+}
+
+const sessionAddress = (id: string) => `orca_session_id:${id}`
+
+export async function readConversation(id: string, limit: number, run: Exec = exec): Promise<Conversation> {
+  const json = record(parseJson(await run('orca', ['agent', 'read', sessionAddress(id), '--limit', String(limit), '--json'],
+    { timeoutMs: COMMAND_TIMEOUT }), 'orca agent read'))
+  const result = record(json.result)
+  const items = array(result.entries).map((value): ConversationItem => {
+    const { kind, role, text, name } = record(value)
+    if (kind === 'message' && (role === 'user' || role === 'assistant')) return { role, text: string(text) }
+    return { kind: string(kind), name: optionalString(name) }
+  })
+  return {
+    entries: items.filter((item) => 'role' in item),
+    items,
+    state: optionalString(result.state), limited: result.limited === true
+  }
+}
+
+// Orca answers these when it cannot tell whether it delivered the message.
+const UNKNOWN_CODES = new Set(['runtime_timeout', 'runtime_unavailable', 'operation_unknown'])
+
+async function sendWithOrca(args: string[], text: string, run: Exec) {
+  try {
+    await run('orca', [...args, '--json'], { timeoutMs: COMMAND_TIMEOUT })
+  } catch (error) {
+    if (error instanceof AdapterTimeoutError) throw new SendOutcomeUnknownError('応答が時間内に返らなかった', { cause: error })
+    const failure = error instanceof CommandFailedError && error.stdout ? orcaFailure(error.stdout) : null
+    if (!failure) throw error
+    const reason = text ? failure.message.replaceAll(text, '［本文省略］') : failure.message
+    if (failure.code && UNKNOWN_CODES.has(failure.code)) throw new SendOutcomeUnknownError(reason)
+    throw new OrcaSendError(reason)
+  }
+}
+
+export async function sendToChat(id: string, text: string, now: boolean, run: Exec = exec): Promise<void> {
+  // --text= keeps a body beginning with "--" from being read as a flag.
+  await sendWithOrca(['agent', 'send', sessionAddress(id), `--text=${text}`, ...(now ? ['--now'] : [])], text, run)
+}
+
+// The CLI reaches a terminal in any worktree; the host API terminal.sendText only reaches the active one.
+export async function sendToTerminal(terminalId: string, text: string, run: Exec = exec): Promise<void> {
+  await sendWithOrca(['terminal', 'send', '--terminal', terminalId, `--text=${text}`, '--enter'], text, run)
+}
+
+class OrcaSendError extends Error {
+  constructor(reason: string) {
+    super(reason)
+    this.name = 'OrcaSendError'
+  }
+}
+
+function orcaFailure(stdout: string): { message: string; code: string | null } | null {
+  try {
+    const failure = record(record(parseJson(stdout, 'orca send')).error)
+    const { message, code } = failure
+    return typeof message === 'string' && message.trim()
+      ? { message, code: typeof code === 'string' ? code : null } : null
+  } catch {
+    return null
   }
 }
 

@@ -1,10 +1,12 @@
+import { open } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import type { Step, TaktProject, TaktTask } from '../protocol'
-import { buildRunProgress, countInterventions } from '../model'
+import type { Step, StepLogEntry, TaktProject, TaktTask } from '../protocol'
+import { buildRunProgress, countInterventions, parseStepLogLine } from '../model'
 import {
   array, COMMAND_TIMEOUT, exec, JsonParseError, optionalString, parseJson, record, string, timestamp, type Exec
 } from './exec'
 import { lstatOptional, readDirectory, readOptional, statOptional } from './files'
+import { callTaktTool, TaktMcpError } from './mcp'
 
 type TaskEntry = { task: TaktTask; content: string | null }
 
@@ -124,17 +126,67 @@ export async function readTaktProject(projectPath: string, now: number, run: Exe
       const locations = clone === parent ? [parent] : [clone, parent]
       const candidates = await Promise.all(locations.map(runSlugs))
       for (const slug of orderedRunSlugs(entry, candidates.flat())) {
-        const text = await readOptional(join(clone, slug, 'meta.json')) ??
-          (clone === parent ? null : await readOptional(join(parent, slug, 'meta.json')))
+        let runPath = join(clone, slug)
+        let text = await readOptional(join(runPath, 'meta.json'))
+        if (text === null && clone !== parent) {
+          runPath = join(parent, slug)
+          text = await readOptional(join(runPath, 'meta.json'))
+        }
         if (text === null) continue
         const meta = record(parseJson(text, 'TAKT run metadata'))
         if (!matchesTask(entry.content, meta.task)) continue
 
         const instructions = await readOptional(join(parent, slug, 'interventions.jsonl')) ??
           (clone === parent ? null : await readOptional(join(clone, slug, 'interventions.jsonl')))
-        return { ...task, progress: parseRunMeta(meta, now), instructions: countInterventions(instructions) }
+        return { ...task, runSlug: slug, runPath, progress: parseRunMeta(meta, now), instructions: countInterventions(instructions) }
       }
       return { ...task, instructions: countInterventions(null) }
     }))
+  }
+}
+
+export async function readStepLog(runPath: string): Promise<StepLogEntry[]> {
+  const directory = join(runPath, 'logs')
+  if ((await lstatOptional(directory))?.isSymbolicLink()) throw new UnsafeTaktPathError(directory)
+  const files = (await readDirectory(directory)).filter((entry) => entry.isFile() && entry.name.endsWith('.jsonl'))
+  const steps: StepLogEntry[] = []
+  for (const { name } of files) {
+    const file = await open(join(directory, name)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+      return null
+    })
+    if (!file) continue
+    try {
+      for await (const line of file.readLines()) {
+        const step = parseStepLogLine(line)
+        if (!step) continue
+        if (steps.length === 50) {
+          if (step.at < steps[0].at) continue
+          steps.shift()
+        }
+        steps.push(step)
+        steps.sort((a, b) => a.at - b.at)
+      }
+    } finally {
+      await file.close()
+    }
+  }
+  return steps
+}
+
+export async function tellRun(projectPath: string, runSlug: string, content: string,
+  options?: Parameters<typeof callTaktTool>[3]) {
+  const result = record(await callTaktTool(projectPath, 'takt_tell_run', { cwd: projectPath, runSlug, content }, options))
+  const messages = array(result.content).map(record)
+  const text = messages.find((item) => item.type === 'text' && typeof item.text === 'string')?.text
+  if (result.isError === true) throw new TaktMcpError(typeof text === 'string' ? text : 'takt_tell_run failed')
+  try {
+    const acknowledgement = record(parseJson(string(text), 'takt_tell_run'))
+    if (acknowledgement.runSlug !== runSlug || typeof acknowledgement.instructionId !== 'number') {
+      throw new Error('Unexpected TAKT acknowledgement')
+    }
+    return { runSlug, instructionId: acknowledgement.instructionId, target: acknowledgement.target }
+  } catch (cause) {
+    throw new TaktMcpError('takt_tell_run returned an invalid acknowledgement', { cause })
   }
 }

@@ -15,10 +15,21 @@ export class AdapterTimeoutError extends Error {
   }
 }
 
+// The send may or may not have reached the recipient (a timeout, or Orca saying it cannot tell).
+export class SendOutcomeUnknownError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'SendOutcomeUnknownError'
+  }
+}
+
 export class CommandFailedError extends Error {
-  constructor(command: string, readonly code: string | number | null, options: ErrorOptions) {
+  readonly stdout?: string
+
+  constructor(command: string, readonly code: string | number | null, options: ErrorOptions & { stdout?: string }) {
     super(`${command} failed (${code ?? 'no exit code'})`, options)
     this.name = 'CommandFailedError'
+    this.stdout = options.stdout
   }
 }
 
@@ -40,7 +51,7 @@ export const exec: Exec = (file, args, { cwd, timeoutMs, env }) => new Promise((
     (error, stdout) => {
       if (!error) resolve(stdout)
       else if (error.killed) reject(new AdapterTimeoutError(file, { cause: error }))
-      else reject(new CommandFailedError(file, error.code ?? null, { cause: error }))
+      else reject(new CommandFailedError(file, error.code ?? null, { cause: error, stdout }))
     })
 })
 

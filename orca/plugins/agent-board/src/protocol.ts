@@ -1,4 +1,4 @@
-import { REFRESH_WORKSPACE, SNAPSHOT } from './requests.js'
+import { CONVERSATION, REFRESH_WORKSPACE, SEND, SNAPSHOT, TAKT_STEPS } from './requests.js'
 
 type RootKind = 'work' | 'private'
 export type BoardScope = 'all' | RootKind
@@ -10,6 +10,11 @@ export type Agent = {
   title: string | null
   message: string | null
   updatedAt: number | null
+  paneKey?: string
+  orcaSessionId?: string
+  parentPaneKey?: string | null
+  channel?: 'chat' | 'terminal'
+  terminalId?: string
 }
 export type Worktree = {
   repo: string
@@ -67,6 +72,8 @@ export type TaktTask = {
   completedAt: number | null
   progress?: RunProgress
   instructions?: InterventionCounts
+  runSlug?: string
+  runPath?: string
 }
 export type TaktProject = { projectPath: string; tasks: TaktTask[] }
 export type TaktRun = TaktTask & { key: string; sessions: Session[]; pr: PullRequest | null }
@@ -124,10 +131,30 @@ export type BoardSnapshot = {
 }
 export type SnapshotScope = 'fast' | 'slow' | 'all'
 export type WorkspaceRefresh = { workspaceId?: string; workspaceListId?: string; path?: string; removed?: true }
+export type ConversationMessage = { role: 'user' | 'assistant'; text: string }
+export type ConversationItem = ConversationMessage | { kind: string; name: string | null }
+export type Conversation = {
+  entries: ConversationMessage[]
+  items: ConversationItem[]
+  state: string | null
+  limited: boolean
+}
+export type StepLogEntry = { at: number; step: string; kind: 'start' | 'complete'; status: string | null }
+export type TaktRunAddress = { projectPath: string; runSlug: string }
+export type SendTarget =
+  | { kind: 'chat'; paneKey: string; orcaSessionId: string }
+  | { kind: 'terminal'; paneKey: string; terminalId: string; orcaSessionId?: string }
+  | ({ kind: 'takt' } & TaktRunAddress)
+export type SendMode = 'queue' | 'now'
+export type SendInput = { target: SendTarget; text: string; mode: SendMode }
+export type SendResult = { status: 'accepted' | 'failed' | 'gone' | 'unknown'; message: string }
 
 declare module 'orca' {
   interface PluginRequests {
     [SNAPSHOT]: { input: { scope: SnapshotScope }; output: BoardSnapshot }
     [REFRESH_WORKSPACE]: { input: WorkspaceRefresh; output: BoardSnapshot }
+    [CONVERSATION]: { input: { orcaSessionId: string; limit: number }; output: Conversation }
+    [TAKT_STEPS]: { input: TaktRunAddress; output: StepLogEntry[] }
+    [SEND]: { input: SendInput; output: SendResult }
   }
 }

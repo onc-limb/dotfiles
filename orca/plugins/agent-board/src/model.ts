@@ -1,6 +1,6 @@
 import type {
   Agent, Group, GroupedRow, InterventionCounts, OlsGoal, PullRequest, Root, RunProgress,
-  Session, Step, StepExecution, TaskRow, TaktProject, Worktree, Workspace, GitStatus
+  Session, Step, StepExecution, StepLogEntry, TaskRow, TaktProject, Worktree, Workspace, GitStatus
 } from './protocol'
 
 const DAY = 86_400_000
@@ -287,4 +287,24 @@ export function countInterventions(text: string | null): InterventionCounts {
     pending: [...issued].filter((id) => !delivered.has(id) && !unconsumed.has(id)).length,
     delivered: delivered.size, unconsumed: unconsumed.size
   }
+}
+
+export function parseStepLogLine(line: string): StepLogEntry | null {
+  if (!line.trim()) return null
+  let entry
+  try {
+    entry = JSON.parse(line)
+  } catch {
+    return null // A writer may still be appending this line.
+  }
+  if (entry?.type !== 'step_start' && entry?.type !== 'step_complete') return null
+  const { type, step, timestamp, status } = entry
+  const at = typeof timestamp === 'string' ? Date.parse(timestamp) : NaN
+  if (typeof step !== 'string' || !step || !Number.isFinite(at)) return null
+  const kind = type === 'step_start' ? 'start' : 'complete'
+  return { at, step, kind, status: kind === 'complete' && typeof status === 'string' ? status : null }
+}
+
+export function parseStepLog(text: string): StepLogEntry[] {
+  return text.split('\n').map(parseStepLogLine).filter((step) => step !== null).sort((a, b) => a.at - b.at)
 }
