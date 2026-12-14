@@ -1,6 +1,6 @@
 import { setImmediate } from 'node:timers/promises'
 import { assert, test } from 'orca/testing'
-import { connectBoard, focusTarget, moveSelection, visibleRows } from './board-view.js'
+import { canOpenTaskDetail, connectBoard, focusTarget, moveSelection, visibleRows } from './board-view.js'
 import { buildTasks, groupAndSort } from './model'
 import type { OrcaFrameApi } from 'orca/frame'
 import type { BoardSnapshot } from './protocol'
@@ -12,6 +12,13 @@ const PRIVATE = '/home/example/private/example-root'
 const OLD = `${WORK}/old`
 const DIRTY = `${WORK}/dirty`
 const URI = 'https://github.com/example-org/sample-app/pull/1'
+
+test('keeps the current recipient and detail aligned during a send', () => {
+  assert.equal(canOpenTaskDetail('other-tile', 'selected', true, true), false)
+  assert.equal(canOpenTaskDetail('selected', 'selected', true, true), true)
+  assert.equal(canOpenTaskDetail('other-tile', 'selected', true, false), true)
+  assert.equal(canOpenTaskDetail('band-row', 'selected', false, true), true)
+})
 
 function snapshot(waiting: boolean, showPrivate = true): BoardSnapshot {
   const worktree = (base: string) => ({
@@ -133,6 +140,33 @@ test('restores the focused row independently of selection and moves from the foc
   assert.equal(moveSelection(keys, 'B', 1), 'C')
   assert.equal(focusTarget(['A', 'C'], 'B', 'A'), 'A')
   assert.equal(focusTarget(['C'], 'B', 'A'), 'C')
+})
+
+test('hands each agent status notification, with its pane and terminal, to the optional listener and still refreshes', async () => {
+  const listeners = new Map<string, (payload: unknown) => Promise<void>>()
+  const requests: string[] = []
+  const statuses: unknown[] = []
+  const fakeFrame = {
+    on(event: string, handler: (payload: unknown) => Promise<void>) {
+      listeners.set(event, handler)
+      return { dispose() { listeners.delete(event) } }
+    },
+    plugin: { async request(name: string) { requests.push(name); return snapshot(false) } }
+  }
+  const connection = connectBoard(fakeFrame as unknown as OrcaFrameApi, () => {}, () => {},
+    { setInterval: () => 0, clearInterval() {} }, (payload) => statuses.push(payload))
+  try {
+    await setImmediate()
+    const payload = {
+      workspaceId: 'work-event', paneKey: 'tab-1:pane-2', terminalId: 'terminal-7', state: 'working', receivedAt: NOW
+    }
+    await listeners.get('agent.status.changed')?.(payload)
+    await listeners.get('workspace.created')?.({ workspaceId: 'work-event', path: WORK })
+    assert.deepEqual(statuses, [payload])
+    assert.deepEqual(requests, [SNAPSHOT, REFRESH_WORKSPACE, REFRESH_WORKSPACE])
+  } finally {
+    connection.dispose()
+  }
 })
 
 test('keeps a request error across view changes and clears it on the next successful request', async () => {

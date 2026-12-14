@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
 
 type Manifest = {
+  version?: string
   execution?: string
   engines?: { orca?: string }
   capabilities?: { kind: string }[]
@@ -56,6 +57,12 @@ test('contributes exactly one isolated custom editor for .agentboard files', () 
 test('asks for exactly the four read and own-settings capabilities', () => {
   const kinds = (manifest.capabilities ?? []).map((capability) => capability.kind).sort()
   assert.deepEqual(kinds, ['agent:read', 'history:read', 'settings:own', 'workspace:read'])
+})
+
+test('raises the version above the first read-only release', () => {
+  const version = manifest.version ?? ''
+  assert.match(version, /^\d+\.\d+\.\d+$/)
+  assert.ok(version !== '0.1.0' && versionAtLeast(version, '0.1.0'), `version ${version} should be above 0.1.0`)
 })
 
 test('does not subscribe the worker to events (the editor listens instead)', () => {
