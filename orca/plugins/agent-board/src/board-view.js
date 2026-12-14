@@ -108,6 +108,8 @@ export function connectBoard(orca, render, reportError, clock, onAgentStatus) {
     return drain()
   }
 
+  // The .agentboard file is empty and unused, but Orca expects a custom editor to ask for its document.
+  const documentSubscription = orca.document?.onDidChange(() => {})
   const subscriptions = /** @type {const} */ (['agent.status.changed', 'workspace.created', 'workspace.removed'])
     .map((event) => orca.on(event, (payload) => {
       if (closed) return
@@ -138,6 +140,7 @@ export function connectBoard(orca, render, reportError, clock, onAgentStatus) {
       clock.clearInterval(fast)
       clock.clearInterval(slow)
       for (const subscription of subscriptions) subscription.dispose()
+      documentSubscription?.dispose()
     }
   }
 }
