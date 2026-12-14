@@ -8,7 +8,7 @@ import type {
 } from './protocol'
 import { CONVERSATION, MAX_CONVERSATION_MESSAGES, REFRESH_WORKSPACE, SEND, SNAPSHOT, TAKT_STEPS } from './requests.js'
 import { listWorktrees, readConversation, sendToChat, sendToTerminal } from './adapters/orca'
-import { listSessions, listWorkspaces, SESSION_LIMIT } from './adapters/host'
+import { listSessions, listWorkspaces } from './adapters/host'
 import { readStepLog, readTaktProject, tellRun } from './adapters/takt'
 import { listGoals } from './adapters/ols'
 import { listPullRequests } from './adapters/github'
@@ -80,6 +80,16 @@ async function collect<T>(jobs: Promise<T>[]): Promise<Settled<T>> {
 
 function withKey(key: string, message: string) {
   return message.includes(key) ? message : `${key}: ${message}`
+}
+
+const HISTORY_CONCURRENCY = 2
+
+async function settleInBatches<T, R>(items: T[], size: number, run: (item: T) => Promise<R>) {
+  const results: PromiseSettledResult<R>[] = []
+  for (let index = 0; index < items.length; index += size) {
+    results.push(...await Promise.allSettled(items.slice(index, index + size).map(run)))
+  }
+  return results
 }
 
 // Like collect, but keyed by input, so a failed key can fall back to its previous value.
@@ -176,8 +186,9 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
         }
       }
       const ids = removed ? [] : id ? [id] : workspaces.map((workspace) => workspace.id)
-      const results = await Promise.allSettled(ids.map((workspaceId) =>
-        withTimeout(Promise.resolve().then(() => deps.listSessions(orca.host, workspaceId)), deps.sourceTimeoutMs, 'history')))
+      // Orca refuses too many session scans at once, so read the workspaces a few at a time.
+      const results = await settleInBatches(ids, HISTORY_CONCURRENCY, (workspaceId) =>
+        withTimeout(Promise.resolve().then(() => deps.listSessions(orca.host, workspaceId)), deps.sourceTimeoutMs, 'history'))
       if (!removed && !id && spaces) {
         const present = new Set(ids)
         sessions = sessions.filter((session) => session.workspaceId !== null && present.has(session.workspaceId))
@@ -198,11 +209,8 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
           historyFailures.set(workspaceId, errorMessage(result.reason))
           return []
         }
-        if (result.value.truncated) {
-          const where = workspaces.find((workspace) => workspace.id === workspaceId)?.path ?? workspaceId
-          historyFailures.set(workspaceId, `${where}: 会話の履歴が上限の ${SESSION_LIMIT} 件で切れた`)
-        }
-        else historyFailures.delete(workspaceId)
+        // Hitting the 200-session limit is normal for busy workspaces (TAKT step sessions), not an error.
+        historyFailures.delete(workspaceId)
         updated.add(workspaceId)
         return result.value.sessions
       })
