@@ -189,3 +189,31 @@ export function tileNumberForKey({ key, target }, count) {
   if (tagName && ['TEXTAREA', 'INPUT', 'SELECT'].includes(tagName)) return null
   return /^[1-9]$/.test(key) && Number(key) <= count ? Number(key) : null
 }
+
+/** @typedef {{action: 'send'} | {action: 'tile', number: number} | {action: 'target', direction: -1 | 1}} Shortcut */
+
+/** Keys that work everywhere on the board, the message field included.
+ * Cmd+1..9 and Ctrl+1..9 belong to Orca, so tiles are chosen with Alt and the physical digit key.
+ * @param {{key: string, code: string, altKey: boolean, ctrlKey: boolean, metaKey: boolean, shiftKey: boolean,
+ *   isComposing?: boolean}} event @param {number} count @returns {Shortcut | null} */
+export function boardShortcut({ key, code, altKey, ctrlKey, metaKey, shiftKey, isComposing }, count) {
+  if (isComposing) return null
+  if (key === 'Enter' && (metaKey || ctrlKey) && !altKey && !shiftKey) return { action: 'send' }
+  if (!altKey || ctrlKey || metaKey || shiftKey) return null
+  const digit = /^Digit([1-9])$/.exec(code)
+  if (digit) return Number(digit[1]) <= count ? { action: 'tile', number: Number(digit[1]) } : null
+  if (code === 'ArrowUp') return { action: 'target', direction: -1 }
+  if (code === 'ArrowDown') return { action: 'target', direction: 1 }
+  return null
+}
+
+/** The recipient next to the current one among the selected tile's candidates, wrapping around.
+ * @param {{target: Target | null, candidates: Target[]}} selection @param {-1 | 1} direction
+ * @returns {string | undefined} */
+export function cycleTarget({ target, candidates }, direction) {
+  if (!candidates.length) return undefined
+  const index = target ? candidates.findIndex((candidate) => targetKey(candidate) === targetKey(target)) : -1
+  const next = index === -1 ? (direction === 1 ? 0 : candidates.length - 1)
+    : (index + direction + candidates.length) % candidates.length
+  return targetKey(candidates[next])
+}

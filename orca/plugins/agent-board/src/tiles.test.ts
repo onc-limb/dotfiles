@@ -5,7 +5,7 @@ import { groupAndSort } from './model'
 import type { Agent, GroupedRow, TaktRun, TaskRow } from './protocol'
 import {
   bandRows, bandSummary, concurrentCount, defaultTarget, resolveSelection, rootAgent, selectTiles, sendModes, targetCandidates, targetKey,
-  TileCountError, tileLayout, tileNumberForKey, tileOverview
+  TileCountError, boardShortcut, cycleTarget, tileLayout, tileNumberForKey, tileOverview
 } from './tiles.js'
 
 const HOUR = 60 * 60 * 1000
@@ -223,6 +223,19 @@ describe('send targets', () => {
     assert.equal(viaTakt?.kind === 'takt' ? viaTakt.projectPath : undefined, PROJECT)
   })
 
+  test('cycles the recipient through the candidates and wraps around at both ends', () => {
+    const task = row('cycle-task', NOW, { agents: [chat, terminal], taktRuns: [takt] })
+    const ids = new Map([['pane-terminal-1', 'terminal-7']])
+    const candidates = targetCandidates(task, ids)
+    const keys = candidates.map(targetKey)
+    assert.equal(cycleTarget({ target: candidates[0], candidates }, 1), keys[1])
+    assert.equal(cycleTarget({ target: candidates[2], candidates }, 1), keys[0])
+    assert.equal(cycleTarget({ target: candidates[0], candidates }, -1), keys[2])
+    assert.equal(cycleTarget({ target: null, candidates }, 1), keys[0])
+    assert.equal(cycleTarget({ target: null, candidates }, -1), keys[2])
+    assert.equal(cycleTarget({ target: null, candidates: [] }, 1), undefined)
+  })
+
   test('falls back to the running TAKT run without agents, and has no target when nothing runs', () => {
     const target = defaultTarget(grouped([row('takt-only', NOW, { taktRuns: [finished, takt] })])[0], new Map())
     assert.equal(target?.kind, 'takt')
@@ -347,5 +360,31 @@ describe('tileNumberForKey', () => {
     assert.equal(tileNumberForKey({ key: '0', target: { tagName: 'DIV' } }, 5), null)
     assert.equal(tileNumberForKey({ key: '6', target: { tagName: 'DIV' } }, 5), null)
     assert.equal(tileNumberForKey({ key: 'a', target: { tagName: 'DIV' } }, 5), null)
+  })
+})
+
+describe('boardShortcut', () => {
+  const keys = { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false }
+
+  test('Cmd+Enter and Ctrl+Enter send, but plain Enter and Shift+Enter stay in the message field', () => {
+    assert.deepEqual(boardShortcut({ ...keys, key: 'Enter', code: 'Enter', metaKey: true }, 3), { action: 'send' })
+    assert.deepEqual(boardShortcut({ ...keys, key: 'Enter', code: 'Enter', ctrlKey: true }, 3), { action: 'send' })
+    assert.equal(boardShortcut({ ...keys, key: 'Enter', code: 'Enter' }, 3), null)
+    assert.equal(boardShortcut({ ...keys, key: 'Enter', code: 'Enter', metaKey: true, shiftKey: true }, 3), null)
+    assert.equal(boardShortcut({ ...keys, key: 'Enter', code: 'Enter', metaKey: true, isComposing: true }, 3), null)
+  })
+
+  test('Alt and a digit key choose a tile by the physical key, since Option changes the typed character on macOS', () => {
+    assert.deepEqual(boardShortcut({ ...keys, key: '™', code: 'Digit2', altKey: true }, 3), { action: 'tile', number: 2 })
+    assert.equal(boardShortcut({ ...keys, key: 'º', code: 'Digit0', altKey: true }, 3), null)
+    assert.equal(boardShortcut({ ...keys, key: 'ª', code: 'Digit9', altKey: true }, 3), null)
+    assert.equal(boardShortcut({ ...keys, key: '2', code: 'Digit2', altKey: true, metaKey: true }, 3), null)
+    assert.equal(boardShortcut({ ...keys, key: '2', code: 'Digit2' }, 3), null)
+  })
+
+  test('Alt and an up or down arrow move to the previous or next recipient', () => {
+    assert.deepEqual(boardShortcut({ ...keys, key: 'ArrowUp', code: 'ArrowUp', altKey: true }, 3), { action: 'target', direction: -1 })
+    assert.deepEqual(boardShortcut({ ...keys, key: 'ArrowDown', code: 'ArrowDown', altKey: true }, 3), { action: 'target', direction: 1 })
+    assert.equal(boardShortcut({ ...keys, key: 'ArrowDown', code: 'ArrowDown' }, 3), null)
   })
 })

@@ -4,8 +4,8 @@ import { createTileFeeds } from './feeds.js'
 import { CONVERSATION, SEND, TAKT_STEPS } from './requests.js'
 import { createSender } from './sender.js'
 import {
-  bandRows, bandSummary, concurrentCount, resolveSelection, rootAgent, selectTiles, sendAddress, sendModes,
-  targetKey, tileLayout, tileNumberForKey, tileOverview
+  bandRows, bandSummary, boardShortcut, concurrentCount, cycleTarget, resolveSelection, rootAgent, selectTiles, sendAddress,
+  sendModes, targetKey, tileLayout, tileNumberForKey, tileOverview
 } from './tiles.js'
 import { AGENT_LABELS, boardTime, element as createElement, renderHistory, selectedTargetLabel, targetLabels } from './tile-view.js'
 
@@ -52,6 +52,7 @@ const scopeSwitch = /** @type {HTMLFieldSetElement} */ (document.querySelector('
 const boardScopeLabel = required('board-scope')
 const refreshButton = required('refresh')
 const message = /** @type {HTMLTextAreaElement} */ (required('message'))
+const composer = /** @type {HTMLFormElement} */ (required('composer'))
 const submit = /** @type {HTMLButtonElement} */ (required('send'))
 const targetLabel = required('target-label')
 const chooseTarget = /** @type {HTMLButtonElement} */ (required('choose-target'))
@@ -590,7 +591,7 @@ message.addEventListener('input', () => {
     renderComposer()
   } else renderSendState()
 })
-required('composer').addEventListener('submit', async (event) => {
+composer.addEventListener('submit', async (event) => {
   event.preventDefault()
   const target = selection.target
   if (!target || sender.busy) return
@@ -606,6 +607,26 @@ tasks.addEventListener('keydown', (event) => {
   event.preventDefault()
   const key = moveSelection(bandKeys, event.target.dataset.key, event.key === 'ArrowUp' ? -1 : 1)
   if (key !== undefined) taskButtons.get(key)?.focus()
+})
+// Shortcuts that also work while the message is being written: send, choose a tile, change the recipient.
+window.addEventListener('keydown', (event) => {
+  if (event.defaultPrevented) return
+  const shortcut = boardShortcut(event, detailKey ? 0 : tiled.length)
+  if (!shortcut) return
+  event.preventDefault()
+  if (shortcut.action === 'send') {
+    if (!submit.disabled) composer.requestSubmit()
+  } else if (shortcut.action === 'tile') {
+    const { key } = tiled[shortcut.number - 1].row
+    selectTile(key)
+    if (document.activeElement !== message) tileButtons.get(key)?.focus({ preventScroll: true })
+  } else if (!sender.busy) {
+    const key = cycleTarget(selection, shortcut.direction)
+    if (key === undefined) return
+    selection = resolveSelection(tiled, selection.key, key, terminalIds)
+    targets.hidden = true
+    renderComposer()
+  }
 })
 window.addEventListener('keydown', (event) => {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return
