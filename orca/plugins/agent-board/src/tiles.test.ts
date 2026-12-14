@@ -70,6 +70,22 @@ describe('selectTiles', () => {
       ['done-only', 'takt-pending', 'unknown-only'])
   })
 
+  test('keeps a terminal Claude as a tile whatever its state, but not a done chat, another terminal agent or a subagent', () => {
+    const entries = grouped([
+      row('terminal-claude-done', NOW - HOUR, { agents: [agent('done', NOW - HOUR, { channel: 'terminal' })] }),
+      row('terminal-claude-unknown', NOW - 2 * HOUR, { agents: [agent('unknown', NOW - 2 * HOUR, { channel: 'terminal' })] }),
+      row('chat-claude-done', NOW - 10 * 60_000, { agents: [agent('done', NOW - 10 * 60_000, { channel: 'chat' })] }),
+      row('terminal-codex-done', NOW - 20 * 60_000,
+        { agents: [agent('done', NOW - 20 * 60_000, { agent: 'codex', channel: 'terminal' })] }),
+      row('terminal-subagent-done', NOW - 30 * 60_000,
+        { agents: [agent('done', NOW - 30 * 60_000, { channel: 'terminal', parentPaneKey: 'tab-1:leaf-1' })] })
+    ])
+    const selection = selectTiles(entries)
+    assert.deepEqual(keys(selection.tiles), ['terminal-claude-done', 'terminal-claude-unknown'])
+    assert.deepEqual(selection.stopped.map(({ entry }) => entry.row.name).sort(),
+      ['chat-claude-done', 'terminal-codex-done', 'terminal-subagent-done'])
+  })
+
   test('keeps at most nine tiles and sends the tenth candidate onwards to the band instead of dropping them', () => {
     const rows = Array.from({ length: 11 }, (_, index) =>
       row(`task-${String(index).padStart(2, '0')}`, NOW - index * HOUR, { agents: [agent('working', NOW - index * HOUR)] }))

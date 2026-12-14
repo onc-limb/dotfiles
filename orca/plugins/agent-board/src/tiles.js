@@ -20,7 +20,7 @@ export function selectTiles(entries) {
   const stopped = []
   for (const entry of entries) {
     const { row, group } = entry
-    if (row.agents.some(({ state }) => ACTIVE_AGENTS.has(state)) || row.taktRuns.some(isRunning)) candidates.push(entry)
+    if (row.agents.some(isTiledAgent) || row.taktRuns.some(isRunning)) candidates.push(entry)
     else stopped.push({ entry, attention: group === 'attention' })
   }
   candidates.sort((a, b) => Number(b.group === 'attention') - Number(a.group === 'attention') ||
@@ -82,6 +82,15 @@ export function bandRows(visible, { tiles }) {
   const inBand = ({ row }) => !tiled.has(row.key)
   return { pinned: visible.pinned.filter(inBand),
     groups: visible.groups.map(({ group, rows }) => ({ group, rows: rows.filter(inBand) })) }
+}
+
+/**
+ * A terminal Claude is a conversation: it reports done after every reply while it waits for the next
+ * message, so it keeps its tile whatever its state. Other agents keep a tile only while they are active.
+ * @param {Agent} agent
+ */
+function isTiledAgent({ state, agent, channel, parentPaneKey }) {
+  return ACTIVE_AGENTS.has(state) || (channel === 'terminal' && agent === 'claude' && !parentPaneKey)
 }
 
 /** @param {TaktRun} run */
