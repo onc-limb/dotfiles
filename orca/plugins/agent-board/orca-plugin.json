@@ -20,7 +20,7 @@
       { "id": "open-board", "title": "Agent Board を開く" }
     ],
     "keybindings": [
-      { "command": "open-board", "key": "Mod+Shift+B" }
+      { "command": "open-board", "key": "Mod+Alt+O" }
     ],
     "customEditors": [
       { "id": "agent-board", "title": "Agent Board", "extensions": [".agentboard"], "entry": "src/board.html", "frame": "isolated" }
