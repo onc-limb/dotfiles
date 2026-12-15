@@ -6,22 +6,26 @@ import type {
   SendInput, SendResult, SendTarget, Session, SnapshotScope, TaktProject, TaktRunAddress, TaskLedger, Workspace,
   WorkspaceRefresh, Worktree
 } from './protocol'
-import { CONVERSATION, MAX_CONVERSATION_MESSAGES, REFRESH_WORKSPACE, SEND, SNAPSHOT, TAKT_STEPS } from './requests.js'
+import {
+  CONVERSATION, LAST_SNAPSHOT, MAX_CONVERSATION_MESSAGES, REFRESH_WORKSPACE, SEND, SNAPSHOT, TAKT_STEPS
+} from './requests.js'
 import { listWorktrees, readConversation, sendToChat, sendToTerminal } from './adapters/orca'
 import { listSessions, listWorkspaces } from './adapters/host'
-import { readStepLog, readTaktProject, tellRun } from './adapters/takt'
+import { createTaskListCache, readStepLog, readTaktProject, tellRun } from './adapters/takt'
 import { listGoals } from './adapters/ols'
 import { listLedgers } from './adapters/ledger'
 import { listPullRequests } from './adapters/github'
 import { readGitHubRepository, readGitStatus } from './adapters/git'
 import { readQuota } from './adapters/quota'
+import { lastSnapshotPath, readLastSnapshot, writeLastSnapshot } from './adapters/snapshot-store'
 import { OPEN_BOARD_COMMAND, openBoard } from './open-board'
 import { GITHUB_SOURCE_TIMEOUT, SOURCE_TIMEOUT, withTimeout, AdapterTimeoutError, SendOutcomeUnknownError } from './adapters/exec'
 
 const realDeps = {
   home: homedir, now: Date.now, sourceTimeoutMs: SOURCE_TIMEOUT, githubTimeoutMs: GITHUB_SOURCE_TIMEOUT,
   listWorktrees, listSessions, listWorkspaces, readTaktProject,
-  listGoals, listLedgers, listPullRequests, readGitHubRepository, readGitStatus, readQuota
+  listGoals, listLedgers, listPullRequests, readGitHubRepository, readGitStatus, readQuota, readLastSnapshot,
+  writeLastSnapshot
 }
 
 type Dependencies = typeof realDeps
@@ -131,6 +135,12 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
     let workspaces: Workspace[] = []
     let sessions: Session[] = []
     let taktProjects: TaktProject[] = []
+    const taskLists = createTaskListCache()
+    let lastSnapshot: BoardSnapshot | null = null
+    const snapshotPath = lastSnapshotPath(home)
+    let storedSnapshot: Promise<BoardSnapshot | null> | undefined
+    let writing = false
+    let unwritten: BoardSnapshot | null = null
     let goals: Awaited<ReturnType<Dependencies['listGoals']>> = []
     let ledgers: TaskLedger[] = []
     let ledgerActivity = new Map<string, LedgerActivity>()
@@ -228,7 +238,7 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
     // When a source fails or times out, keep what it last returned, per path, instead of blanking it.
     async function readProjects(paths: string[], now: number) {
       const previous = new Map(taktProjects.map((project) => [pathKey(project.projectPath), project]))
-      const found = await source('takt', () => collectByKey(paths, (path) => deps.readTaktProject(path, now)))
+      const found = await source('takt', () => collectByKey(paths, (path) => deps.readTaktProject(path, now, undefined, taskLists)))
       if (!found) return paths.flatMap((path) => previous.get(path) ?? [])
       recordError('takt', found.failure)
       return paths.flatMap((path) => found.values.has(path) ? found.values.get(path) ?? [] : previous.get(path) ?? [])
@@ -318,10 +328,35 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
       })
       ledgerActivity = observeLedgerActivity(ledgerActivity, rows, ledgerPaths)
       const updatedAt = deps.now()
-      return {
+      lastSnapshot = {
         ...groupAndSort(rows, updatedAt, cleanupDays), defaultScope, appearance, quota, updatedAt,
         errors: [...errors].map(([source, message]): AdapterErrorEntry => ({ source, message }))
       }
+      keepSnapshot(lastSnapshot)
+      return lastSnapshot
+    }
+
+    // One write at a time; snapshots that arrive meanwhile collapse into the newest.
+    function keepSnapshot(snapshot: BoardSnapshot) {
+      unwritten = snapshot
+      if (writing) return
+      writing = true
+      void (async () => {
+        try {
+          while (unwritten) {
+            const next = unwritten
+            unwritten = null
+            try {
+              await deps.writeLastSnapshot(snapshotPath, next)
+              recordError('last snapshot', undefined)
+            } catch (error) {
+              recordError('last snapshot', `前回の値をファイルに残せませんでした: ${errorMessage(error)}`)
+            }
+          }
+        } finally {
+          writing = false
+        }
+      })()
     }
 
     function cachedRun(target: TaktRunAddress) {
@@ -395,6 +430,13 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
         throw invalidParams('Expected a snapshot scope of all, fast or slow')
       }
       return enqueue(scope, signal)
+    })
+    // A board that opens shows the last snapshot at once, then asks for a fresh one. Not queued behind refreshes.
+    orca.panels.handle(LAST_SNAPSHOT, async () => {
+      if (lastSnapshot) return lastSnapshot
+      // A worker Orca started again: hand over what the previous one left in the file.
+      storedSnapshot ??= deps.readLastSnapshot(snapshotPath).catch(() => null)
+      return lastSnapshot ?? await storedSnapshot
     })
     orca.panels.handle(REFRESH_WORKSPACE, (input, { signal }) => enqueue('fast', signal, input))
     orca.panels.handle(CONVERSATION, (input, { signal }) => {

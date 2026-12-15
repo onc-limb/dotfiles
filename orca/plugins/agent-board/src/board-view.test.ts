@@ -4,7 +4,7 @@ import { canOpenTaskDetail, connectBoard, focusTarget, moveSelection, visibleRow
 import { buildTasks, groupAndSort } from './model'
 import type { OrcaFrameApi } from 'orca/frame'
 import type { BoardSnapshot } from './protocol'
-import { REFRESH_WORKSPACE, SNAPSHOT } from './requests.js'
+import { LAST_SNAPSHOT, REFRESH_WORKSPACE, SNAPSHOT } from './requests.js'
 
 const NOW = 20 * 86_400_000
 const WORK = '/home/example/work/example-root'
@@ -72,6 +72,7 @@ test('one connected editor consumes replacement snapshots from three notificatio
     },
     plugin: {
       async request(name: string, input: unknown) {
+        if (name === LAST_SNAPSHOT) return null
         requests.push([name, input])
         return timerSnapshots.shift() ?? next
       }
@@ -151,7 +152,13 @@ test('hands each agent status notification, with its pane and terminal, to the o
       listeners.set(event, handler)
       return { dispose() { listeners.delete(event) } }
     },
-    plugin: { async request(name: string) { requests.push(name); return snapshot(false) } }
+    plugin: {
+      async request(name: string) {
+        if (name === LAST_SNAPSHOT) return null
+        requests.push(name)
+        return snapshot(false)
+      }
+    }
   }
   const connection = connectBoard(fakeFrame as unknown as OrcaFrameApi, () => {}, () => {},
     { setInterval: () => 0, clearInterval() {} }, (payload) => statuses.push(payload))
@@ -177,7 +184,8 @@ test('keeps a request error across view changes and clears it on the next succes
   const fakeFrame = {
     on() { return { dispose() {} } },
     plugin: {
-      async request() {
+      async request(name: string) {
+        if (name === LAST_SNAPSHOT) return null
         if (shouldFail) throw error
         return snapshot(true)
       }
@@ -198,6 +206,70 @@ test('keeps a request error across view changes and clears it on the next succes
     await connection.refresh()
     assert.equal(connection.currentError(), undefined)
     assert.equal(renders.length, 2)
+  } finally {
+    connection.dispose()
+  }
+})
+
+test('draws the last snapshot the worker kept at once, then the fresh one without reloading conversations twice', async () => {
+  const renders: [string, boolean][] = []
+  let finish: (value: BoardSnapshot) => void = () => {}
+  const fresh = new Promise<BoardSnapshot>((resolve) => { finish = resolve })
+  const last = { ...snapshot(false), updatedAt: NOW - 1 }
+  const fakeFrame = {
+    on() { return { dispose() {} } },
+    plugin: { async request(name: string) { return name === LAST_SNAPSHOT ? last : fresh } }
+  }
+  const connection = connectBoard(fakeFrame as unknown as OrcaFrameApi,
+    (value, reload) => renders.push([value === last ? 'last' : 'fresh', reload]), () => {},
+    { setInterval: () => 0, clearInterval() {} })
+  try {
+    await setImmediate()
+    assert.deepEqual(renders, [['last', false]])
+    finish(snapshot(true))
+    await setImmediate()
+    assert.deepEqual(renders, [['last', false], ['fresh', false]])
+    await connection.refresh()
+    assert.deepEqual(renders.at(-1), ['fresh', true])
+  } finally {
+    connection.dispose()
+  }
+})
+
+test('ignores a last snapshot that arrives after the fresh one', async () => {
+  const renders: string[] = []
+  let finish: (value: BoardSnapshot | null) => void = () => {}
+  const late = new Promise<BoardSnapshot | null>((resolve) => { finish = resolve })
+  const fakeFrame = {
+    on() { return { dispose() {} } },
+    plugin: { async request(name: string) { return name === LAST_SNAPSHOT ? late : snapshot(true) } }
+  }
+  const connection = connectBoard(fakeFrame as unknown as OrcaFrameApi, () => renders.push('render'), () => {},
+    { setInterval: () => 0, clearInterval() {} })
+  try {
+    await setImmediate()
+    finish(snapshot(false))
+    await setImmediate()
+    assert.deepEqual(renders, ['render'])
+  } finally {
+    connection.dispose()
+  }
+})
+
+test('a last snapshot that fails to draw is skipped, and the fresh one still draws', async () => {
+  const renders: string[] = []
+  const fakeFrame = {
+    on() { return { dispose() {} } },
+    plugin: { async request(name: string) { return name === LAST_SNAPSHOT ? { broken: true } : snapshot(true) } }
+  }
+  const connection = connectBoard(fakeFrame as unknown as OrcaFrameApi, (value) => {
+    if (!('groups' in value)) throw new TypeError('example old snapshot')
+    renders.push('fresh')
+  }, () => {}, { setInterval: () => 0, clearInterval() {} })
+  try {
+    await setImmediate()
+    await setImmediate()
+    assert.deepEqual(renders, ['fresh'])
   } finally {
     connection.dispose()
   }

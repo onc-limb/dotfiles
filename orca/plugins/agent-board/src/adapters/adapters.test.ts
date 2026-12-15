@@ -1,14 +1,15 @@
 // Adapters with the command runner swapped for a stand-in: no real takt, gh or git runs here.
 import { assert, describe, test } from 'orca/testing'
-import { mkdir, rm, symlink } from 'node:fs/promises'
+import { mkdir, readdir, rm, stat, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AdapterTimeoutError, CommandFailedError, exec, JsonParseError, withTimeout } from './exec'
-import { listTaktTasks, readTaktProject, UnsafeTaktPathError } from './takt'
+import { createTaskListCache, listTaktTasks, readTaktProject, UnsafeTaktPathError } from './takt'
 import { listWorktrees } from './orca'
 import { listGoals } from './ols'
 import { listPullRequests } from './github'
 import { readGitHubRepository, readGitStatus } from './git'
 import { readQuota } from './quota'
+import { readLastSnapshot, SNAPSHOT_FORMAT, writeLastSnapshot } from './snapshot-store'
 import { fakeExec, fixtureFiles } from './test-fixtures'
 
 const PROJECT = '/home/example/src/example-root/projects/sample-app'
@@ -141,6 +142,26 @@ test('reads exact TAKT run slugs in the clone and prefers instructions in the pr
     assert.equal(pending?.progress, undefined)
     assert.deepEqual(pending?.instructions, { pending: 0, delivered: 0, unconsumed: 0 })
     assert.equal(await readTaktProject(clone, now, exec), null)
+    assert.equal(calls.length, 4)
+  })
+})
+
+test('reuses the takt list answer while tasks.yaml is unchanged, for at most a minute', async () => {
+  await fixtureFiles(async (base, write) => {
+    const project = join(base, 'sample-app')
+    await write('sample-app/.takt/tasks.yaml', 'tasks: []')
+    const answer = (name: string) => JSON.stringify({ tasks: [{ name, kind: 'running' }] })
+    const { exec, calls } = fakeExec([answer('first'), answer('second'), answer('third'), answer('fourth')])
+    const cache = createTaskListCache()
+    const names = async (now: number) => (await readTaktProject(project, now, exec, cache))?.tasks.map(({ name }) => name)
+    assert.deepEqual(await names(0), ['first'])
+    assert.deepEqual(await names(59_999), ['first'])
+    assert.equal(calls.length, 1)
+    assert.deepEqual(await names(60_000), ['second'])
+    assert.equal(calls.length, 2)
+    await write('sample-app/.takt/tasks.yaml', 'tasks: [] # a task changed')
+    assert.deepEqual(await names(60_001), ['third'])
+    assert.deepEqual(await readTaktProject(project, 60_002, exec).then((value) => value?.tasks[0].name), 'fourth')
     assert.equal(calls.length, 4)
   })
 })
@@ -363,4 +384,28 @@ test('stdoutToFile reports a non-zero exit and a timeout like the pipe mode', as
     (error: unknown) => error instanceof CommandFailedError && error.code === 3)
   await assert.rejects(exec(process.execPath, ['-e', 'setTimeout(() => {}, 10_000)'], { timeoutMs: 100, stdoutToFile: true }),
     (error: unknown) => error instanceof AdapterTimeoutError)
+})
+
+test('keeps the last snapshot in a file only its owner can read, and ignores a broken file or another format', async () => {
+  await fixtureFiles(async (base, write) => {
+    const path = join(base, 'state', 'agent-board', 'last-snapshot.json')
+    assert.equal(await readLastSnapshot(path), null)
+    const snapshot = {
+      pinned: [], groups: [], defaultScope: 'all' as const, appearance: 'app' as const, quota: null, updatedAt: 1, errors: []
+    }
+    await writeLastSnapshot(path, snapshot)
+    assert.deepEqual(await readLastSnapshot(path), snapshot)
+    assert.equal((await stat(path)).mode & 0o777, 0o600)
+    assert.deepEqual(await readdir(join(base, 'state', 'agent-board')), ['last-snapshot.json'])
+    await writeLastSnapshot(path, { ...snapshot, updatedAt: 2 })
+    assert.equal((await readLastSnapshot(path))?.updatedAt, 2)
+
+    const relative = 'state/agent-board/last-snapshot.json'
+    await write(relative, '{"format": 1, "snapshot": ')
+    assert.equal(await readLastSnapshot(path), null)
+    await write(relative, { format: SNAPSHOT_FORMAT + 1, snapshot })
+    assert.equal(await readLastSnapshot(path), null)
+    await write(relative, { format: SNAPSHOT_FORMAT, snapshot: { ...snapshot, groups: 'none' } })
+    assert.equal(await readLastSnapshot(path), null)
+  })
 })

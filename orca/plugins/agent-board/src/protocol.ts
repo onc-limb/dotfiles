@@ -1,4 +1,4 @@
-import { CONVERSATION, REFRESH_WORKSPACE, SEND, SNAPSHOT, TAKT_STEPS } from './requests.js'
+import { CONVERSATION, LAST_SNAPSHOT, REFRESH_WORKSPACE, SEND, SNAPSHOT, TAKT_STEPS } from './requests.js'
 
 type RootKind = 'work' | 'private'
 export type BoardScope = 'all' | RootKind
@@ -166,6 +166,7 @@ export type SendResult = { status: 'accepted' | 'failed' | 'gone' | 'unknown'; m
 declare module 'orca' {
   interface PluginRequests {
     [SNAPSHOT]: { input: { scope: SnapshotScope }; output: BoardSnapshot }
+    [LAST_SNAPSHOT]: { input: Record<string, never>; output: BoardSnapshot | null }
     [REFRESH_WORKSPACE]: { input: WorkspaceRefresh; output: BoardSnapshot }
     [CONVERSATION]: { input: { orcaSessionId: string; limit: number }; output: Conversation }
     [TAKT_STEPS]: { input: TaktRunAddress; output: StepLogEntry[] }

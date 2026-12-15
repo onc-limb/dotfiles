@@ -86,7 +86,8 @@ function setup(options: {
     },
     listGoals: async () => [], readQuota: async () => null,
     readGitHubRepository: async () => null, readGitStatus: async () => ({ dirty: false, unpushed: 0 }),
-    listPullRequests: async () => [], listLedgers: async () => options.ledgers?.() ?? []
+    listPullRequests: async () => [], listLedgers: async () => options.ledgers?.() ?? [],
+    readLastSnapshot: async () => null, writeLastSnapshot: async () => {}
   }, {
     sendToChat: async (id: string, text: string, now: boolean) => {
       calls.chat.push([id, text, now])

@@ -10,6 +10,17 @@ import { callTaktTool, TaktMcpError } from './mcp'
 
 type TaskEntry = { task: TaktTask; content: string | null }
 
+/** Remembers what `takt list` printed for each project, keyed by the state of its tasks.yaml.
+ * `takt list` takes about three seconds a call, and TAKT writes every task state change to tasks.yaml.
+ * An unchanged list is still read again after a minute, in case TAKT judges a task by its process. */
+export type TaskListCache = Map<string, { stamp: string; readAt: number; entries: TaskEntry[] }>
+
+const TASK_LIST_MAX_AGE_MS = 60_000
+
+export function createTaskListCache(): TaskListCache {
+  return new Map()
+}
+
 export class UnsafeTaktPathError extends Error {
   constructor(path: string) {
     super(`TAKT path is a symbolic link: ${path}`)
@@ -98,14 +109,21 @@ function parseRunMeta(meta: Record<string, unknown>, now: number) {
   }, now)
 }
 
-export async function readTaktProject(projectPath: string, now: number, run: Exec = exec): Promise<TaktProject | null> {
+export async function readTaktProject(
+  projectPath: string, now: number, run: Exec = exec, cache?: TaskListCache
+): Promise<TaktProject | null> {
   const directory = join(projectPath, '.takt')
   for (const path of [directory, join(directory, '.gitignore')]) {
     if ((await lstatOptional(path))?.isSymbolicLink()) throw new UnsafeTaktPathError(path)
   }
-  if (!(await statOptional(join(directory, 'tasks.yaml')))?.isFile()) return null
+  const tasks = await statOptional(join(directory, 'tasks.yaml'))
+  if (!tasks?.isFile()) return null
 
-  const entries = await readTaskEntries(projectPath, run)
+  const stamp = [tasks.ino, tasks.size, tasks.mtimeMs, tasks.ctimeMs].join(':')
+  const cached = cache?.get(projectPath)
+  const reuse = cached?.stamp === stamp && now - cached.readAt < TASK_LIST_MAX_AGE_MS
+  const entries = reuse ? cached.entries : await readTaskEntries(projectPath, run)
+  if (!reuse) cache?.set(projectPath, { stamp, readAt: now, entries })
   const runsDirectory = (path: string) => join(path, '.takt', 'runs')
   const parent = runsDirectory(projectPath)
   const dirs = new Map<string, Promise<string[]>>()
