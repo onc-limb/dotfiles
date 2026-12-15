@@ -113,6 +113,12 @@ main { position: relative; flex: 1; min-height: 0; overflow: auto; }
 .tile[data-group="attention"] { border-color: var(--tone-attention); }
 .tile[data-selected="true"] { outline: 2px solid var(--tone-working); }
 .tile-heading { padding: 0.55rem var(--gap); min-height: 0; overflow: auto; }
+/* The key cap sits on the title's line, so the state badge stays inside the heading's 40% on short tiles. */
+.tile-heading:has(> .slot-caption) { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 0.4rem; align-content: start; align-items: center; }
+.tile-heading > :not(.slot-caption):not(.tile-select) { grid-column: 1 / -1; }
+.tile-heading > .slot-caption { margin-block-end: 0; }
+/* A long name stops at two lines (the whole name is in the tooltip), so it cannot push the state out of view. */
+.tile-heading > .tile-select { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .tile-select { display: block; width: 100%; text-align: start; font-weight: 700; overflow-wrap: anywhere; }
 .tile-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; margin-block: 0.3rem; font-weight: 600; }
 .tile-meta, .tile-line { min-width: 0; overflow-wrap: anywhere; }
@@ -128,6 +134,8 @@ main { position: relative; flex: 1; min-height: 0; overflow: auto; }
   gap: 0.25rem;
   padding: var(--gap);
   border-style: dashed;
+  /* The dashed line is the main cue of an empty slot, so it uses the muted text colour (over 3:1) and not --edge. */
+  border-color: var(--text-muted);
   text-align: center;
   overflow: auto;
   overflow-wrap: anywhere;
@@ -242,7 +250,7 @@ summary { cursor: pointer; }
   #tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-rows: minmax(18rem, 1fr);
-    grid-auto-rows: minmax(14rem, 1fr);
+    grid-auto-rows: minmax(17.5rem, 1fr);
     overflow: auto;
     padding: 2px;
   }

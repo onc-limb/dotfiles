@@ -41,9 +41,12 @@ export function drawerRows(snapshot, scope, cleanupOnly, overflow) {
   }
 }
 
-/** @param {boolean} open @param {'toggle' | 'close'} action */
-export function drawerOpenAfter(open, action) {
-  return action === 'toggle' && !open
+/** While a detail is shown the drawer is hidden, so toggling it there means "show the drawer": the board closes the
+ * detail and the drawer opens, instead of flipping a state the user cannot see.
+ * @param {boolean} open @param {'toggle' | 'close'} action @param {boolean} [detailOpen] */
+export function drawerOpenAfter(open, action, detailOpen = false) {
+  if (action === 'close') return false
+  return detailOpen || !open
 }
 
 /** @param {boolean} drawerOpen @param {boolean} detailOpen */

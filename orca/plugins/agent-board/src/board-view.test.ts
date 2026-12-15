@@ -469,6 +469,12 @@ test('the menu button and Ctrl+Shift+B toggle the drawer, and Esc or the close b
   assert.equal(drawerOpenAfter(false, 'close'), false)
 })
 
+test('toggling the drawer while a detail is shown always opens it, since the detail hides it', () => {
+  assert.equal(drawerOpenAfter(true, 'toggle', true), true)
+  assert.equal(drawerOpenAfter(false, 'toggle', true), true)
+  assert.equal(drawerOpenAfter(true, 'close', true), false)
+})
+
 test('Esc closes the open detail first, then the drawer, and otherwise does nothing', () => {
   assert.equal(escapeTarget(true, true), 'detail')
   assert.equal(escapeTarget(true, false), 'detail')
