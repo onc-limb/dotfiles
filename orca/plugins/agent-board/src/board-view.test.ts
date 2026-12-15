@@ -59,7 +59,7 @@ function boardWithChildren(parentRoot: Root, otherAgents: Agent[] = []): BoardSn
     ({ path, kind, agents, displayName: path, repo: 'example-project', branch: null, lastActivityAt: 0 })
   const worktrees = [tree(parentRoot.path, 'folder', [...otherAgents, parent]), tree(childPath, 'git', [child])]
   const rows = buildTasks({ roots, worktrees, workspaces: [], sessions: [], goals: [], taktProjects: [] })
-  return { ...groupAndSort(rows, NOW, 7), roots, appearance: 'app', quota: null, errors: [], updatedAt: NOW }
+  return { ...groupAndSort(rows, NOW, 7), roots, appearance: 'app', errors: [], updatedAt: NOW }
 }
 
 /** The way the board draws: number the tiles, move children, then fill the drawer with what is left. */
@@ -164,7 +164,7 @@ function snapshot(waiting: boolean, showPrivate = true): BoardSnapshot {
       url: URI, branch: 'main', state: 'open', draft: false, checks: 'pending', changesRequested: false, completedAt: null
     }]]])
   })
-  return { ...groupAndSort(rows, NOW, 7), roots: [], appearance: 'app', quota: null, errors: [], updatedAt: NOW }
+  return { ...groupAndSort(rows, NOW, 7), roots: [], appearance: 'app', errors: [], updatedAt: NOW }
 }
 
 /** How many rows and tiles of a snapshot need attention; tells the drawn snapshots apart. */
@@ -413,7 +413,7 @@ function drawerEntry(key: string, group: Group, kind: 'work' | 'private', cleanu
 
 function drawerBoard(): BoardSnapshot {
   return {
-    tiles: [], roots: [], appearance: 'app', quota: null, errors: [], updatedAt: NOW,
+    tiles: [], roots: [], appearance: 'app', errors: [], updatedAt: NOW,
     pinned: [drawerEntry('pinned-root', 'attention', 'work')],
     groups: [
       { group: 'attention', rows: [drawerEntry('waiting-task', 'attention', 'work')] },

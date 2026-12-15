@@ -3,7 +3,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { rootForPath, buildTasks, groupAndSort, observeLedgerActivity, parseRootsSetting, type LedgerActivity } from './model'
 import { pathKey } from './paths.js'
 import type {
-  AdapterErrorEntry, Agent, BoardAppearance, BoardSnapshot, GitStatus, PullRequest, Quota, Root,
+  AdapterErrorEntry, Agent, BoardAppearance, BoardSnapshot, GitStatus, PullRequest, Root,
   SendInput, SendResult, SendTarget, Session, SnapshotScope, TaktLauncher, TaktProject, TaktRunAddress, TaskLedger, Workspace,
   WorkspaceRefresh, Worktree
 } from './protocol'
@@ -18,7 +18,6 @@ import { listLedgers } from './adapters/ledger'
 import { listLaunchers } from './adapters/takt-launchers'
 import { listPullRequests } from './adapters/github'
 import { readGitHubRepository, readGitStatus } from './adapters/git'
-import { readQuota } from './adapters/quota'
 import { lastSnapshotPath, readLastSnapshot, writeLastSnapshot } from './adapters/snapshot-store'
 import { OPEN_BOARD_COMMAND, openBoard } from './open-board'
 import { GITHUB_SOURCE_TIMEOUT, SOURCE_TIMEOUT, withTimeout, AdapterTimeoutError, SendOutcomeUnknownError } from './adapters/exec'
@@ -26,7 +25,7 @@ import { GITHUB_SOURCE_TIMEOUT, SOURCE_TIMEOUT, withTimeout, AdapterTimeoutError
 const realDeps = {
   home: homedir, now: Date.now, sourceTimeoutMs: SOURCE_TIMEOUT, githubTimeoutMs: GITHUB_SOURCE_TIMEOUT,
   listWorktrees, listSessions, listWorkspaces, readTaktProject,
-  listGoals, listLedgers, listLaunchers, listPullRequests, readGitHubRepository, readGitStatus, readQuota, readLastSnapshot,
+  listGoals, listLedgers, listLaunchers, listPullRequests, readGitHubRepository, readGitStatus, readLastSnapshot,
   writeLastSnapshot
 }
 
@@ -147,7 +146,6 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
     let ledgers: TaskLedger[] = []
     let launchers: TaktLauncher[] = []
     let ledgerActivity = new Map<string, LedgerActivity>()
-    let quota: Quota | null = null
     let prsByPath = new Map<string, PullRequest[]>()
     let gitByPath = new Map<string, GitStatus>()
     let initialized = false
@@ -289,7 +287,7 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
       if (fast) {
         const skippedLedgers: string[] = []
         const skippedLaunchers: string[] = []
-        const [, freshGoals, freshQuota, freshLedgers, freshLaunchers] = await Promise.all([
+        const [, freshGoals, freshLedgers, freshLaunchers] = await Promise.all([
           refreshOrca(target),
           target ? undefined : source('ols', async () => {
             const skipped: string[] = []
@@ -297,12 +295,10 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
             recordError('ols goals', skipped.length ? `読めないゴールを省いた: ${skipped.sort().join(', ')}` : undefined)
             return found
           }),
-          target ? undefined : source('quota', () => deps.readQuota(home)),
           source(LEDGER_SOURCE, () => deps.listLedgers(home, process.env, (file) => skippedLedgers.push(file))),
           source(LAUNCHER_SOURCE, () => deps.listLaunchers(home, process.env, (file) => skippedLaunchers.push(file)))
         ])
         if (freshGoals !== undefined) goals = freshGoals
-        if (freshQuota !== undefined) quota = freshQuota
         if (freshLedgers !== undefined) {
           ledgers = freshLedgers
           recordError(LEDGER_SOURCE, skippedLedgers.length
@@ -339,7 +335,7 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
       ledgerActivity = observeLedgerActivity(ledgerActivity, rows, ledgerPaths)
       const updatedAt = deps.now()
       lastSnapshot = {
-        ...groupAndSort(rows, updatedAt, cleanupDays), roots, appearance, quota, updatedAt,
+        ...groupAndSort(rows, updatedAt, cleanupDays), roots, appearance, updatedAt,
         errors: [...errors].map(([source, message]): AdapterErrorEntry => ({ source, message }))
       }
       keepSnapshot(lastSnapshot)

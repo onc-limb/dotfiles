@@ -141,10 +141,6 @@ export type RowSummary = {
   run: { name: string; kind: string; step: string | null; position: number; total: number } | null
 }
 export type GroupedRow = { row: TaskRow; group: Group; summary: RowSummary; cleanupCandidate: boolean }
-export type Quota = {
-  windows: Partial<Record<'5h' | 'week', { pct: number; resetsAt: number | null }>>
-  updatedAt: number
-}
 export type AdapterErrorEntry = { source: string; message: string }
 export type BoardAppearance = 'app' | 'light' | 'dark'
 export type BoardSnapshot = {
@@ -153,7 +149,6 @@ export type BoardSnapshot = {
   pinned: GroupedRow[]
   groups: { group: Group; rows: GroupedRow[] }[]
   appearance: BoardAppearance
-  quota: Quota | null
   updatedAt: number
   errors: AdapterErrorEntry[]
 }
