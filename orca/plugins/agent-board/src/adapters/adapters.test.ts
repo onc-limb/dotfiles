@@ -391,7 +391,8 @@ test('keeps the last snapshot in a file only its owner can read, and ignores a b
     const path = join(base, 'state', 'agent-board', 'last-snapshot.json')
     assert.equal(await readLastSnapshot(path), null)
     const snapshot = {
-      pinned: [], groups: [], defaultScope: 'all' as const, appearance: 'app' as const, quota: null, updatedAt: 1, errors: []
+      tiles: [], pinned: [], groups: [], roots: [], defaultScope: 'all' as const, appearance: 'app' as const,
+      quota: null, updatedAt: 1, errors: []
     }
     await writeLastSnapshot(path, snapshot)
     assert.deepEqual(await readLastSnapshot(path), snapshot)
@@ -407,5 +408,24 @@ test('keeps the last snapshot in a file only its owner can read, and ignores a b
     assert.equal(await readLastSnapshot(path), null)
     await write(relative, { format: SNAPSHOT_FORMAT, snapshot: { ...snapshot, groups: 'none' } })
     assert.equal(await readLastSnapshot(path), null)
+  })
+})
+
+test('a last snapshot from the board before agent tiles is ignored', async () => {
+  await fixtureFiles(async (base, write) => {
+    const path = join(base, 'state', 'agent-board', 'last-snapshot.json')
+    const relative = 'state/agent-board/last-snapshot.json'
+    // One tile per task and no root list: the shape written with format 1.
+    const before = { pinned: [], groups: [], defaultScope: 'all', appearance: 'app', quota: null, updatedAt: 1, errors: [] }
+    assert.ok(SNAPSHOT_FORMAT > 1, 'the format is raised for the new shape')
+    await write(relative, { format: 1, snapshot: before })
+    assert.equal(await readLastSnapshot(path), null)
+    // The current format without the tiles or the roots is not a snapshot either.
+    await write(relative, { format: SNAPSHOT_FORMAT, snapshot: { ...before, roots: [] } })
+    assert.equal(await readLastSnapshot(path), null)
+    await write(relative, { format: SNAPSHOT_FORMAT, snapshot: { ...before, tiles: [] } })
+    assert.equal(await readLastSnapshot(path), null)
+    await write(relative, { format: SNAPSHOT_FORMAT, snapshot: { ...before, tiles: [], roots: [] } })
+    assert.deepEqual(await readLastSnapshot(path), { ...before, tiles: [], roots: [] })
   })
 })

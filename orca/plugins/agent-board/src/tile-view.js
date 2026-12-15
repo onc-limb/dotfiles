@@ -1,4 +1,5 @@
 import { targetKey } from './tiles.js'
+import { mainlinePosition } from './run-state.js'
 
 /** @typedef {import('./protocol').ConversationMessage} ConversationMessage */
 /** @typedef {import('./protocol').StepLogEntry} StepLogEntry */
@@ -42,13 +43,59 @@ export function targetLabels(targets) {
 export function selectedTargetLabel({ target, row, number, targetError }, labels) {
   if (!row) return targetError ?? '送り先を選んでください'
   const recipient = target ? labels.get(targetKey(target)) : targetError ?? '選べる相手がいません'
-  const title = number === 0 ? overallTitle(row.name) : `［${number}］ ${row.name}`
-  return `送り先 ${title} → ${recipient}`
+  return `送り先 ［${number}］ ${row.name} → ${recipient}`
 }
 
-/** @param {string} rootName */
-export function overallTitle(rootName) {
-  return `全体の進捗 · ${rootName}`
+/** @type {Record<string, string>} */
+export const RUN_LABELS = { running: '実行中', pending: '待ち', completed: '完了', failed: '失敗', exceeded: '上限', pr_failed: 'PR 作成失敗', aborted: '中断' }
+
+/** @param {import('./protocol').PullRequest | null} pr @param {string | null} [url] */
+export function prLabel(pr, url) {
+  if (!pr) return url ? 'PR 状態不明' : 'PR —'
+  return ['PR', pr.draft && pr.state === 'open' ? 'draft' : pr.state,
+    pr.checks === 'failure' ? 'CI 失敗' : pr.checks === 'pending' ? 'CI 実行中' : '',
+    pr.changesRequested ? '変更要求' : ''].filter(Boolean).join(' ')
+}
+
+/** @param {import('./protocol').GitStatus | null} git */
+export function gitLabel(git) {
+  if (!git) return 'git 状態不明'
+  return [git.dirty ? '未コミットあり' : '変更なし',
+    git.unpushed === null ? '未 push 不明' : `未 push ${git.unpushed}`].join(' · ')
+}
+
+/** @param {number} milliseconds */
+export function duration(milliseconds) {
+  const minutes = Math.floor(milliseconds / 60_000)
+  if (minutes < 1) return `${Math.floor(milliseconds / 1000)} 秒`
+  if (minutes < 60) return `${minutes} 分`
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? `${hours} 時間 ${minutes % 60} 分` : `${Math.floor(hours / 24)} 日 ${hours % 24} 時間`
+}
+
+/** @param {import('./protocol').Agent} agent */
+export function childAgentLine(agent) {
+  return [agent.agent ?? '種類不明', AGENT_LABELS[agent.state], agent.title?.trim() || 'エージェント'].join(' · ')
+}
+
+/** @param {import('./protocol').TaktRun} run */
+function linkedRunPosition(run) {
+  const current = mainlinePosition(run)
+  const progress = run.progress
+  if (current.step || !progress || progress.status === 'running') return current
+  const lastDone = progress.mainline.map(({ mark }) => mark).lastIndexOf('done')
+  return lastDone < 0 ? current : { ...current, step: progress.mainline[lastDone].step, position: lastDone + 1 }
+}
+
+/** @param {import('./protocol').TaktRun} run @param {import('./protocol').GoalEntry[]} goals @param {number} now */
+export function linkedRunLine(run, goals, now) {
+  const goal = goals.find(({ executions }) => executions.some((execution) => execution.run.key === run.key))
+  const { step, position, total } = linkedRunPosition(run)
+  const elapsed = run.progress?.elapsedMs ??
+    (run.startedAt === null ? null : Math.max(0, (run.completedAt ?? now) - run.startedAt))
+  return [goal?.gid ?? run.name, RUN_LABELS[run.kind] ?? run.kind,
+    step ? `${step} ${position}/${total}` : 'ステップ不明',
+    elapsed === null ? '経過時間不明' : duration(elapsed), prLabel(run.pr, run.prUrl)].join(' · ')
 }
 
 /** @template {keyof HTMLElementTagNameMap} T

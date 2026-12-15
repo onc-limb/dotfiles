@@ -2,9 +2,11 @@
 """Start an agent in a task worktree from an Orca root terminal."""
 
 import argparse
+import fcntl
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -56,6 +58,10 @@ class ExistingWorktreeError(TaskError):
         super().__init__(f"The task path is occupied by something other than a project worktree: {path}")
 
 
+class AgentStartError(TaskError):
+    pass
+
+
 def required_env(key):
     value = os.environ.get(key)
     if not value:
@@ -103,11 +109,9 @@ def create_worktree(project, worktree, slug, base):
     git(project, "worktree", "add", *args).check_returncode()
 
 
-def write_ledger(directory, entry):
-    directory.mkdir(parents=True, exist_ok=True)
-    filename = entry["paneKey"].replace(":", "-") + ".json"
+def write_ledger(path, entry):
     file = tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", dir=directory, prefix=".", suffix=".tmp", delete=False
+        mode="w", encoding="utf-8", dir=path.parent, prefix=".", suffix=".tmp", delete=False
     )
     temporary = Path(file.name)
     try:
@@ -116,9 +120,62 @@ def write_ledger(directory, entry):
             file.write("\n")
             file.flush()
             os.fsync(file.fileno())
-        os.replace(temporary, directory / filename)
+        os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def update_ledger(path, entry, *, ended=False):
+    # Serialize the ownership check and replacement with new entries in this directory.
+    directory_fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(directory_fd, fcntl.LOCK_EX)
+        if ended:
+            try:
+                current = json.loads(path.read_text(encoding="utf-8"))
+            except (FileNotFoundError, ValueError):
+                return
+            if current != entry:
+                return
+            entry = {**entry, "endedAt": datetime.now(timezone.utc).isoformat()}
+        write_ledger(path, entry)
+    finally:
+        os.close(directory_fd)
+
+
+def run_agent(command, prompt, worktree):
+    child = None
+    pending = []
+
+    def forward(signum, _frame):
+        if child is None:
+            pending.append(signum)
+        else:
+            child.send_signal(signum)
+
+    def restore_interrupts():
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        signal.signal(signal.SIGQUIT, signal.SIG_DFL)
+
+    handlers = {signum: signal.signal(signum, handler) for signum, handler in (
+        (signal.SIGTERM, forward), (signal.SIGHUP, forward),
+        (signal.SIGINT, signal.SIG_IGN), (signal.SIGQUIT, signal.SIG_IGN),
+    )}
+    try:
+        try:
+            child = subprocess.Popen(
+                [command, *([prompt] if prompt is not None else [])],
+                cwd=worktree, preexec_fn=restore_interrupts,
+            )
+        except OSError as error:
+            raise AgentStartError(f"could not start {command}: {error}") from error
+        for signum in pending:
+            child.send_signal(signum)
+        status = child.wait()
+        return 128 - status if status < 0 else status
+    finally:
+        for signum, handler in handlers.items():
+            signal.signal(signum, handler)
 
 
 def rename_terminal(handle, name):
@@ -174,7 +231,9 @@ def main():
     name = args.slug if args.name is None else args.name
     configured_directory = os.environ.get("AGENT_BOARD_LEDGER_DIR")
     ledger_directory = Path(configured_directory) if configured_directory else Path.home() / ".local/state/agent-board/tasks"
-    write_ledger(ledger_directory, {
+    ledger_directory.mkdir(parents=True, exist_ok=True)
+    ledger_path = ledger_directory / (pane_key.replace(":", "-") + ".json")
+    entry = {
         "paneKey": pane_key,
         "terminalHandle": handle,
         "root": str(root),
@@ -185,16 +244,22 @@ def main():
         "branch": branch.stdout.strip() or None,
         "agent": args.agent,
         "createdAt": datetime.now(timezone.utc).isoformat(),
-    })
+        "endedAt": None,
+    }
+    update_ledger(ledger_path, entry)
     rename_terminal(handle, name)
-    os.chdir(worktree)
-    command = f"{args.agent}-auto"
-    os.execvp(command, [command, *([args.prompt] if args.prompt is not None else [])])
+    try:
+        return run_agent(f"{args.agent}-auto", args.prompt, worktree)
+    finally:
+        try:
+            update_ledger(ledger_path, entry, ended=True)
+        except OSError as error:
+            print(f"agent-task: could not finish task ledger: {error}", file=sys.stderr)
 
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
     except subprocess.CalledProcessError as error:
         print(f"agent-task: {error.stderr.strip() or error}", file=sys.stderr)
         sys.exit(1)
