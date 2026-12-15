@@ -85,7 +85,7 @@ function setup(options: {
       calls.takt += 1
       return path === MAIN ? project(options.taktKind?.() ?? 'running', options.taktClone?.() ?? true) : null
     },
-    listGoals: async () => [], readQuota: async () => null,
+    listGoals: async () => [],
     readGitHubRepository: async () => null, readGitStatus: async () => ({ dirty: false, unpushed: 0 }),
     listPullRequests: async () => [], listLedgers: async () => options.ledgers?.() ?? [], listLaunchers: async () => options.launchers ?? [],
     readLastSnapshot: async () => null, writeLastSnapshot: async () => {}

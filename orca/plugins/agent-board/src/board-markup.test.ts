@@ -163,7 +163,7 @@ function boardSnapshot(waiting: boolean, appearance: BoardSnapshot['appearance']
     { path: `${path}/task`, agents: [agent(waiting ? 'waiting' : 'working', 'child-agent')] }
   ].map((tree) => ({ ...tree, repo: 'example-project', branch: null, displayName: 'Example task', kind: 'git' as const, lastActivityAt: now }))
   const rows = buildTasks({ roots, worktrees, workspaces: [], sessions: [], goals: [], taktProjects: [] })
-  return { ...groupAndSort(rows, now, 7), roots, appearance, quota: null, updatedAt: now, errors: [] }
+  return { ...groupAndSort(rows, now, 7), roots, appearance, updatedAt: now, errors: [] }
 }
 
 test('the same frame keeps the drawer open across refreshes, updates its badge, and closes detail before the drawer', async () => {

@@ -8,7 +8,6 @@ import { listWorktrees } from './orca'
 import { listGoals } from './ols'
 import { listPullRequests } from './github'
 import { readGitHubRepository, readGitStatus } from './git'
-import { readQuota } from './quota'
 import { readLastSnapshot, SNAPSHOT_FORMAT, writeLastSnapshot } from './snapshot-store'
 import { fakeExec, fixtureFiles } from './test-fixtures'
 
@@ -362,17 +361,6 @@ test('reads ols title, status and execution conclusions from their files', async
   })
 })
 
-test('uses the newest Claude quota file across profiles', async () => {
-  await fixtureFiles(async (base, write) => {
-    const dir = '.local/state/agents'
-    assert.equal(await readQuota(base), null)
-    await write(`${dir}/quota-claude-work.json`, { updated_at: 1, windows: { '5h': { pct: 7, resets_at: 4 } } })
-    await write(`${dir}/quota-claude-private.json`, { updated_at: 3, windows: { week: { pct: 42, resets_at: 5 } } })
-    await write(`${dir}/quota-codex-work.json`, { updated_at: 4, windows: { week: { pct: 1 } } })
-    assert.deepEqual(await readQuota(base), { updatedAt: 3, windows: { week: { pct: 42, resetsAt: 5 } } })
-  })
-})
-
 test('stdoutToFile keeps all of a large output from a program that exits right after writing it', async () => {
   const script = "process.stdout.write('x'.repeat(1 << 20)); process.exit(0)"
   const stdout = await exec(process.execPath, ['-e', script], { timeoutMs: 20_000, stdoutToFile: true })
@@ -392,7 +380,7 @@ test('keeps the last snapshot in a file only its owner can read, and ignores a b
     assert.equal(await readLastSnapshot(path), null)
     const snapshot = {
       tiles: [], pinned: [], groups: [], roots: [], appearance: 'app' as const,
-      quota: null, updatedAt: 1, errors: []
+      updatedAt: 1, errors: []
     }
     await writeLastSnapshot(path, snapshot)
     assert.deepEqual(await readLastSnapshot(path), snapshot)
