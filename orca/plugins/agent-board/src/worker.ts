@@ -14,6 +14,7 @@ import { listGoals } from './adapters/ols'
 import { listPullRequests } from './adapters/github'
 import { readGitHubRepository, readGitStatus } from './adapters/git'
 import { readQuota } from './adapters/quota'
+import { OPEN_BOARD_COMMAND, openBoard } from './open-board'
 import { GITHUB_SOURCE_TIMEOUT, SOURCE_TIMEOUT, withTimeout, AdapterTimeoutError, SendOutcomeUnknownError } from './adapters/exec'
 
 const realDeps = {
@@ -395,6 +396,12 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
       return io.readStepLog(path)
     })
     orca.panels.handle(SEND, (input, { signal }) => send(input, signal))
+    orca.commands.register(OPEN_BOARD_COMMAND, async () => {
+      orca.log('open-board: run')
+      const message = await openBoard(orca.host, await orca.settings.get(), home)
+      if (message) orca.log(`open-board: ${message}`)
+      return message
+    })
   }
 }
 

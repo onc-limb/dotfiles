@@ -1,4 +1,7 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 export const COMMAND_TIMEOUT = 8_000
 export const GH_TIMEOUT = 20_000
@@ -44,9 +47,14 @@ export type Exec = (file: string, args: string[], options: {
   cwd?: string
   timeoutMs: number
   env?: NodeJS.ProcessEnv
+  // Write stdout to a temporary file instead of a pipe. Node programs that call process.exit
+  // (takt) drop the end of large output written to a pipe; a file gets all of it.
+  stdoutToFile?: boolean
 }) => Promise<string>
 
-export const exec: Exec = (file, args, { cwd, timeoutMs, env }) => new Promise((resolve, reject) => {
+export const exec: Exec = (file, args, { cwd, timeoutMs, env, stdoutToFile }) => stdoutToFile
+  ? execToFile(file, args, { cwd, timeoutMs, env })
+  : new Promise((resolve, reject) => {
   execFile(file, args, { cwd, env, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024 },
     (error, stdout) => {
       if (!error) resolve(stdout)
@@ -54,6 +62,30 @@ export const exec: Exec = (file, args, { cwd, timeoutMs, env }) => new Promise((
       else reject(new CommandFailedError(file, error.code ?? null, { cause: error, stdout }))
     })
 })
+
+function execToFile(file: string, args: string[], { cwd, timeoutMs, env }: { cwd?: string; timeoutMs: number; env?: NodeJS.ProcessEnv }) {
+  return new Promise<string>((resolve, reject) => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-board-'))
+    const path = join(dir, 'stdout')
+    const fd = openSync(path, 'w')
+    const cleanup = () => {
+      try { closeSync(fd) } catch { /* already closed */ }
+      rmSync(dir, { recursive: true, force: true })
+    }
+    let timedOut = false
+    const child = spawn(file, args, { cwd, env, stdio: ['ignore', fd, 'ignore'] })
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, timeoutMs)
+    child.on('error', (error) => { clearTimeout(timer); cleanup(); reject(new CommandFailedError(file, null, { cause: error })) })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      let stdout = ''
+      try { stdout = readFileSync(path, 'utf8') } finally { cleanup() }
+      if (timedOut) reject(new AdapterTimeoutError(file))
+      else if (code === 0) resolve(stdout)
+      else reject(new CommandFailedError(file, code, { stdout }))
+    })
+  })
+}
 
 export async function withTimeout<T>(work: Promise<T>, timeoutMs: number, source: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined

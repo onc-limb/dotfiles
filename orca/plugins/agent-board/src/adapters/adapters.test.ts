@@ -2,7 +2,7 @@
 import { assert, describe, test } from 'orca/testing'
 import { mkdir, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { AdapterTimeoutError, CommandFailedError, JsonParseError, withTimeout } from './exec'
+import { AdapterTimeoutError, CommandFailedError, exec, JsonParseError, withTimeout } from './exec'
 import { listTaktTasks, readTaktProject, UnsafeTaktPathError } from './takt'
 import { listWorktrees } from './orca'
 import { listGoals } from './ols'
@@ -350,4 +350,17 @@ test('uses the newest Claude quota file across profiles', async () => {
     await write(`${dir}/quota-codex-work.json`, { updated_at: 4, windows: { week: { pct: 1 } } })
     assert.deepEqual(await readQuota(base), { updatedAt: 3, windows: { week: { pct: 42, resetsAt: 5 } } })
   })
+})
+
+test('stdoutToFile keeps all of a large output from a program that exits right after writing it', async () => {
+  const script = "process.stdout.write('x'.repeat(1 << 20)); process.exit(0)"
+  const stdout = await exec(process.execPath, ['-e', script], { timeoutMs: 20_000, stdoutToFile: true })
+  assert.equal(stdout.length, 1 << 20)
+})
+
+test('stdoutToFile reports a non-zero exit and a timeout like the pipe mode', async () => {
+  await assert.rejects(exec(process.execPath, ['-e', 'process.exit(3)'], { timeoutMs: 20_000, stdoutToFile: true }),
+    (error: unknown) => error instanceof CommandFailedError && error.code === 3)
+  await assert.rejects(exec(process.execPath, ['-e', 'setTimeout(() => {}, 10_000)'], { timeoutMs: 100, stdoutToFile: true }),
+    (error: unknown) => error instanceof AdapterTimeoutError)
 })

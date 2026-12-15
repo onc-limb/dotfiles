@@ -19,7 +19,7 @@ export class UnsafeTaktPathError extends Error {
 
 async function readTaskEntries(projectPath: string, run: Exec): Promise<TaskEntry[]> {
   const fetch = async () => parseJson(await run('takt', ['list', '--non-interactive', '--format', 'json'], {
-    cwd: projectPath, timeoutMs: COMMAND_TIMEOUT, env: { ...process.env, TAKT_NO_ARCHIVE: '1' }
+    cwd: projectPath, timeoutMs: COMMAND_TIMEOUT, env: { ...process.env, TAKT_NO_ARCHIVE: '1' }, stdoutToFile: true
   }), 'takt')
   let value: unknown
   try {

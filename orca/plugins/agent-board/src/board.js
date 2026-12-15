@@ -1,4 +1,5 @@
 import { canOpenTaskDetail, connectBoard, focusTarget, moveSelection, visibleRows } from './board-view.js'
+import { parseBoardScope } from './board-scope.js'
 import { createTileFeeds } from './feeds.js'
 import { CONVERSATION, SEND, TAKT_STEPS } from './requests.js'
 import { createSender } from './sender.js'
@@ -47,6 +48,8 @@ const attention = required('attention')
 const quota = required('quota')
 const updated = required('updated')
 const scopeButtons = document.querySelectorAll('button[data-scope]')
+const scopeSwitch = /** @type {HTMLFieldSetElement} */ (document.querySelector('fieldset[aria-label="表示範囲"]'))
+const boardScopeLabel = required('board-scope')
 const refreshButton = required('refresh')
 const message = /** @type {HTMLTextAreaElement} */ (required('message'))
 const submit = /** @type {HTMLButtonElement} */ (required('send'))
@@ -62,6 +65,8 @@ const sendResult = required('send-result')
 let snapshot
 /** @type {BoardScope | undefined} */
 let scope
+/** @type {'work' | 'private' | undefined} The one scope the board file names, if any. */
+let fixedScope
 /** @type {string | undefined} */
 let detailKey
 /** @type {string | undefined} */
@@ -473,7 +478,7 @@ function renderBand(visible, layout) {
 /** @param {boolean} [refreshFeeds] */
 function render(refreshFeeds = false) {
   if (!snapshot) return
-  const filter = scope ?? snapshot.defaultScope
+  const filter = fixedScope ?? scope ?? snapshot.defaultScope
   const visible = visibleRows(snapshot, filter, false)
   const layout = selectTiles([...visible.pinned, ...visible.groups.flatMap(({ rows }) => rows)])
   tiled = layout.tiles
@@ -549,6 +554,12 @@ const connection = connectBoard(orca, (value, refreshFeeds) => {
   if (terminalId) terminalIds.set(paneKey, terminalId)
   else terminalIds.delete(paneKey)
   feeds.refreshAgent(paneKey)
+}, (text) => {
+  fixedScope = parseBoardScope(text)
+  scopeSwitch.hidden = fixedScope !== undefined
+  boardScopeLabel.hidden = fixedScope === undefined
+  boardScopeLabel.textContent = fixedScope ? `${fixedScope} のボード` : ''
+  render()
 })
 
 refreshButton.addEventListener('click', () => { void connection.refresh() })

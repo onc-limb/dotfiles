@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "agent-board",
   "name": "Agent Board",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Monitor concurrent worktrees and send instructions to agents and TAKT runs.",
   "engines": { "orca": ">=1.4.259" },
   "execution": "trusted-worker",
@@ -12,15 +12,23 @@
     { "kind": "workspace:read" },
     { "kind": "history:read" },
     { "kind": "agent:read" },
-    { "kind": "settings:own" }
+    { "kind": "settings:own" },
+    { "kind": "workspace:write" }
   ],
   "contributes": {
+    "commands": [
+      { "id": "open-board", "title": "Agent Board を開く" }
+    ],
+    "keybindings": [
+      { "command": "open-board", "key": "Mod+Shift+A" }
+    ],
     "customEditors": [
       { "id": "agent-board", "title": "Agent Board", "extensions": [".agentboard"], "entry": "src/board.html", "frame": "isolated" }
     ],
     "settings": [
       { "key": "roots", "title": "ルート", "type": "string", "default": "", "multiline": true, "placeholder": "example | private | ~/src/example-root" },
       { "key": "cleanupDays", "title": "片付けの候補にする日数", "type": "integer", "default": 7, "minimum": 0 },
+      { "key": "boardFile", "title": "ボードのファイル", "type": "string", "default": "", "multiline": true, "placeholder": "~/src/example-root/data/board.agentboard" },
       { "key": "defaultScope", "title": "既定の表示", "type": "string", "default": "all", "enum": ["all", "work", "private"], "enumLabels": ["全部", "work", "private"] }
     ]
   }
