@@ -311,6 +311,14 @@ describe('child agents under their caller', () => {
     assert.equal(bandRow(result, LOGIN)?.cleanupCandidate, false)
   })
 
+  test('a child that waits for permission makes the tile of its parent need attention', () => {
+    const done = terminal('tab-1:leaf-1', 'done')
+    const asking = { ...child, state: 'permission' as const }
+    const result = board({ worktrees: [rootTree(WORK_ROOT, [done]), gitTree(LOGIN, [asking])] })
+    assert.equal(tileFor(result.tiles, done.paneKey!)?.group, 'attention')
+    assert.equal(bandRow(result, LOGIN)?.group === 'attention', false)
+  })
+
   test('a child is not a recipient: the tile sends to its own agent only', () => {
     const result = board({ worktrees: [rootTree(WORK_ROOT, [parent, child])] })
     const tile = tileFor(result.tiles, 'tab-1:leaf-1')
@@ -442,6 +450,13 @@ describe('how long a tied TAKT run stays on the tile', () => {
   test('with an open PR the run stays, also long after it completed', () => {
     const { tile } = tied(task('ols-g001-e1', 'completed', { completedAt: NOW - 10 * DAY, prUrl }), [pullRequest('open')])
     assert.deepEqual(runNames(tile?.row), ['ols-g001-e1'])
+  })
+
+  test('a running run stays even when an older PR of its branch is merged or closed', () => {
+    for (const state of ['merged', 'closed'] as const) {
+      const { tile } = tied(task('ols-g001-e1', 'running'), [pullRequest(state)])
+      assert.deepEqual(runNames(tile?.row), ['ols-g001-e1'], state)
+    }
   })
 
   test('a merged or closed PR removes the run from the tile and from the project row', () => {

@@ -90,7 +90,8 @@ test('a root filter restores the child to its band row and showing the parent mo
   assert.equal(shown.layout.numbers.get(parent.paneKey!), 1)
   assert.deepEqual(shown.parentTile.row.children, [{ ...child, rowKey: childPath }])
   assert.deepEqual(shown.childRow.row.agents, [])
-  assert.equal(shown.band.attention, 0)
+  // The waiting child now counts on the tile of its parent, not on its own row.
+  assert.equal(shown.band.attention, 1)
   assert.deepEqual(targetCandidates(shown.parentTile.row, new Map()).map((target) => target.kind === 'terminal' && target.paneKey),
     [parent.paneKey])
   assert.deepEqual(board, original)
@@ -98,21 +99,24 @@ test('a root filter restores the child to its band row and showing the parent mo
 
 test('an overflowing parent loses its child to the band until a number becomes available', () => {
   const otherAgents = Array.from({ length: 9 }, (_, index): Agent =>
-    ({ ...parent, paneKey: `occupant-${index}`, updatedAt: NOW }))
+    // The occupants wait for an answer too, so the parent (with a waiting child) is still the one left over.
+    ({ ...parent, paneKey: `occupant-${index}`, state: 'waiting', updatedAt: NOW }))
   const overflow = renderRows(boardWithChildren(workRoot, otherAgents), workRoot)
   assert.deepEqual(overflow.layout.overflow.map(({ row }) => row.key), [parent.paneKey])
   assert.deepEqual(overflow.parentTile.row.children, [])
   assert.deepEqual(overflow.childRow.row.agents, [child])
   assert.equal(overflow.childRow.group, 'attention')
   assert.equal(overflow.childRow.summary.agent?.paneKey, child.paneKey)
-  assert.equal(overflow.band.attention, 1)
+  // Nine waiting occupants plus the waiting child on its own row.
+  assert.equal(overflow.band.attention, 10)
 
   const numbered = renderRows(boardWithChildren(workRoot, otherAgents.slice(1)), workRoot, overflow.layout.numbers)
   assert.equal(numbered.layout.numbers.get(parent.paneKey!), 1)
   assert.deepEqual(numbered.layout.overflow, [])
   assert.deepEqual(numbered.parentTile.row.children.map(({ paneKey }) => paneKey), [child.paneKey])
   assert.deepEqual(numbered.childRow.row.agents, [])
-  assert.equal(numbered.band.attention, 0)
+  // Eight occupants plus the parent tile, which now carries the waiting child.
+  assert.equal(numbered.band.attention, 9)
 })
 
 test('replaced headings restore scroll positions by pane key and new panes start at zero', () => {

@@ -191,8 +191,10 @@ function launcherFor(records: TaktLauncher[], projectPath: string, startedAt: nu
 }
 
 function keepLinkedRun(run: TaktRun, now: number) {
-  if (run.pr) return run.pr.state === 'open'
   const group = runGroup(run)
+  // A running run stays even when an older PR of the same branch is already merged or closed.
+  if (group === 'active') return true
+  if (run.pr) return run.pr.state === 'open'
   return !!run.prUrl || group === 'active' || group === 'attention' ||
     run.completedAt === null || now - run.completedAt <= DAY
 }

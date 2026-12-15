@@ -18,7 +18,8 @@ export function latestTime(...values) {
 
 /** @param {TaskRow} row @param {number} now @returns {Group} */
 export function classifyRow(row, now) {
-  const states = row.agents.map(({ state }) => state)
+  // A child that waits for an answer needs the user as much as the agent that started it.
+  const states = [...row.agents, ...(row.children ?? [])].map(({ state }) => state)
   const runs = row.taktRuns.map(runGroup)
   if (states.some((state) => state === 'waiting' || state === 'permission') ||
       row.workspaceStatus?.state === 'permission' || runs.includes('attention') || needsReview(row.pr)) return 'attention'
