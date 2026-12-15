@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Start an agent in a task worktree from an Orca root terminal."""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+class TaskError(Exception):
+    pass
+
+
+class MissingEnvironmentError(TaskError):
+    def __init__(self, key):
+        super().__init__(f"{key} is required. Run agent-task in an Orca root terminal.")
+
+
+class InvalidPaneError(TaskError):
+    def __init__(self):
+        super().__init__("ORCA_AGENT_PANE must not contain a slash.")
+
+
+class InvalidWorkspaceError(TaskError):
+    def __init__(self):
+        super().__init__("ORCA_WORKTREE_ID must have the form <repoId>::<absolute path>.")
+
+
+class InvalidSlugError(TaskError):
+    def __init__(self):
+        super().__init__("The slug must contain only lowercase ASCII letters, digits, and hyphens.")
+
+
+class InvalidProjectError(TaskError):
+    def __init__(self):
+        super().__init__("The project must be a single directory name.")
+
+
+class InvalidBaseError(TaskError):
+    def __init__(self):
+        super().__init__("--base must be a git ref and must not start with a hyphen.")
+
+
+class ProjectRepositoryError(TaskError):
+    def __init__(self, path):
+        super().__init__(f"The project is not a git checkout: {path}")
+
+
+class ExistingWorktreeError(TaskError):
+    def __init__(self, path):
+        super().__init__(f"The task path is occupied by something other than a project worktree: {path}")
+
+
+def required_env(key):
+    value = os.environ.get(key)
+    if not value:
+        raise MissingEnvironmentError(key)
+    return value
+
+
+def git(path, *args):
+    return subprocess.run(
+        ["git", "-C", str(path), *args], capture_output=True, text=True, check=False
+    )
+
+
+def is_checkout(path):
+    if not path.is_dir():
+        return False
+    result = git(path, "rev-parse", "--show-toplevel")
+    return result.returncode == 0 and Path(result.stdout.rstrip("\n")).resolve() == path.resolve()
+
+
+def is_project_worktree(project, worktree):
+    if not is_checkout(worktree):
+        return False
+    args = ("rev-parse", "--path-format=absolute", "--git-common-dir")
+    project_git = git(project, *args)
+    worktree_git = git(worktree, *args)
+    project_git.check_returncode()
+    worktree_git.check_returncode()
+    return Path(project_git.stdout.rstrip("\n")).resolve() == Path(worktree_git.stdout.rstrip("\n")).resolve()
+
+
+def create_worktree(project, worktree, slug, base):
+    branch = git(project, "show-ref", "--verify", "--quiet", f"refs/heads/{slug}")
+    if branch.returncode not in (0, 1):
+        branch.check_returncode()
+    if branch.returncode == 0:
+        args = [str(worktree), slug]
+    else:
+        if base is None:
+            origin = git(project, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+            base = origin.stdout.strip() if origin.returncode == 0 else "HEAD"
+        args = ["-b", slug, str(worktree), base]
+    worktree.parent.mkdir(parents=True, exist_ok=True)
+    git(project, "worktree", "add", *args).check_returncode()
+
+
+def write_ledger(directory, entry):
+    directory.mkdir(parents=True, exist_ok=True)
+    filename = entry["paneKey"].replace(":", "-") + ".json"
+    file = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=directory, prefix=".", suffix=".tmp", delete=False
+    )
+    temporary = Path(file.name)
+    try:
+        with file:
+            json.dump(entry, file, ensure_ascii=False)
+            file.write("\n")
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temporary, directory / filename)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def rename_terminal(handle, name):
+    try:
+        result = subprocess.run(
+            ["orca", "terminal", "rename", "--terminal", handle, "--title", name],
+            check=False, timeout=8,
+        )
+        if result.returncode != 0:
+            print(f"agent-task: terminal rename exited with status {result.returncode}", file=sys.stderr)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print(f"agent-task: terminal rename failed: {error}", file=sys.stderr)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("project")
+    parser.add_argument("slug")
+    parser.add_argument("--name")
+    parser.add_argument("--agent", choices=("claude", "codex"), default="claude")
+    parser.add_argument("--base")
+    parser.add_argument("--prompt")
+    args = parser.parse_args()
+
+    pane_key = required_env("ORCA_AGENT_PANE")
+    handle = required_env("ORCA_TERMINAL_HANDLE")
+    workspace = required_env("ORCA_WORKTREE_ID")
+    if "/" in pane_key:
+        raise InvalidPaneError()
+    repo_id, _, root_path = workspace.partition("::")
+    if not repo_id or not Path(root_path).is_absolute():
+        raise InvalidWorkspaceError()
+    if not re.fullmatch("[a-z0-9-]+", args.slug):
+        raise InvalidSlugError()
+    if not args.project or args.project in (".", "..") or "/" in args.project:
+        raise InvalidProjectError()
+    if args.base is not None and (not args.base or args.base.startswith("-")):
+        raise InvalidBaseError()
+    root = Path(os.path.normpath(root_path))
+    project = root / "projects" / args.project
+    if not is_checkout(project):
+        raise ProjectRepositoryError(project)
+
+    worktree = root / "worktrees" / args.project / args.slug
+    if worktree.exists() or worktree.is_symlink():
+        if not is_project_worktree(project, worktree):
+            raise ExistingWorktreeError(worktree)
+    else:
+        create_worktree(project, worktree, args.slug, args.base)
+    branch = git(worktree, "branch", "--show-current")
+    branch.check_returncode()
+    name = args.slug if args.name is None else args.name
+    configured_directory = os.environ.get("AGENT_BOARD_LEDGER_DIR")
+    ledger_directory = Path(configured_directory) if configured_directory else Path.home() / ".local/state/agent-board/tasks"
+    write_ledger(ledger_directory, {
+        "paneKey": pane_key,
+        "terminalHandle": handle,
+        "root": str(root),
+        "project": args.project,
+        "slug": args.slug,
+        "name": name,
+        "worktreePath": str(worktree),
+        "branch": branch.stdout.strip() or None,
+        "agent": args.agent,
+        "createdAt": datetime.now(timezone.utc).isoformat(),
+    })
+    rename_terminal(handle, name)
+    os.chdir(worktree)
+    command = f"{args.agent}-auto"
+    os.execvp(command, [command, *([args.prompt] if args.prompt is not None else [])])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        print(f"agent-task: {error.stderr.strip() or error}", file=sys.stderr)
+        sys.exit(1)
+    except (TaskError, OSError) as error:
+        print(f"agent-task: {error}", file=sys.stderr)
+        sys.exit(1)

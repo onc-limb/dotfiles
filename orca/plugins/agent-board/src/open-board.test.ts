@@ -103,7 +103,7 @@ test('the worker registers the command, which reads the settings', async () => {
       listWorktrees: async () => [], listSessions, listWorkspaces,
       readTaktProject: async () => null, listGoals: async () => [], readQuota: async () => null,
       readGitHubRepository: async () => null, readGitStatus: async () => ({ dirty: false, unpushed: 0 }),
-      listPullRequests: async () => []
+      listPullRequests: async () => [], listLedgers: async () => []
     })
   }, { host })
   try {

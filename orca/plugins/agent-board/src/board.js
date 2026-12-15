@@ -4,10 +4,10 @@ import { createTileFeeds } from './feeds.js'
 import { CONVERSATION, SEND, TAKT_STEPS } from './requests.js'
 import { createSender } from './sender.js'
 import {
-  bandRows, bandSummary, boardShortcut, concurrentCount, cycleTarget, resolveSelection, rootAgent, selectTiles, sendAddress,
-  sendModes, targetKey, tileLayout, tileNumberForKey, tileOverview
+  bandRows, bandSummary, boardLayout, boardShortcut, concurrentCount, cycleTarget, detailEntry as findDetailEntry,
+  resolveSelection, rootAgent, sendAddress, sendModes, targetKey, tileLayout, tileNumberForKey, tileOverview
 } from './tiles.js'
-import { AGENT_LABELS, boardTime, element as createElement, renderHistory, selectedTargetLabel, targetLabels } from './tile-view.js'
+import { AGENT_LABELS, boardTime, element as createElement, overallTitle, renderHistory, selectedTargetLabel, targetLabels } from './tile-view.js'
 
 /** @typedef {import('./protocol').BoardScope} BoardScope */
 /** @typedef {import('./protocol').BoardSnapshot} BoardSnapshot */
@@ -33,6 +33,7 @@ function required(id) {
 }
 
 const board = required('board')
+const overall = required('overall')
 const tiles = required('tiles')
 const band = /** @type {HTMLDetailsElement} */ (required('band'))
 const cleanup = /** @type {HTMLInputElement} */ (required('cleanup-only'))
@@ -77,6 +78,8 @@ const terminalIds = new Map()
 let selection = resolveSelection([], undefined, undefined, terminalIds)
 /** @type {GroupedRow[]} */
 let tiled = []
+/** @type {GroupedRow[]} */
+let panels = []
 /** @type {string[]} */
 let bandKeys = []
 /** @type {Set<string>} */
@@ -84,7 +87,7 @@ const expanded = new Set()
 /** @type {Map<string, HTMLButtonElement>} */
 const taskButtons = new Map()
 /** @type {Map<string, HTMLButtonElement>} */
-const tileButtons = new Map()
+const selectionButtons = new Map()
 const sender = createSender((input) => orca.plugin.request(SEND, input, { timeoutMs: 90_000 }))
 /** @type {Map<string, ReturnType<typeof createHistoryView>>} */
 const historyViews = new Map()
@@ -322,18 +325,37 @@ function historyNode(key) {
   return view.node
 }
 
-/** @param {GroupedRow} entry @param {number} index */
-function renderTile(entry, index) {
-  const { row, group } = entry
-  const tile = element('article', undefined, 'tile')
+/** @param {TaskRow} row @param {string} title @param {string} className */
+function selectableCard(row, title, className) {
+  const card = element('article', undefined, className)
   const heading = element('div', undefined, 'tile-heading')
-  const button = element('button', `${index + 1} ${rowTitle(row)}`, 'tile-select')
+  const button = element('button', title, 'tile-select')
   button.type = 'button'
   button.dataset.key = row.key
   button.title = row.path
   button.setAttribute('aria-pressed', String(selection.key === row.key))
-  tileButtons.set(row.key, button)
+  selectionButtons.set(row.key, button)
   heading.append(button)
+  card.append(heading)
+  card.dataset.selected = String(selection.key === row.key)
+  card.addEventListener('click', () => selectRow(row.key))
+  return { card, heading }
+}
+
+/** @param {GroupedRow} entry */
+function renderOverall(entry) {
+  const { row, representative } = entry
+  const { card, heading } = selectableCard(row, overallTitle(row.name), 'overall-panel')
+  const { others } = rootAgent(row.agents)
+  if (representative) heading.append(element('div', agentLabel(representative) + (others ? ` · 他 ${others}` : ''), 'tile-meta'))
+  card.append(historyNode(row.key))
+  return card
+}
+
+/** @param {GroupedRow} entry @param {number} index */
+function renderTile(entry, index) {
+  const { row, group } = entry
+  const { card: tile, heading } = selectableCard(row, `${index + 1} ${rowTitle(row)}`, 'tile')
   const { agent, others } = rootAgent(row.agents)
   const overview = tileOverview(entry)
   const run = overview?.run
@@ -358,10 +380,7 @@ function renderTile(entry, index) {
     }
   }
   if (agent && others) heading.append(element('small', `${agent.agent ?? '種類不明'} 他 ${others}`, 'empty'))
-  tile.append(heading)
   if (detailKey !== row.key) tile.append(historyNode(row.key))
-  tile.dataset.selected = String(selection.key === row.key)
-  tile.addEventListener('click', () => selectTile(row.key))
   tile.addEventListener('dblclick', () => openDetail(row.key))
   return tile
 }
@@ -414,28 +433,33 @@ function renderSendState() {
   sendResult.classList.toggle('attention', !!sender.result && sender.result.status !== 'accepted')
 }
 
+/** @param {string | undefined} key @param {string} [target] @param {ReturnType<typeof draftTarget>} [draft] */
+function resolveRecipient(key, target, draft) {
+  return resolveSelection(tiled, key, target, terminalIds, draft, panels)
+}
+
 /** @param {string} key */
-function selectTile(key) {
-  if (sender.busy || !tiled.some(({ row }) => row.key === key)) return
+function selectRow(key) {
+  if (sender.busy || !selectionButtons.has(key)) return
   const previous = selection.key
-  selection = resolveSelection(tiled, key, key === previous ? selection.targetKey : undefined, terminalIds,
+  selection = resolveRecipient(key, key === previous ? selection.targetKey : undefined,
     key === previous ? draftTarget() : undefined)
-  for (const [id, button] of tileButtons) {
+  for (const [id, button] of selectionButtons) {
     const selected = id === key
     button.setAttribute('aria-pressed', String(selected))
-    const tile = button.closest('.tile')
-    if (tile instanceof HTMLElement) tile.dataset.selected = String(selected)
+    const card = button.closest('article')
+    if (card) card.dataset.selected = String(selected)
   }
   renderComposer()
 }
 
 /** @param {string} key */
 function openDetail(key) {
-  if (!canOpenTaskDetail(key, selection.key, tileButtons.has(key), sender.busy)) return
-  if (tileButtons.has(key)) selectTile(key)
+  if (!canOpenTaskDetail(key, selection.key, selectionButtons.has(key), sender.busy)) return
+  if (selectionButtons.has(key)) selectRow(key)
   else {
     // A strip row is not a tile: clear the target so a message cannot go to the previously selected tile.
-    selection = resolveSelection(tiled, undefined, undefined, terminalIds, undefined)
+    selection = resolveRecipient(undefined)
     renderComposer()
   }
   detailKey = key
@@ -447,7 +471,7 @@ function closeDetail() {
   const key = detailKey
   detailKey = undefined
   render()
-  if (key) (tileButtons.get(key) ?? taskButtons.get(key))?.focus({ preventScroll: true })
+  if (key) (selectionButtons.get(key) ?? taskButtons.get(key))?.focus({ preventScroll: true })
 }
 
 function renderErrors() {
@@ -458,7 +482,7 @@ function renderErrors() {
   errors.hidden = items.length === 0
 }
 
-/** @param {ReturnType<typeof visibleRows>} visible @param {ReturnType<typeof selectTiles>} layout */
+/** @param {ReturnType<typeof visibleRows>} visible @param {ReturnType<typeof boardLayout>} layout */
 function renderBand(visible, layout) {
   const { stopped, cleanup: cleanupCount, overflow } = bandSummary(layout)
   required('band-title').textContent = `止まっている ${stopped}（片付けの候補 ${cleanupCount}）・タイルに入らなかった ${overflow}`
@@ -482,10 +506,11 @@ function render(refreshFeeds = false) {
   document.documentElement.dataset.appearance = snapshot.appearance ?? 'app'
   const filter = fixedScope ?? scope ?? snapshot.defaultScope
   const visible = visibleRows(snapshot, filter, false)
-  const layout = selectTiles([...visible.pinned, ...visible.groups.flatMap(({ rows }) => rows)])
+  const layout = boardLayout([...visible.pinned, ...visible.groups.flatMap(({ rows }) => rows)])
   tiled = layout.tiles
-  selection = resolveSelection(tiled, selection.key, selection.targetKey, terminalIds, draftTarget())
-  const detailEntry = [...visible.pinned, ...visible.groups.flatMap(({ rows }) => rows)].find((entry) => entry.row.key === detailKey)
+  panels = layout.panels
+  selection = resolveRecipient(selection.key, selection.targetKey, draftTarget())
+  const detailEntry = findDetailEntry(layout, detailKey)
   const row = detailEntry?.row
   detailKey = row?.key
   const active = document.activeElement
@@ -503,8 +528,8 @@ function render(refreshFeeds = false) {
   for (const button of scopeButtons) button.setAttribute('aria-pressed', String(button.getAttribute('data-scope') === filter))
   renderErrors()
 
-  const historyEntries = [...tiled]
-  if (detailEntry && !tiled.includes(detailEntry)) historyEntries.push(detailEntry)
+  const historyEntries = [...tiled, ...panels]
+  if (detailEntry && !tiled.some(({ row }) => row.key === detailEntry.row.key)) historyEntries.push(detailEntry)
   const previous = new Map(historyEntries.map(({ row: { key } }) => [key, feeds.get(key)]))
   feeds.sync(historyEntries, refreshFeeds)
   const existing = new Set()
@@ -517,7 +542,9 @@ function render(refreshFeeds = false) {
   }
   board.hidden = !!row
   detail.hidden = !row
-  tileButtons.clear()
+  selectionButtons.clear()
+  overall.replaceChildren(...panels.map(renderOverall))
+  overall.hidden = panels.length === 0
   tiles.setAttribute('aria-busy', 'false')
   if (tiled.length) {
     const { columns, rows: rowCount } = tileLayout(tiled.length)
@@ -525,7 +552,8 @@ function render(refreshFeeds = false) {
     tiles.style.setProperty('--tile-rows', String(rowCount))
     tiles.replaceChildren(...tiled.map(renderTile))
   } else tiles.replaceChildren(element('p', '並行しているタスクはありません', 'empty'))
-  renderBand(cleanup.checked ? visibleRows(snapshot, filter, true) : visible, layout)
+  const bandVisible = cleanup.checked ? visibleRows(snapshot, filter, true) : visible
+  renderBand(bandVisible, layout)
   if (detailEntry) {
     renderDetail(detailEntry)
     detailHistory.replaceChildren(historyNode(detailEntry.row.key))
@@ -540,8 +568,8 @@ function render(refreshFeeds = false) {
   if (focusedHistory && historyControl) historyViews.get(focusedHistory[0])?.restoreFocus(historyControl)
   if (!row && focusedKey !== undefined) {
     const key = bandFocused ? focusTarget(bandKeys, focusedKey, undefined) :
-      focusTarget(tiled.map((entry) => entry.row.key), focusedKey, selection.key)
-    if (key !== undefined) (bandFocused ? taskButtons : tileButtons).get(key)?.focus({ preventScroll: true })
+      focusTarget([...selectionButtons.keys()], focusedKey, selection.key)
+    if (key !== undefined) (bandFocused ? taskButtons : selectionButtons).get(key)?.focus({ preventScroll: true })
   }
 }
 
@@ -580,7 +608,7 @@ chooseTarget.addEventListener('click', () => {
   if (!targets.hidden) targets.focus()
 })
 targets.addEventListener('change', () => {
-  selection = resolveSelection(tiled, selection.key, targets.value || undefined, terminalIds)
+  selection = resolveRecipient(selection.key, targets.value || undefined)
   targets.hidden = true
   renderComposer()
   chooseTarget.focus()
@@ -588,7 +616,7 @@ targets.addEventListener('change', () => {
 message.addEventListener('input', () => {
   sender.setText(message.value)
   if (!message.value && selection.missingTargetKey) {
-    selection = resolveSelection(tiled, selection.key, undefined, terminalIds)
+    selection = resolveRecipient(selection.key)
     renderComposer()
   } else renderSendState()
 })
@@ -600,7 +628,7 @@ composer.addEventListener('submit', async (event) => {
   renderComposer()
   await result
   if (message.value !== sender.text) message.value = sender.text
-  if (!sender.text && selection.missingTargetKey) selection = resolveSelection(tiled, selection.key, undefined, terminalIds)
+  if (!sender.text && selection.missingTargetKey) selection = resolveRecipient(selection.key)
   renderComposer()
 })
 tasks.addEventListener('keydown', (event) => {
@@ -609,22 +637,22 @@ tasks.addEventListener('keydown', (event) => {
   const key = moveSelection(bandKeys, event.target.dataset.key, event.key === 'ArrowUp' ? -1 : 1)
   if (key !== undefined) taskButtons.get(key)?.focus()
 })
-// Shortcuts that also work while the message is being written: send, choose a tile, change the recipient.
+// Keep the message field focused when a shortcut changes the recipient.
 window.addEventListener('keydown', (event) => {
   if (event.defaultPrevented) return
-  const shortcut = boardShortcut(event, detailKey ? 0 : tiled.length)
+  const shortcut = boardShortcut(event, detailKey ? 0 : tiled.length, detailKey ? 0 : panels.length)
   if (!shortcut) return
   event.preventDefault()
   if (shortcut.action === 'send') {
     if (!submit.disabled) composer.requestSubmit()
-  } else if (shortcut.action === 'tile') {
-    const { key } = tiled[shortcut.number - 1].row
-    selectTile(key)
-    if (document.activeElement !== message) tileButtons.get(key)?.focus({ preventScroll: true })
+  } else if (shortcut.action === 'tile' || shortcut.action === 'panel') {
+    const { key } = (shortcut.action === 'panel' ? panels[0] : tiled[shortcut.number - 1]).row
+    selectRow(key)
+    if (document.activeElement !== message) selectionButtons.get(key)?.focus({ preventScroll: true })
   } else if (!sender.busy) {
     const key = cycleTarget(selection, shortcut.direction)
     if (key === undefined) return
-    selection = resolveSelection(tiled, selection.key, key, terminalIds)
+    selection = resolveRecipient(selection.key, key)
     targets.hidden = true
     renderComposer()
   }
@@ -640,13 +668,13 @@ window.addEventListener('keydown', (event) => {
   if (number !== null) {
     event.preventDefault()
     const { key } = tiled[number - 1].row
-    selectTile(key)
-    tileButtons.get(key)?.focus({ preventScroll: true })
-  } else if (event.key === 'Enter' && selection.key &&
+    selectRow(key)
+    selectionButtons.get(key)?.focus({ preventScroll: true })
+  } else if (event.key === 'Enter' && selection.key && selection.number &&
       (!(event.target instanceof HTMLElement) || !event.target.closest('button, input, textarea, select, summary, .history'))) {
     event.preventDefault()
     openDetail(selection.key)
-  } else if (event.key === 'Enter' && selection.key !== undefined && event.target instanceof HTMLButtonElement &&
+  } else if (event.key === 'Enter' && selection.key !== undefined && selection.number && event.target instanceof HTMLButtonElement &&
       event.target.classList.contains('tile-select') && event.target.dataset.key === selection.key) {
     event.preventDefault()
     openDetail(selection.key)

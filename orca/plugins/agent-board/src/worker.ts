@@ -1,9 +1,9 @@
 import { homedir } from 'node:os'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { pathKey, rootForPath, buildTasks, groupAndSort, parseRootsSetting } from './model'
+import { pathKey, rootForPath, buildTasks, groupAndSort, observeLedgerActivity, parseRootsSetting, type LedgerActivity } from './model'
 import type {
   AdapterErrorEntry, Agent, BoardAppearance, BoardScope, BoardSnapshot, GitStatus, PullRequest, Quota, Root,
-  SendInput, SendResult, SendTarget, Session, SnapshotScope, TaktProject, TaktRunAddress, Workspace,
+  SendInput, SendResult, SendTarget, Session, SnapshotScope, TaktProject, TaktRunAddress, TaskLedger, Workspace,
   WorkspaceRefresh, Worktree
 } from './protocol'
 import { CONVERSATION, MAX_CONVERSATION_MESSAGES, REFRESH_WORKSPACE, SEND, SNAPSHOT, TAKT_STEPS } from './requests.js'
@@ -11,6 +11,7 @@ import { listWorktrees, readConversation, sendToChat, sendToTerminal } from './a
 import { listSessions, listWorkspaces } from './adapters/host'
 import { readStepLog, readTaktProject, tellRun } from './adapters/takt'
 import { listGoals } from './adapters/ols'
+import { listLedgers } from './adapters/ledger'
 import { listPullRequests } from './adapters/github'
 import { readGitHubRepository, readGitStatus } from './adapters/git'
 import { readQuota } from './adapters/quota'
@@ -20,7 +21,7 @@ import { GITHUB_SOURCE_TIMEOUT, SOURCE_TIMEOUT, withTimeout, AdapterTimeoutError
 const realDeps = {
   home: homedir, now: Date.now, sourceTimeoutMs: SOURCE_TIMEOUT, githubTimeoutMs: GITHUB_SOURCE_TIMEOUT,
   listWorktrees, listSessions, listWorkspaces, readTaktProject,
-  listGoals, listPullRequests, readGitHubRepository, readGitStatus, readQuota
+  listGoals, listLedgers, listPullRequests, readGitHubRepository, readGitStatus, readQuota
 }
 
 type Dependencies = typeof realDeps
@@ -84,6 +85,7 @@ function withKey(key: string, message: string) {
 }
 
 const HISTORY_CONCURRENCY = 2
+const LEDGER_SOURCE = 'ledger'
 
 async function settleInBatches<T, R>(items: T[], size: number, run: (item: T) => Promise<R>) {
   const results: PromiseSettledResult<R>[] = []
@@ -130,6 +132,8 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
     let sessions: Session[] = []
     let taktProjects: TaktProject[] = []
     let goals: Awaited<ReturnType<Dependencies['listGoals']>> = []
+    let ledgers: TaskLedger[] = []
+    let ledgerActivity = new Map<string, LedgerActivity>()
     let quota: Quota | null = null
     let prsByPath = new Map<string, PullRequest[]>()
     let gitByPath = new Map<string, GitStatus>()
@@ -271,7 +275,8 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
       }
       const fast = scope !== 'slow'
       if (fast) {
-        const [, freshGoals, freshQuota] = await Promise.all([
+        const skippedLedgers: string[] = []
+        const [, freshGoals, freshQuota, freshLedgers] = await Promise.all([
           refreshOrca(target),
           target ? undefined : source('ols', async () => {
             const skipped: string[] = []
@@ -279,13 +284,23 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
             recordError('ols goals', skipped.length ? `読めないゴールを省いた: ${skipped.sort().join(', ')}` : undefined)
             return found
           }),
-          target ? undefined : source('quota', () => deps.readQuota(home))
+          target ? undefined : source('quota', () => deps.readQuota(home)),
+          source(LEDGER_SOURCE, () => deps.listLedgers(home, process.env, (file) => skippedLedgers.push(file)))
         ])
         if (freshGoals !== undefined) goals = freshGoals
         if (freshQuota !== undefined) quota = freshQuota
+        if (freshLedgers !== undefined) {
+          ledgers = freshLedgers
+          recordError(LEDGER_SOURCE, skippedLedgers.length
+            ? `読めない台帳を省いた: ${skippedLedgers.sort().join(', ')}` : undefined)
+        }
       }
       const local = localWorktrees(roots, worktrees)
-      const worktreePaths = [...new Set(local.filter(({ kind }) => kind === 'git').map(({ path }) => pathKey(path)))]
+      const ledgerPaths = new Set(ledgers.map(({ worktreePath }) => pathKey(worktreePath)))
+      const worktreePaths = [...new Set([
+        ...local.filter(({ kind }) => kind === 'git').map(({ path }) => pathKey(path)),
+        ...[...ledgerPaths].filter((path) => rootForPath(roots, path))
+      ])]
       const projectPaths = [...new Set([...roots, ...local].map(({ path }) => pathKey(path)))]
       const now = deps.now()
       const slow = scope !== 'fast'
@@ -299,8 +314,9 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
       prsByPath = prs
       initialized = true
       const rows = buildTasks({
-        roots, worktrees, workspaces, sessions, taktProjects, goals, prsByPath, gitByPath
+        roots, worktrees, workspaces, sessions, taktProjects, goals, ledgers, ledgerActivity, prsByPath, gitByPath
       })
+      ledgerActivity = observeLedgerActivity(ledgerActivity, rows, ledgerPaths)
       const updatedAt = deps.now()
       return {
         ...groupAndSort(rows, updatedAt, cleanupDays), defaultScope, appearance, quota, updatedAt,
