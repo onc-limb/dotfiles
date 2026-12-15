@@ -208,6 +208,35 @@ test('a failed TAKT read keeps its last runs, and a failed git read leaves git u
   }
 })
 
+test('reads PRs with the gh config folder of the root, and names the repository a gh failure came from', async () => {
+  const other = '/home/example/src/example-other'
+  const host = mockHost({
+    settings: { roots: `${rootsSetting}\nother | work | ${other} | ~/.config/gh-example` },
+    results: { 'workspace.list': () => ({ workspaces: [], truncated: false }) }
+  })
+  const calls: [string, string | undefined][] = []
+  const worker = await mountBoard(host, {
+    listWorktrees: async () => [worktree(MAIN, 'working'), worktree(`${other}/sample-app`, 'working')],
+    readGitHubRepository: async (path) => path === MAIN ? 'example-org/sample-app' : 'example-org/other-app',
+    listPullRequests: async (repo, ghConfigDir) => {
+      calls.push([repo, ghConfigDir])
+      if (repo === 'example-org/other-app') throw new Error('gh failed (1)')
+      return []
+    }
+  })
+  try {
+    const snapshot = await worker.request(SNAPSHOT, { scope: 'all' })
+    assert.deepEqual(calls.sort(), [
+      ['example-org/other-app', `${HOME}/.config/gh-example`],
+      ['example-org/sample-app', undefined]
+    ])
+    assert.deepEqual(snapshot.errors.filter(({ source }) => source === 'github').map(({ message }) => message),
+      ['example-org/other-app: gh failed (1)'])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
 test('keeps other sources, caches slow data, and updates the same worker through agent changes and workspace creation and removal', async () => {
   const repository = 'example-org/sample-app'
   let worktrees = [worktree(MAIN, 'working')]

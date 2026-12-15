@@ -19,12 +19,16 @@ export function parseRootsSetting(text: string, home: string) {
   const errors: { line: number }[] = []
   for (const [index, line] of text.split('\n').entries()) {
     if (!line.trim()) continue
-    const [name, kind, path, ...rest] = line.split('|').map((part) => part.trim())
-    const expanded = path?.replace(/^~(?=\/|$)/, home)
-    if (!name || (kind !== 'work' && kind !== 'private') || !expanded?.startsWith('/') || rest.length) {
+    const [name, kind, path, ghConfig, ...rest] = line.split('|').map((part) => part.trim())
+    const expand = (value: string | undefined) => value?.replace(/^~(?=\/|$)/, home)
+    const expanded = expand(path)
+    // An optional fourth column names the gh config folder (GH_CONFIG_DIR) that can read this root's repositories.
+    const ghConfigDir = ghConfig ? expand(ghConfig) : undefined
+    if (!name || (kind !== 'work' && kind !== 'private') || !expanded?.startsWith('/') || rest.length ||
+        (ghConfigDir !== undefined && !ghConfigDir.startsWith('/'))) {
       errors.push({ line: index + 1 })
     } else {
-      roots.push({ name, kind, path: expanded })
+      roots.push(ghConfigDir ? { name, kind, path: expanded, ghConfigDir } : { name, kind, path: expanded })
     }
   }
   return { roots, errors }
