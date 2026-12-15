@@ -55,7 +55,7 @@ export function canOpenTaskDetail(key, selectedKey, isTile, sending) {
  * @param {{setInterval(callback: () => void, delay: number): number, clearInterval(id: number): void}} clock
  * @param {(payload: import('orca/frame').FrameEvents['agent.status.changed']) => void} [onAgentStatus]
  */
-export function connectBoard(orca, render, reportError, clock, onAgentStatus) {
+export function connectBoard(orca, render, reportError, clock, onAgentStatus, onDocument) {
   let closed = false
   let draining = false
   /** @type {unknown} */
@@ -108,8 +108,10 @@ export function connectBoard(orca, render, reportError, clock, onAgentStatus) {
     return drain()
   }
 
-  // The .agentboard file is empty and unused, but Orca expects a custom editor to ask for its document.
-  const documentSubscription = orca.document?.onDidChange(() => {})
+  // Orca expects a custom editor to ask for its document. The board file may name the scope it shows.
+  const documentSubscription = orca.document?.onDidChange((document) => {
+    if (!closed) onDocument?.(document.content.kind === 'text' ? document.content.text : '')
+  })
   const subscriptions = /** @type {const} */ (['agent.status.changed', 'workspace.created', 'workspace.removed'])
     .map((event) => orca.on(event, (payload) => {
       if (closed) return
