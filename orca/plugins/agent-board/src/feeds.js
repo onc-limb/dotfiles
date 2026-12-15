@@ -1,4 +1,4 @@
-import { preferredTaktTarget, rootAgent, runAddress } from './tiles.js'
+import { preferredTaktTarget, representativeAgent, runAddress } from './tiles.js'
 import { MAX_CONVERSATION_MESSAGES } from './requests.js'
 
 const PAGE_SIZE = 20
@@ -52,7 +52,8 @@ function createFeed(load, changed) {
 }
 
 /** @typedef {{row: Pick<import('./protocol').TaskRow, 'key' | 'agents' | 'taktRuns'>,
- * summary: Pick<import('./protocol').RowSummary, 'run'>}} HistoryRow */
+ * summary: Pick<import('./protocol').RowSummary, 'run'>} &
+ * Pick<import('./protocol').GroupedRow, 'representative'>} HistoryRow */
 /** @typedef {import('./protocol').Conversation} Conversation */
 /** @typedef {import('./protocol').TaktRunAddress} TaktRunAddress */
 /** @typedef {import('./protocol').StepLogEntry} StepLogEntry */
@@ -109,7 +110,7 @@ function createConversationFeed(load, changed) {
 /** @param {HistoryRow} entry */
 function historySource(entry) {
   const { row } = entry
-  const { agent } = rootAgent(row.agents)
+  const agent = representativeAgent(entry)
   if (agent?.orcaSessionId) {
     return { kind: /** @type {const} */ ('conversation'), id: agent.orcaSessionId, paneKey: agent.paneKey,
       terminal: agent.channel === 'terminal' }

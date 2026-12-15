@@ -9,9 +9,9 @@ import { CommandFailedError, SOURCE_TIMEOUT } from './adapters/exec'
 import { listWorktrees, sendToChat } from './adapters/orca'
 import { TaktMcpError } from './adapters/mcp'
 import type { tellRun } from './adapters/takt'
-import type { Agent, BoardSnapshot, Conversation, SendInput, TaktProject, Worktree } from './protocol'
+import type { Agent, BoardSnapshot, Conversation, SendInput, TaktProject, TaskLedger, Worktree } from './protocol'
 import { createSender } from './sender.js'
-import { resolveSelection, selectTiles, sendAddress, targetKey } from './tiles.js'
+import { resolveSelection, selectTiles, sendAddress, splitOverall, targetKey } from './tiles.js'
 import { selectedTargetLabel, targetLabels } from './tile-view.js'
 
 const HOME = '/home/example'
@@ -62,6 +62,7 @@ function setup(options: {
   readConversation?: (id: string, limit: number) => Promise<Conversation>
   listWorktreesFails?: () => boolean
   terminal?: (params: { terminalId: string; text: string; enter?: boolean }) => unknown
+  ledgers?: () => TaskLedger[]
 } = {}) {
   const calls: Calls = { chat: [], tell: [], read: [], steps: [], terminal: [], trees: 0, takt: 0 }
   const host = mockHost({
@@ -85,7 +86,8 @@ function setup(options: {
     },
     listGoals: async () => [], readQuota: async () => null,
     readGitHubRepository: async () => null, readGitStatus: async () => ({ dirty: false, unpushed: 0 }),
-    listPullRequests: async () => [], readLastSnapshot: async () => null, writeLastSnapshot: async () => {}
+    listPullRequests: async () => [], listLedgers: async () => options.ledgers?.() ?? [],
+    readLastSnapshot: async () => null, writeLastSnapshot: async () => {}
   }, {
     sendToChat: async (id: string, text: string, now: boolean) => {
       calls.chat.push([id, text, now])
@@ -447,5 +449,53 @@ test('reads TAKT steps from the run folder the worker found, not from a path the
     assert.deepEqual(context.calls.steps, [RUN_PATH])
     await assert.rejects(worker.request(TAKT_STEPS, { projectPath: MAIN, runSlug: 'unknown-slug' }), invalid)
     assert.deepEqual(context.calls.steps, [RUN_PATH])
+  })
+})
+
+test('terminal: an agent moved from the root to its task ledger row is sent to through the same path', async () => {
+  const task = `${ROOT}/worktrees/example-project/login-fix`
+  const rootWorkspace: Worktree = {
+    path: ROOT, repo: 'example-root', kind: 'folder', displayName: 'example-root', branch: null,
+    agents: [{ ...TERMINAL_AGENT, terminalId: 'terminal-7' }], lastActivityAt: NOW
+  }
+  const ledger = {
+    paneKey: TERMINAL_AGENT.paneKey, terminalHandle: 'term_example', root: ROOT, project: 'example-project', slug: 'login-fix',
+    name: 'Login fix', worktreePath: task, branch: 'login-fix', agent: 'codex', createdAt: new Date(NOW).toISOString()
+  } as TaskLedger
+  const context = setup({ listWorktrees: async () => [rootWorkspace], ledgers: () => [ledger] })
+  await withWorker(context, async (worker) => {
+    const snapshot = await worker.request(SNAPSHOT, { scope: 'fast' })
+    const { tileEntries, panels } = splitOverall(rowsIn(snapshot))
+    const { tiles } = selectTiles(tileEntries)
+    assert.deepEqual(panels, [])
+    const tile = tiles.find(({ row }) => row.path === task)
+    assert.ok(tile, 'the task row is a tile')
+    const selection = resolveSelection(tiles, tile.row.key, undefined, new Map())
+    assert.ok(selection.target?.kind === 'terminal')
+    const result = await worker.request(SEND, { target: sendAddress(selection.target), text: 'run the checks', mode: 'queue' })
+    assert.equal(result.status, 'accepted')
+    assert.deepEqual(context.calls.terminal, [{ terminalId: 'terminal-7', text: 'run the checks', enter: true }])
+  })
+})
+
+test('terminal: the overall panel sends through the same worker path as a tile', async () => {
+  const context = setup({
+    listWorktrees: async () => [{
+      path: ROOT, repo: 'example-root', kind: 'folder', displayName: 'example-root', branch: null,
+      agents: [{ ...TERMINAL_AGENT, terminalId: TERMINAL.terminalId }], lastActivityAt: NOW
+    }]
+  })
+  await withWorker(context, async (worker) => {
+    const snapshot = await worker.request(SNAPSHOT, { scope: 'fast' })
+    const { tileEntries, panels } = splitOverall(rowsIn(snapshot))
+    const { tiles } = selectTiles(tileEntries)
+    assert.equal(tiles.length, 0)
+    assert.equal(panels.length, 1)
+    const selection = resolveSelection(tiles, panels[0].row.key, undefined, new Map(), undefined, panels)
+    assert.ok(selection.target?.kind === 'terminal')
+    assert.equal(selection.target.orcaSessionId, TERMINAL_AGENT.orcaSessionId)
+    const result = await worker.request(SEND, { target: sendAddress(selection.target), text: 'show the progress', mode: 'queue' })
+    assert.equal(result.status, 'accepted')
+    assert.deepEqual(context.calls.terminal, [{ terminalId: TERMINAL.terminalId, text: 'show the progress', enter: true }])
   })
 })

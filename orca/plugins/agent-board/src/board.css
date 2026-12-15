@@ -23,6 +23,16 @@ button:not(:disabled):hover, [aria-pressed="true"] { background: var(--active); 
 main { flex: 1; min-height: 0; overflow: auto; }
 /* The board fills the view and never scrolls as a whole: each tile scrolls inside its own frame. */
 #board { display: flex; flex-direction: column; gap: 0.65rem; height: 100%; padding: 0.65rem; box-sizing: border-box; }
+#overall {
+  flex: 0 1 13rem;
+  min-height: 0;
+  max-height: 45%;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(min(14rem, 100%), 1fr);
+  gap: 0.65rem;
+  overflow: auto;
+}
 /* The tile count alone sets the grid (tileLayout), so every tile gets an equal share of the view. */
 #tiles {
   flex: 1;
@@ -32,7 +42,7 @@ main { flex: 1; min-height: 0; overflow: auto; }
   grid-template-rows: repeat(var(--tile-rows, 1), minmax(0, 1fr));
   gap: 0.65rem;
 }
-.tile {
+.tile, .overall-panel {
   display: grid;
   /* The heading takes only what it needs, up to 40% of the tile; the conversation gets the rest. */
   grid-template-rows: fit-content(40%) minmax(0, 1fr);
@@ -41,7 +51,7 @@ main { flex: 1; min-height: 0; overflow: auto; }
   border: 1px solid var(--edge);
   border-radius: 6px;
 }
-.tile[data-selected="true"] { border-color: Highlight; box-shadow: inset 0 0 0 1px Highlight; }
+.tile[data-selected="true"], .overall-panel[data-selected="true"] { border-color: Highlight; box-shadow: inset 0 0 0 1px Highlight; }
 .tile-heading { padding: 0.55rem 0.65rem; min-height: 0; overflow: auto; }
 .tile-select { display: block; width: 100%; text-align: start; font-weight: 700; border-color: transparent; overflow-wrap: anywhere; }
 .tile-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.2rem 0.6rem; margin-block: 0.25rem; font-weight: 600; }

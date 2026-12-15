@@ -42,7 +42,13 @@ export function targetLabels(targets) {
 export function selectedTargetLabel({ target, row, number, targetError }, labels) {
   if (!row) return targetError ?? '送り先を選んでください'
   const recipient = target ? labels.get(targetKey(target)) : targetError ?? '選べる相手がいません'
-  return `送り先 ［${number}］ ${row.name} → ${recipient}`
+  const title = number === 0 ? overallTitle(row.name) : `［${number}］ ${row.name}`
+  return `送り先 ${title} → ${recipient}`
+}
+
+/** @param {string} rootName */
+export function overallTitle(rootName) {
+  return `全体の進捗 · ${rootName}`
 }
 
 /** @template {keyof HTMLElementTagNameMap} T

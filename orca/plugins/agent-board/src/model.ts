@@ -1,6 +1,6 @@
 import type {
   Agent, Group, GroupedRow, InterventionCounts, OlsGoal, PullRequest, Root, RunProgress,
-  Session, Step, StepExecution, StepLogEntry, TaskRow, TaktProject, Worktree, Workspace, GitStatus
+  Session, Step, StepExecution, StepLogEntry, TaskLedger, TaskRow, TaktProject, Worktree, Workspace, GitStatus
 } from './protocol'
 
 const DAY = 86_400_000
@@ -46,6 +46,28 @@ function latestTime(...values: (number | null | undefined)[]) {
   return known.length ? Math.max(...known) : null
 }
 
+export type LedgerActivity = { lastActivityAt: number | null; completedAt: number | null }
+
+function agentActivity(agents: Agent[]): LedgerActivity {
+  return {
+    lastActivityAt: latestTime(...agents.map((agent) => agent.updatedAt)),
+    completedAt: latestTime(...agents.filter((agent) => agent.state === 'done').map((agent) => agent.updatedAt))
+  }
+}
+
+export function observeLedgerActivity(
+  previous: ReadonlyMap<string, LedgerActivity>, rows: TaskRow[], ledgerPaths: ReadonlySet<string>
+): Map<string, LedgerActivity> {
+  return new Map(rows.filter(({ key, isRoot }) => !isRoot && ledgerPaths.has(key)).map(({ key, agents }) => {
+    const before = previous.get(key)
+    const observed = agentActivity(agents)
+    return [key, {
+      lastActivityAt: latestTime(before?.lastActivityAt, observed.lastActivityAt),
+      completedAt: latestTime(before?.completedAt, observed.completedAt)
+    }]
+  }))
+}
+
 type TaskInputs = {
   roots: Root[]
   worktrees: Worktree[]
@@ -53,12 +75,70 @@ type TaskInputs = {
   sessions: Session[]
   taktProjects: TaktProject[]
   goals: OlsGoal[]
+  ledgers?: TaskLedger[]
+  ledgerActivity?: ReadonlyMap<string, LedgerActivity>
   prsByPath?: ReadonlyMap<string, PullRequest[]>
   gitByPath?: ReadonlyMap<string, GitStatus>
 }
 
 function rowKey(path: string, hostId?: string | null) {
   return hostId && hostId !== 'local' ? JSON.stringify([hostId, path]) : path
+}
+
+type TaskRowSource = Pick<TaskRow, 'key' | 'path' | 'name' | 'kind' | 'branch' | 'isRoot' | 'isMainWorktree' |
+  'workspaceStatus' | 'agents' | 'lastActivityAt'>
+
+function initialTaskRow(source: TaskRowSource, input: TaskInputs): TaskRow {
+  const { key, branch, workspaceStatus } = source
+  const prs = input.prsByPath?.get(key)
+  const pr = prs?.find((candidate) => candidate.branch === branch) ?? null
+  return {
+    ...source,
+    sessions: [], taktRuns: [], goals: [],
+    git: input.gitByPath?.get(key) ?? null, pr, prKnown: prs !== undefined,
+    completedAt: latestTime(pr?.completedAt, workspaceStatus?.state === 'done' ? workspaceStatus.lastActivityAt : null)
+  }
+}
+
+function attachLedgers(rows: Map<string, TaskRow>, ledgers: TaskLedger[], input: TaskInputs) {
+  const latestByPath = new Map<string, { ledger: TaskLedger; createdAt: number }>()
+  const targetsByRoot = new Map<string, Map<string, string>>()
+  for (const ledger of ledgers) {
+    const path = pathKey(ledger.worktreePath)
+    const root = pathKey(ledger.root)
+    if (path === root || rows.get(path)?.isRoot) continue
+    const createdAt = Date.parse(ledger.createdAt)
+    const latest = latestByPath.get(path)
+    if (!latest || createdAt > latest.createdAt) latestByPath.set(path, { ledger, createdAt })
+    const targets = targetsByRoot.get(root) ?? new Map<string, string>()
+    targets.set(ledger.paneKey, path)
+    targetsByRoot.set(root, targets)
+  }
+
+  for (const [path, { ledger, createdAt }] of latestByPath) {
+    const existing = rows.get(path)
+    const observed = input.ledgerActivity?.get(path)
+    const task = initialTaskRow({
+      key: path, path, name: ledger.name, kind: rootForPath(input.roots, ledger.root)?.kind ?? null,
+      branch: existing ? existing.branch : ledger.branch, isRoot: false, isMainWorktree: existing?.isMainWorktree ?? false,
+      workspaceStatus: existing?.workspaceStatus ?? null, agents: existing?.agents ?? [],
+      lastActivityAt: latestTime(existing?.lastActivityAt, createdAt, observed?.lastActivityAt)
+    }, input)
+    task.completedAt = latestTime(task.completedAt, observed?.completedAt)
+    rows.set(path, task)
+  }
+
+  for (const [root, targets] of targetsByRoot) {
+    const row = rows.get(root)
+    if (!row?.isRoot) continue
+    row.agents = row.agents.filter((agent) => {
+      const path = agent.paneKey ? targets.get(agent.paneKey) : undefined
+      const task = path === undefined ? undefined : rows.get(path)
+      if (!task) return true
+      if (!task.agents.some(({ paneKey }) => paneKey === agent.paneKey)) task.agents = [...task.agents, agent]
+      return false
+    })
+  }
 }
 
 function attachTaktRuns(rows: Map<string, TaskRow>, projects: TaktProject[], prsByPath: TaskInputs['prsByPath']) {
@@ -122,32 +202,28 @@ export function buildTasks(input: TaskInputs): TaskRow[] {
   for (const [key, root] of entries) {
     const worktree = worktreeByPath.get(key) ?? null
     const path = pathKey(worktree?.path ?? root?.path ?? key)
-    const branch = worktree?.branch ?? null
     const workspaceStatus = byPath.get(key)?.status ?? null
-    const prs = input.prsByPath?.get(key)
-    const pr = prs?.find((candidate) => candidate.branch === branch) ?? null
-    rows.set(key, {
-      key, path, branch, workspaceStatus, pr, prKnown: prs !== undefined, isRoot: !!root,
+    rows.set(key, initialTaskRow({
+      key, path, branch: worktree?.branch ?? null, workspaceStatus, isRoot: !!root,
       isMainWorktree: worktree?.isMainWorktree === true,
       name: root?.name ?? worktree?.displayName ?? path,
       kind: root?.kind ?? ((!worktree?.hostId || worktree.hostId === 'local') ? rootForPath(input.roots, path)?.kind : null) ?? null,
-      agents: worktree?.agents ?? [], sessions: [], taktRuns: [], goals: [],
-      git: input.gitByPath?.get(key) ?? null,
-      lastActivityAt: latestTime(worktree?.lastActivityAt, workspaceStatus?.lastActivityAt),
-      completedAt: latestTime(pr?.completedAt, workspaceStatus?.state === 'done' ? workspaceStatus.lastActivityAt : null)
-    })
+      agents: worktree?.agents ?? [],
+      lastActivityAt: latestTime(worktree?.lastActivityAt, workspaceStatus?.lastActivityAt)
+    }, input))
   }
+  if (input.ledgers?.length) attachLedgers(rows, input.ledgers, input)
   attachTaktRuns(rows, input.taktProjects, input.prsByPath)
   const goalsByTask: GoalExecutions = new Map(input.goals.flatMap((goal) =>
     goal.executions.map((execution) => [`ols-${execution.eid}`, { goal, execution }] as const)))
   attachGoals(rows.values(), goalsByTask)
   partitionSessions(rows, input.workspaces, input.sessions, goalsByTask)
   for (const row of rows.values()) {
-    row.completedAt = latestTime(row.completedAt,
-      ...row.agents.filter((agent) => agent.state === 'done').map((agent) => agent.updatedAt),
+    const observed = agentActivity(row.agents)
+    row.completedAt = latestTime(row.completedAt, observed.completedAt,
       ...row.taktRuns.filter((run) => run.kind === 'completed').map((run) => run.completedAt))
-    row.lastActivityAt = latestTime(row.lastActivityAt, row.completedAt,
-      ...row.agents.map((agent) => agent.updatedAt), ...row.sessions.map((session) => session.updatedAt),
+    row.lastActivityAt = latestTime(row.lastActivityAt, row.completedAt, observed.lastActivityAt,
+      ...row.sessions.map((session) => session.updatedAt),
       ...row.taktRuns.map((run) => latestTime(run.startedAt, run.completedAt)))
   }
   return [...rows.values()]

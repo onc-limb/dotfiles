@@ -15,6 +15,20 @@ const LAYOUTS = [[1, 1], [2, 1], [2, 2], [2, 2], [3, 2], [3, 2], [3, 3], [3, 3],
 const MISSING_RECIPIENT = '送り先が利用できなくなりました。送り先を選び直してください'
 
 /** @param {GroupedRow[]} entries */
+export function splitOverall(entries) {
+  const tileEntries = entries.map((entry) => entry.row.isRoot ? {
+    ...entry, row: { ...entry.row, agents: [] }, summary: { ...entry.summary, agent: null }
+  } : entry)
+  const panels = entries.filter(({ row }) => row.isRoot && row.agents.length > 0).map((entry) => ({
+    ...entry,
+    row: { ...entry.row, key: JSON.stringify(['overall', entry.row.key]), taktRuns: [] },
+    summary: { ...entry.summary, run: null, runCount: 0 },
+    representative: overallAgent(entry.row.agents)
+  }))
+  return { tileEntries, panels }
+}
+
+/** @param {GroupedRow[]} entries */
 export function selectTiles(entries) {
   const candidates = []
   const stopped = []
@@ -26,6 +40,21 @@ export function selectTiles(entries) {
   candidates.sort((a, b) => Number(b.group === 'attention') - Number(a.group === 'attention') ||
     (b.row.lastActivityAt ?? 0) - (a.row.lastActivityAt ?? 0))
   return { tiles: candidates.slice(0, MAX_TILES), overflow: candidates.slice(MAX_TILES), stopped }
+}
+
+/** @param {GroupedRow[]} entries */
+export function boardLayout(entries) {
+  const { tileEntries, panels } = splitOverall(entries)
+  const { tiles, overflow, stopped } = selectTiles(tileEntries)
+  const activeRoots = new Set(entries.filter(({ row }) => row.isRoot && row.agents.some(isTiledAgent))
+    .map(({ row }) => row.key))
+  return { entries, tileEntries, panels, tiles, overflow,
+    stopped: stopped.filter(({ entry }) => !activeRoots.has(entry.row.key)) }
+}
+
+/** @param {ReturnType<typeof boardLayout>} layout @param {string | undefined} key */
+export function detailEntry(layout, key) {
+  return layout.entries.find(({ row }) => row.key === key)
 }
 
 export class TileCountError extends Error {
@@ -43,11 +72,26 @@ export function tileLayout(count) {
   return { columns, rows }
 }
 
+/** @param {Agent} a @param {Agent} b */
+function newestAgentFirst(a, b) {
+  return (b.updatedAt ?? -Infinity) - (a.updatedAt ?? -Infinity)
+}
+
 /** @param {Agent[]} agents */
 export function rootAgent(agents) {
   const roots = agents.filter(({ parentPaneKey }) => !parentPaneKey)
-  roots.sort((a, b) => (b.updatedAt ?? -Infinity) - (a.updatedAt ?? -Infinity))
+  roots.sort(newestAgentFirst)
   return { agent: roots[0] ?? null, others: Math.max(0, roots.length - 1) }
+}
+
+/** @param {Agent[]} agents */
+export function overallAgent(agents) {
+  return rootAgent(agents).agent ?? [...agents].sort(newestAgentFirst)[0] ?? null
+}
+
+/** @param {{row: Pick<TaskRow, 'agents'>} & Pick<GroupedRow, 'representative'>} entry */
+export function representativeAgent({ row, representative }) {
+  return representative ?? rootAgent(row.agents).agent
 }
 
 /** @param {GroupedRow} entry */
@@ -140,7 +184,7 @@ export function targetCandidates(row, terminalIds) {
 /** @param {GroupedRow} entry @param {ReadonlyMap<string, string>} terminalIds */
 export function defaultTarget(entry, terminalIds) {
   const { row } = entry
-  const { agent } = rootAgent(row.agents)
+  const agent = representativeAgent(entry)
   if (agent) return agentTarget(agent, terminalIds)
   return preferredTaktTarget(entry) ?? row.taktRuns.map(taktTarget).find((target) => target !== null) ?? null
 }
@@ -153,12 +197,12 @@ export function targetKey(target) {
 
 /** @param {GroupedRow[]} tiles @param {string | undefined} selectedKey
  * @param {string | undefined} chosenTarget @param {ReadonlyMap<string, string>} terminalIds
- * @param {{key: string, missing?: boolean}} [draftTarget] */
-export function resolveSelection(tiles, selectedKey, chosenTarget, terminalIds, draftTarget) {
+ * @param {{key: string, missing?: boolean}} [draftTarget] @param {GroupedRow[]} [panels] */
+export function resolveSelection(tiles, selectedKey, chosenTarget, terminalIds, draftTarget, panels = []) {
   const index = tiles.findIndex(({ row }) => row.key === selectedKey)
-  if (index === -1) return { key: undefined, targetKey: undefined, number: null, row: null, target: null,
+  const entry = index === -1 ? panels.find(({ row }) => row.key === selectedKey) : tiles[index]
+  if (!entry) return { key: undefined, targetKey: undefined, number: null, row: null, target: null,
     candidates: [], missingTargetKey: draftTarget?.key, targetError: draftTarget ? MISSING_RECIPIENT : null }
-  const entry = tiles[index]
   const { row } = entry
   const candidates = targetCandidates(row, terminalIds)
   // While a draft is being written, keep its recipient as long as it is still a candidate.
@@ -190,20 +234,22 @@ export function tileNumberForKey({ key, target }, count) {
   return /^[1-9]$/.test(key) && Number(key) <= count ? Number(key) : null
 }
 
-/** @typedef {{action: 'send'} | {action: 'tile', number: number} | {action: 'target', direction: -1 | 1}} Shortcut */
+/** @typedef {{action: 'send'} | {action: 'panel'} | {action: 'tile', number: number} | {action: 'target', direction: -1 | 1}} Shortcut */
 
 /** Keys that work everywhere on the board, the message field included.
  * Cmd+1..9 and Ctrl+1..9 belong to Orca and Alt+1..9 to window managers such as AeroSpace, so tiles are
  * chosen with Ctrl+Shift and the physical digit key, which Shift does not change.
  * @param {{key: string, code: string, altKey: boolean, ctrlKey: boolean, metaKey: boolean, shiftKey: boolean,
- *   isComposing?: boolean}} event @param {number} count @returns {Shortcut | null} */
-export function boardShortcut({ key, code, altKey, ctrlKey, metaKey, shiftKey, isComposing }, count) {
+ *   isComposing?: boolean}} event @param {number} count @param {number} [panelCount] @returns {Shortcut | null} */
+export function boardShortcut({ key, code, altKey, ctrlKey, metaKey, shiftKey, isComposing }, count, panelCount = 0) {
   if (isComposing) return null
   if (key === 'Enter' && (metaKey || ctrlKey) && !altKey && !shiftKey) return { action: 'send' }
-  const digit = /^Digit([1-9])$/.exec(code)
+  const digit = /^Digit([0-9])$/.exec(code)
   if (digit) {
     if (!ctrlKey || !shiftKey || altKey || metaKey) return null
-    return Number(digit[1]) <= count ? { action: 'tile', number: Number(digit[1]) } : null
+    const number = Number(digit[1])
+    if (number === 0) return panelCount > 0 ? { action: 'panel' } : null
+    return number <= count ? { action: 'tile', number } : null
   }
   if (!altKey || ctrlKey || metaKey || shiftKey) return null
   if (code === 'ArrowUp') return { action: 'target', direction: -1 }
