@@ -152,7 +152,6 @@ export type BoardSnapshot = {
   roots: Root[]
   pinned: GroupedRow[]
   groups: { group: Group; rows: GroupedRow[] }[]
-  defaultScope: BoardScope
   appearance: BoardAppearance
   quota: Quota | null
   updatedAt: number

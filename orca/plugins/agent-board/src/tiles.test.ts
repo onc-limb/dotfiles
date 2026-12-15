@@ -1,11 +1,11 @@
-// Grid layout and recipient selection for numbered agent tiles.
+// Keys and recipient selection for numbered agent tiles.
 // Pure functions over made-up rows (example-root, sample-app); no Orca and no files.
 import { assert, describe, test } from 'orca/testing'
 import { groupAndSort } from './model'
 import type { Agent, TaktRun, TaskRow } from './protocol'
 import {
   defaultTarget, numberTiles, resolveSelection, sendModes, targetCandidates, targetKey,
-  TileCountError, boardShortcut, cycleTarget, tileLayout, tileNumberForKey
+  boardShortcut, cycleTarget, tileNumberForKey
 } from './tiles.js'
 
 const HOUR = 60 * 60 * 1000
@@ -36,24 +36,6 @@ function row(name: string, lastActivityAt: number, overrides: Partial<TaskRow> =
 function numbered(rows: TaskRow[], previous = new Map<string, number>()) {
   return numberTiles(previous, groupAndSort(rows, NOW, 7).tiles)
 }
-
-describe('tileLayout', () => {
-  test('splits the board by tile count', () => {
-    const layouts = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((count) => {
-      const { columns, rows } = tileLayout(count)
-      return [count, columns, rows]
-    })
-    assert.deepEqual(layouts, [
-      [1, 1, 1], [2, 2, 1], [3, 2, 2], [4, 2, 2], [5, 3, 2], [6, 3, 2], [7, 3, 3], [8, 3, 3], [9, 3, 3]
-    ])
-  })
-
-  test('refuses a count outside one to nine with a typed error', () => {
-    for (const count of [0, 10, -1, 2.5]) {
-      assert.throws(() => tileLayout(count), (error: unknown) => error instanceof TileCountError)
-    }
-  })
-})
 
 describe('send targets', () => {
   const chat = agent('working', NOW - HOUR, {
@@ -162,9 +144,14 @@ describe('send targets', () => {
 const assigned = (count: number) => new Set(Array.from({ length: count }, (_, index) => index + 1))
 
 describe('tileNumberForKey', () => {
-  test('digits one to nine choose a tile outside text fields', () => {
+  test('digits one to seven choose a tile outside text fields', () => {
     assert.equal(tileNumberForKey({ key: '3', target: { tagName: 'DIV' } }, assigned(5)), 3)
-    assert.equal(tileNumberForKey({ key: '9', target: { tagName: 'BODY' } }, assigned(9)), 9)
+    assert.equal(tileNumberForKey({ key: '7', target: { tagName: 'BODY' } }, assigned(7)), 7)
+  })
+
+  test('eight and nine choose no tile, even when those numbers are taken', () => {
+    assert.equal(tileNumberForKey({ key: '8', target: { tagName: 'DIV' } }, assigned(9)), null)
+    assert.equal(tileNumberForKey({ key: '9', target: { tagName: 'BODY' } }, assigned(9)), null)
   })
 
   test('ignores digits typed into the message field or another control, zero, and numbers past the last tile', () => {
@@ -197,6 +184,28 @@ describe('boardShortcut', () => {
     assert.equal(boardShortcut({ ...keys, key: '@', code: 'Digit2', ctrlKey: true, shiftKey: true, altKey: true }, assigned(3)), null)
     assert.equal(boardShortcut({ ...keys, key: '@', code: 'Digit2', metaKey: true, shiftKey: true }, assigned(3)), null)
     assert.equal(boardShortcut({ ...keys, key: '2', code: 'Digit2' }, assigned(3)), null)
+  })
+
+  test('Ctrl+Shift+7 chooses tile 7, while Ctrl+Shift+8 and Ctrl+Shift+9 choose nothing', () => {
+    assert.deepEqual(boardShortcut({ ...keys, key: '&', code: 'Digit7', ctrlKey: true, shiftKey: true }, assigned(9)), { action: 'tile', number: 7 })
+    assert.equal(boardShortcut({ ...keys, key: '*', code: 'Digit8', ctrlKey: true, shiftKey: true }, assigned(9)), null)
+    assert.equal(boardShortcut({ ...keys, key: '(', code: 'Digit9', ctrlKey: true, shiftKey: true }, assigned(9)), null)
+  })
+
+  test('Ctrl+Shift+B opens or closes the task drawer by the physical B key, whatever character it types', () => {
+    for (const key of ['B', 'b', 'ı', 'x']) {
+      assert.deepEqual(boardShortcut({ ...keys, key, code: 'KeyB', ctrlKey: true, shiftKey: true }, assigned(3)), { action: 'drawer' }, key)
+    }
+    assert.deepEqual(boardShortcut({ ...keys, key: 'B', code: 'KeyB', ctrlKey: true, shiftKey: true }, new Set()), { action: 'drawer' })
+  })
+
+  test('the drawer key needs exactly Ctrl and Shift on KeyB and waits while text is being composed', () => {
+    assert.equal(boardShortcut({ ...keys, key: 'B', code: 'KeyX', ctrlKey: true, shiftKey: true }, assigned(3)), null)
+    assert.equal(boardShortcut({ ...keys, key: 'b', code: 'KeyB', ctrlKey: true }, assigned(3)), null)
+    assert.equal(boardShortcut({ ...keys, key: 'B', code: 'KeyB', shiftKey: true }, assigned(3)), null)
+    assert.equal(boardShortcut({ ...keys, key: 'B', code: 'KeyB', ctrlKey: true, shiftKey: true, altKey: true }, assigned(3)), null)
+    assert.equal(boardShortcut({ ...keys, key: 'B', code: 'KeyB', ctrlKey: true, shiftKey: true, metaKey: true }, assigned(3)), null)
+    assert.equal(boardShortcut({ ...keys, key: 'B', code: 'KeyB', ctrlKey: true, shiftKey: true, isComposing: true }, assigned(3)), null)
   })
 
   test('Alt and an up or down arrow move to the previous or next recipient', () => {

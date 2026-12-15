@@ -3,7 +3,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { rootForPath, buildTasks, groupAndSort, observeLedgerActivity, parseRootsSetting, type LedgerActivity } from './model'
 import { pathKey } from './paths.js'
 import type {
-  AdapterErrorEntry, Agent, BoardAppearance, BoardScope, BoardSnapshot, GitStatus, PullRequest, Quota, Root,
+  AdapterErrorEntry, Agent, BoardAppearance, BoardSnapshot, GitStatus, PullRequest, Quota, Root,
   SendInput, SendResult, SendTarget, Session, SnapshotScope, TaktLauncher, TaktProject, TaktRunAddress, TaskLedger, Workspace,
   WorkspaceRefresh, Worktree
 } from './protocol'
@@ -131,7 +131,6 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
     const errors = new Map<string, string>()
     const historyFailures = new Map<string, string>()
     let roots: Root[] = []
-    let defaultScope: BoardScope = 'all'
     let appearance: BoardAppearance = 'app'
     let cleanupDays = 7
     let worktrees: Worktree[] = []
@@ -171,7 +170,6 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
       recordError('settings', invalid.length ? `ルートの形式を確認してください（${invalid.map(({ line }) => line).join(', ')} 行目）` : undefined)
       const changed = JSON.stringify(roots) !== JSON.stringify(parsed)
       roots = parsed
-      defaultScope = settings.defaultScope === 'work' || settings.defaultScope === 'private' ? settings.defaultScope : 'all'
       appearance = settings.appearance === 'light' || settings.appearance === 'dark' ? settings.appearance : 'app'
       cleanupDays = typeof settings.cleanupDays === 'number' && Number.isInteger(settings.cleanupDays) &&
         settings.cleanupDays >= 0 ? settings.cleanupDays : 7
@@ -341,7 +339,7 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
       ledgerActivity = observeLedgerActivity(ledgerActivity, rows, ledgerPaths)
       const updatedAt = deps.now()
       lastSnapshot = {
-        ...groupAndSort(rows, updatedAt, cleanupDays), roots, defaultScope, appearance, quota, updatedAt,
+        ...groupAndSort(rows, updatedAt, cleanupDays), roots, appearance, quota, updatedAt,
         errors: [...errors].map(([source, message]): AdapterErrorEntry => ({ source, message }))
       }
       keepSnapshot(lastSnapshot)

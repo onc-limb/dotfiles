@@ -119,7 +119,7 @@ test('a restarted worker hands over the snapshot the previous one left, and leav
     settings: { roots: rootsSetting },
     results: { 'workspace.list': () => ({ workspaces: [], truncated: false }) }
   })
-  const stored = { tiles: [], roots: [], pinned: [], groups: [], defaultScope: 'all', appearance: 'app', quota: null, updatedAt: NOW - 600_000, errors: [] } as BoardSnapshot
+  const stored = { tiles: [], roots: [], pinned: [], groups: [], appearance: 'app', quota: null, updatedAt: NOW - 600_000, errors: [] } as BoardSnapshot
   const written: BoardSnapshot[] = []
   let reads = 0
   const worker = await mountBoard(host, {
@@ -242,7 +242,8 @@ test('keeps other sources, caches slow data, and updates the same worker through
   })
   try {
     const initial = await worker.request(SNAPSHOT, { scope: 'all' })
-    assert.equal(initial.defaultScope, 'work')
+    // A default scope left in the saved settings is no longer read into the snapshot.
+    assert.equal('defaultScope' in initial, false)
     assert.equal(initial.appearance, 'light')
     assert.equal(initial.pinned[0].row.path, ROOT)
     assert.equal(initial.quota?.windows['5h']?.pct, 73)

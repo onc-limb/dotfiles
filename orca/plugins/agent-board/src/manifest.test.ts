@@ -69,9 +69,9 @@ test('does not subscribe the worker to events (the editor listens instead)', () 
   assert.equal(manifest.contributes?.events, undefined)
 })
 
-test('declares the five settings: roots, cleanup days, board file, default scope and appearance', () => {
+test('declares the four settings: roots, cleanup days, board file and appearance, and no default scope', () => {
   const settings = manifest.contributes?.settings ?? []
-  assert.equal(settings.length, 5)
+  assert.deepEqual(settings.map(({ key }) => key).sort(), ['appearance', 'boardFile', 'cleanupDays', 'roots'])
   assert.ok(settings.some((setting) => setting.key === 'appearance' && setting.default === 'app' &&
     JSON.stringify(setting.enum) === JSON.stringify(['app', 'light', 'dark'])))
   assert.ok(settings.some((setting) => setting.key === 'boardFile' && setting.type === 'string' && setting.multiline === true && setting.default === ''))
@@ -82,10 +82,4 @@ test('declares the five settings: roots, cleanup days, board file, default scope
   const days = settings.filter((setting) => setting.type === 'integer')
   assert.equal(days.length, 1, 'one integer setting holds the cleanup days')
   assert.equal(days[0].default, 7)
-
-  const scope = settings.filter((setting) => setting.key === 'defaultScope' && Array.isArray(setting.enum))
-  assert.equal(scope.length, 1, 'one enum setting holds the default scope')
-  assert.equal(scope[0].enum?.length, 3)
-  assert.ok(scope[0].enum?.includes('work') && scope[0].enum?.includes('private'))
-  assert.ok(scope[0].enum?.includes(scope[0].default), 'the default scope is one of the choices')
 })
