@@ -374,11 +374,14 @@ describe('boardShortcut', () => {
     assert.equal(boardShortcut({ ...keys, key: 'Enter', code: 'Enter', metaKey: true, isComposing: true }, 3), null)
   })
 
-  test('Alt and a digit key choose a tile by the physical key, since Option changes the typed character on macOS', () => {
-    assert.deepEqual(boardShortcut({ ...keys, key: '™', code: 'Digit2', altKey: true }, 3), { action: 'tile', number: 2 })
-    assert.equal(boardShortcut({ ...keys, key: 'º', code: 'Digit0', altKey: true }, 3), null)
-    assert.equal(boardShortcut({ ...keys, key: 'ª', code: 'Digit9', altKey: true }, 3), null)
-    assert.equal(boardShortcut({ ...keys, key: '2', code: 'Digit2', altKey: true, metaKey: true }, 3), null)
+  test('Ctrl+Shift and a digit key choose a tile by the physical key, leaving Alt+digit to the window manager', () => {
+    assert.deepEqual(boardShortcut({ ...keys, key: '@', code: 'Digit2', ctrlKey: true, shiftKey: true }, 3), { action: 'tile', number: 2 })
+    assert.equal(boardShortcut({ ...keys, key: ')', code: 'Digit0', ctrlKey: true, shiftKey: true }, 3), null)
+    assert.equal(boardShortcut({ ...keys, key: '(', code: 'Digit9', ctrlKey: true, shiftKey: true }, 3), null)
+    assert.equal(boardShortcut({ ...keys, key: '™', code: 'Digit2', altKey: true }, 3), null)
+    assert.equal(boardShortcut({ ...keys, key: '2', code: 'Digit2', ctrlKey: true }, 3), null)
+    assert.equal(boardShortcut({ ...keys, key: '@', code: 'Digit2', ctrlKey: true, shiftKey: true, altKey: true }, 3), null)
+    assert.equal(boardShortcut({ ...keys, key: '@', code: 'Digit2', metaKey: true, shiftKey: true }, 3), null)
     assert.equal(boardShortcut({ ...keys, key: '2', code: 'Digit2' }, 3), null)
   })
 
