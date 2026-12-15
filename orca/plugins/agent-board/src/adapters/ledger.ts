@@ -1,7 +1,7 @@
 import { isAbsolute, join } from 'node:path'
 import type { TaskLedger } from '../protocol'
-import { parseJson, timestamp } from './exec'
-import { readDirectory, readOptional, statOptional } from './files'
+import { isIsoTimestamp, parseJson } from './exec'
+import { readJsonRecords, statOptional } from './files'
 
 class InvalidLedgerFieldsError extends Error {
   constructor() {
@@ -17,34 +17,24 @@ export function ledgerDirectory(home: string, env: NodeJS.ProcessEnv) {
 export function parseLedger(text: string): TaskLedger {
   const value = parseJson(text, 'task ledger')
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new InvalidLedgerFieldsError()
-  const { paneKey, terminalHandle, root, project, slug, name, worktreePath, branch, agent, createdAt } =
+  const { paneKey, terminalHandle, root, project, slug, name, worktreePath, branch, agent, createdAt, endedAt = null } =
     value as Record<string, unknown>
   if (typeof paneKey !== 'string' || !paneKey || typeof terminalHandle !== 'string' || !terminalHandle ||
       typeof root !== 'string' || !isAbsolute(root) || typeof project !== 'string' || !project ||
       typeof slug !== 'string' || !slug || typeof name !== 'string' ||
       typeof worktreePath !== 'string' || !isAbsolute(worktreePath) || (branch !== null && typeof branch !== 'string') ||
-      (agent !== 'claude' && agent !== 'codex') || typeof createdAt !== 'string' ||
-      !/^\d{4}-\d{2}-\d{2}T/.test(createdAt) || timestamp(createdAt) === null) {
+      (agent !== 'claude' && agent !== 'codex') || !isIsoTimestamp(createdAt) ||
+      (endedAt !== null && !isIsoTimestamp(endedAt))) {
     throw new InvalidLedgerFieldsError()
   }
-  return { paneKey, terminalHandle, root, project, slug, name, worktreePath, branch, agent, createdAt }
+  return { paneKey, terminalHandle, root, project, slug, name, worktreePath, branch, agent, createdAt, endedAt }
 }
 
 export async function listLedgers(
   home: string, env: NodeJS.ProcessEnv, onSkip: (file: string, error: unknown) => void
 ): Promise<TaskLedger[]> {
-  const directory = ledgerDirectory(home, env)
-  const entries = (await readDirectory(directory)).filter((entry) =>
-    entry.isFile() && !entry.name.startsWith('.') && entry.name.endsWith('.json'))
-  return (await Promise.all(entries.map(async ({ name }) => {
-    try {
-      const text = await readOptional(join(directory, name))
-      if (text === null) return null
-      const ledger = parseLedger(text)
-      return (await statOptional(ledger.worktreePath))?.isDirectory() ? ledger : null
-    } catch (error) {
-      onSkip(name, error)
-      return null
-    }
-  }))).filter((ledger) => ledger !== null)
+  return readJsonRecords(ledgerDirectory(home, env), async (text) => {
+    const ledger = parseLedger(text)
+    return (await statOptional(ledger.worktreePath))?.isDirectory() ? ledger : null
+  }, onSkip)
 }

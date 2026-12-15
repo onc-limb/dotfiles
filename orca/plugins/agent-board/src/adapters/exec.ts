@@ -132,3 +132,6 @@ export function timestamp(value: unknown): number | null {
   const time = typeof value === 'string' ? Date.parse(value) : value
   return typeof time === 'number' && Number.isFinite(time) ? time : null
 }
+export function isIsoTimestamp(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) && timestamp(value) !== null
+}

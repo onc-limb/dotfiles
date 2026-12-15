@@ -1,12 +1,11 @@
-/** @typedef {import('./protocol').BoardScope} BoardScope */
+/** @typedef {import('./protocol').Root} Root */
 
-/**
- * A board file may name the one scope it shows: `work` or `private` on its first line.
- * An empty file, or anything else, shows every task and keeps the scope buttons.
- * @param {string} text
- * @returns {'work' | 'private' | undefined}
- */
-export function parseBoardScope(text) {
-  const first = text.split(/\r?\n/, 1)[0]?.trim().toLowerCase()
-  return first === 'work' || first === 'private' ? first : undefined
+/** @param {string} text @param {Root[]} roots
+ * @returns {{scope: Root['kind'] | undefined, root: Root | null, unmatched: string | null}} */
+export function parseBoardScope(text, roots) {
+  const first = text.split(/\r?\n/, 1)[0].trim()
+  const name = first.toLowerCase()
+  if (name === 'work' || name === 'private') return { scope: name, root: null, unmatched: null }
+  const root = roots.find((root) => root.name.trim().toLowerCase() === name) ?? null
+  return { scope: root?.kind, root, unmatched: root ? null : first || null }
 }

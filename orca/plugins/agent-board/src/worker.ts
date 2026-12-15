@@ -1,9 +1,10 @@
 import { homedir } from 'node:os'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { pathKey, rootForPath, buildTasks, groupAndSort, observeLedgerActivity, parseRootsSetting, type LedgerActivity } from './model'
+import { rootForPath, buildTasks, groupAndSort, observeLedgerActivity, parseRootsSetting, type LedgerActivity } from './model'
+import { pathKey } from './paths.js'
 import type {
   AdapterErrorEntry, Agent, BoardAppearance, BoardScope, BoardSnapshot, GitStatus, PullRequest, Quota, Root,
-  SendInput, SendResult, SendTarget, Session, SnapshotScope, TaktProject, TaktRunAddress, TaskLedger, Workspace,
+  SendInput, SendResult, SendTarget, Session, SnapshotScope, TaktLauncher, TaktProject, TaktRunAddress, TaskLedger, Workspace,
   WorkspaceRefresh, Worktree
 } from './protocol'
 import {
@@ -14,6 +15,7 @@ import { listSessions, listWorkspaces } from './adapters/host'
 import { createTaskListCache, readStepLog, readTaktProject, tellRun } from './adapters/takt'
 import { listGoals } from './adapters/ols'
 import { listLedgers } from './adapters/ledger'
+import { listLaunchers } from './adapters/takt-launchers'
 import { listPullRequests } from './adapters/github'
 import { readGitHubRepository, readGitStatus } from './adapters/git'
 import { readQuota } from './adapters/quota'
@@ -24,7 +26,7 @@ import { GITHUB_SOURCE_TIMEOUT, SOURCE_TIMEOUT, withTimeout, AdapterTimeoutError
 const realDeps = {
   home: homedir, now: Date.now, sourceTimeoutMs: SOURCE_TIMEOUT, githubTimeoutMs: GITHUB_SOURCE_TIMEOUT,
   listWorktrees, listSessions, listWorkspaces, readTaktProject,
-  listGoals, listLedgers, listPullRequests, readGitHubRepository, readGitStatus, readQuota, readLastSnapshot,
+  listGoals, listLedgers, listLaunchers, listPullRequests, readGitHubRepository, readGitStatus, readQuota, readLastSnapshot,
   writeLastSnapshot
 }
 
@@ -90,6 +92,7 @@ function withKey(key: string, message: string) {
 
 const HISTORY_CONCURRENCY = 2
 const LEDGER_SOURCE = 'ledger'
+const LAUNCHER_SOURCE = 'takt launchers'
 
 async function settleInBatches<T, R>(items: T[], size: number, run: (item: T) => Promise<R>) {
   const results: PromiseSettledResult<R>[] = []
@@ -143,6 +146,7 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
     let unwritten: BoardSnapshot | null = null
     let goals: Awaited<ReturnType<Dependencies['listGoals']>> = []
     let ledgers: TaskLedger[] = []
+    let launchers: TaktLauncher[] = []
     let ledgerActivity = new Map<string, LedgerActivity>()
     let quota: Quota | null = null
     let prsByPath = new Map<string, PullRequest[]>()
@@ -286,7 +290,8 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
       const fast = scope !== 'slow'
       if (fast) {
         const skippedLedgers: string[] = []
-        const [, freshGoals, freshQuota, freshLedgers] = await Promise.all([
+        const skippedLaunchers: string[] = []
+        const [, freshGoals, freshQuota, freshLedgers, freshLaunchers] = await Promise.all([
           refreshOrca(target),
           target ? undefined : source('ols', async () => {
             const skipped: string[] = []
@@ -295,7 +300,8 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
             return found
           }),
           target ? undefined : source('quota', () => deps.readQuota(home)),
-          source(LEDGER_SOURCE, () => deps.listLedgers(home, process.env, (file) => skippedLedgers.push(file)))
+          source(LEDGER_SOURCE, () => deps.listLedgers(home, process.env, (file) => skippedLedgers.push(file))),
+          source(LAUNCHER_SOURCE, () => deps.listLaunchers(home, process.env, (file) => skippedLaunchers.push(file)))
         ])
         if (freshGoals !== undefined) goals = freshGoals
         if (freshQuota !== undefined) quota = freshQuota
@@ -303,6 +309,11 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
           ledgers = freshLedgers
           recordError(LEDGER_SOURCE, skippedLedgers.length
             ? `読めない台帳を省いた: ${skippedLedgers.sort().join(', ')}` : undefined)
+        }
+        if (freshLaunchers !== undefined) {
+          launchers = freshLaunchers
+          recordError(LAUNCHER_SOURCE, skippedLaunchers.length
+            ? `読めない起動元の記録を省いた: ${skippedLaunchers.sort().join(', ')}` : undefined)
         }
       }
       const local = localWorktrees(roots, worktrees)
@@ -324,12 +335,13 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
       prsByPath = prs
       initialized = true
       const rows = buildTasks({
-        roots, worktrees, workspaces, sessions, taktProjects, goals, ledgers, ledgerActivity, prsByPath, gitByPath
+        roots, worktrees, workspaces, sessions, taktProjects, goals, ledgers, ledgerActivity, prsByPath, gitByPath,
+        launchers: { records: launchers, now }
       })
       ledgerActivity = observeLedgerActivity(ledgerActivity, rows, ledgerPaths)
       const updatedAt = deps.now()
       lastSnapshot = {
-        ...groupAndSort(rows, updatedAt, cleanupDays), defaultScope, appearance, quota, updatedAt,
+        ...groupAndSort(rows, updatedAt, cleanupDays), roots, defaultScope, appearance, quota, updatedAt,
         errors: [...errors].map(([source, message]): AdapterErrorEntry => ({ source, message }))
       }
       keepSnapshot(lastSnapshot)
