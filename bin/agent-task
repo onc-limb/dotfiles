@@ -97,7 +97,8 @@ def create_worktree(project, worktree, slug, base):
         if base is None:
             origin = git(project, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
             base = origin.stdout.strip() if origin.returncode == 0 else "HEAD"
-        args = ["-b", slug, str(worktree), base]
+        # No upstream: the new branch must not track the base (a plain `git push` would refuse).
+        args = ["--no-track", "-b", slug, str(worktree), base]
     worktree.parent.mkdir(parents=True, exist_ok=True)
     git(project, "worktree", "add", *args).check_returncode()
 
@@ -150,7 +151,8 @@ def main():
     repo_id, _, root_path = workspace.partition("::")
     if not repo_id or not Path(root_path).is_absolute():
         raise InvalidWorkspaceError()
-    if not re.fullmatch("[a-z0-9-]+", args.slug):
+    # The slug becomes a branch name and a git argument, so it must not start with a hyphen.
+    if not re.fullmatch("[a-z0-9][a-z0-9-]*", args.slug):
         raise InvalidSlugError()
     if not args.project or args.project in (".", "..") or "/" in args.project:
         raise InvalidProjectError()

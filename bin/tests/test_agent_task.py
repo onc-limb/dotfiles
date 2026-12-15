@@ -226,9 +226,10 @@ class Refuse(AgentTaskCase):
 
     def test_refuses_slugs_outside_lowercase_digits_and_hyphens(self):
         self.make_clone()
-        for slug in ("Login_Fix", "login/fix", "login fix", "login.fix", ""):
+        for slug in ("Login_Fix", "login/fix", "login fix", "login.fix", "", "-bad", "--force"):
             with self.subTest(slug=slug):
-                self.assert_refused(self.run_task("example-project", slug), "slug")
+                # "--" lets a slug that looks like an option reach the check, as git would get it.
+                self.assert_refused(self.run_task("example-project", "--", slug), "slug")
 
     def test_accepts_lowercase_digits_and_hyphens_in_the_slug(self):
         self.make_clone()
@@ -269,9 +270,12 @@ class Worktree(AgentTaskCase):
         path = self.worktree_path()
         self.assertEqual(
             self.worktree_adds(),
-            [["-C", str(self.project), "worktree", "add", "-b", "login-fix", str(path), "origin/main"]],
+            [["-C", str(self.project), "worktree", "add", "--no-track", "-b", "login-fix", str(path), "origin/main"]],
         )
         self.assertEqual(git("branch", "--show-current", cwd=path), "login-fix")
+        upstream = subprocess.run(["git", "rev-parse", "--abbrev-ref", "@{upstream}"], cwd=path,
+                                  capture_output=True, text=True)
+        self.assertNotEqual(upstream.returncode, 0, "the new branch must not track origin/main")
 
     def test_falls_back_to_head_without_origin_head(self):
         self.make_local_repo()
@@ -279,7 +283,7 @@ class Worktree(AgentTaskCase):
         self.assert_launched(result)
         self.assertEqual(
             self.worktree_adds(),
-            [["-C", str(self.project), "worktree", "add", "-b", "login-fix", str(self.worktree_path()), "HEAD"]],
+            [["-C", str(self.project), "worktree", "add", "--no-track", "-b", "login-fix", str(self.worktree_path()), "HEAD"]],
         )
 
     def test_uses_the_base_option(self):
