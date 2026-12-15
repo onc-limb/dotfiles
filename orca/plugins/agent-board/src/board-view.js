@@ -142,7 +142,11 @@ export function connectBoard(orca, render, reportError, clock, onAgentStatus, on
   void Promise.resolve(orca.plugin.request(LAST_SNAPSHOT, {}, REQUEST_OPTIONS)).then((snapshot) => {
     if (closed || fresh || !snapshot) return
     feedsStarted = true
-    render(snapshot, false)
+    try {
+      render(snapshot, false)
+    } catch {
+      // A snapshot left by an older board may not draw; the fresh one follows and replaces it.
+    }
   }, () => {})
   void refresh('all')
 

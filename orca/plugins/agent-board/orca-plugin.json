@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "agent-board",
   "name": "Agent Board",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Monitor concurrent worktrees and send instructions to agents and TAKT runs.",
   "engines": { "orca": ">=1.4.259" },
   "execution": "trusted-worker",

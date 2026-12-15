@@ -1,6 +1,6 @@
 // Adapters with the command runner swapped for a stand-in: no real takt, gh or git runs here.
 import { assert, describe, test } from 'orca/testing'
-import { mkdir, rm, symlink } from 'node:fs/promises'
+import { mkdir, readdir, rm, stat, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AdapterTimeoutError, CommandFailedError, exec, JsonParseError, withTimeout } from './exec'
 import { createTaskListCache, listTaktTasks, readTaktProject, UnsafeTaktPathError } from './takt'
@@ -9,6 +9,7 @@ import { listGoals } from './ols'
 import { listPullRequests } from './github'
 import { readGitHubRepository, readGitStatus } from './git'
 import { readQuota } from './quota'
+import { readLastSnapshot, SNAPSHOT_FORMAT, writeLastSnapshot } from './snapshot-store'
 import { fakeExec, fixtureFiles } from './test-fixtures'
 
 const PROJECT = '/home/example/src/example-root/projects/sample-app'
@@ -383,4 +384,28 @@ test('stdoutToFile reports a non-zero exit and a timeout like the pipe mode', as
     (error: unknown) => error instanceof CommandFailedError && error.code === 3)
   await assert.rejects(exec(process.execPath, ['-e', 'setTimeout(() => {}, 10_000)'], { timeoutMs: 100, stdoutToFile: true }),
     (error: unknown) => error instanceof AdapterTimeoutError)
+})
+
+test('keeps the last snapshot in a file only its owner can read, and ignores a broken file or another format', async () => {
+  await fixtureFiles(async (base, write) => {
+    const path = join(base, 'state', 'agent-board', 'last-snapshot.json')
+    assert.equal(await readLastSnapshot(path), null)
+    const snapshot = {
+      pinned: [], groups: [], defaultScope: 'all' as const, appearance: 'app' as const, quota: null, updatedAt: 1, errors: []
+    }
+    await writeLastSnapshot(path, snapshot)
+    assert.deepEqual(await readLastSnapshot(path), snapshot)
+    assert.equal((await stat(path)).mode & 0o777, 0o600)
+    assert.deepEqual(await readdir(join(base, 'state', 'agent-board')), ['last-snapshot.json'])
+    await writeLastSnapshot(path, { ...snapshot, updatedAt: 2 })
+    assert.equal((await readLastSnapshot(path))?.updatedAt, 2)
+
+    const relative = 'state/agent-board/last-snapshot.json'
+    await write(relative, '{"format": 1, "snapshot": ')
+    assert.equal(await readLastSnapshot(path), null)
+    await write(relative, { format: SNAPSHOT_FORMAT + 1, snapshot })
+    assert.equal(await readLastSnapshot(path), null)
+    await write(relative, { format: SNAPSHOT_FORMAT, snapshot: { ...snapshot, groups: 'none' } })
+    assert.equal(await readLastSnapshot(path), null)
+  })
 })
