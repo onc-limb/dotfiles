@@ -1,6 +1,6 @@
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { createActivate } from './worker'
-import { REFRESH_WORKSPACE, SNAPSHOT } from './requests.js'
+import { LAST_SNAPSHOT, REFRESH_WORKSPACE, SNAPSHOT } from './requests.js'
 import { listSessions, listWorkspaces } from './adapters/host'
 import { listWorktrees } from './adapters/orca'
 import { SOURCE_TIMEOUT } from './adapters/exec'
@@ -90,6 +90,23 @@ test('shows an unsafe TAKT project error and keeps runs from other projects', as
     const recovered = await worker.request(SNAPSHOT, { scope: 'all' })
     assert.deepEqual(recovered.errors, [])
     assert.deepEqual(rows(recovered)[0].row.taktRuns.map(({ name }) => name), ['ols-g001-e1'])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('keeps the last snapshot for a board that opens, and has none before the first refresh', async () => {
+  const host = mockHost({
+    settings: { roots: rootsSetting },
+    results: { 'workspace.list': () => ({ workspaces: [], truncated: false }) }
+  })
+  const worker = await mountBoard(host, { listWorktrees: async () => [worktree(MAIN, 'working')] })
+  try {
+    assert.equal(await worker.request(LAST_SNAPSHOT, {}), null)
+    const first = await worker.request(SNAPSHOT, { scope: 'all' })
+    assert.deepEqual(await worker.request(LAST_SNAPSHOT, {}), first)
+    const second = await worker.request(SNAPSHOT, { scope: 'fast' })
+    assert.deepEqual(await worker.request(LAST_SNAPSHOT, {}), second)
   } finally {
     await worker.deactivate()
   }

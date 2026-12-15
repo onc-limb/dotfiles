@@ -3,7 +3,7 @@ import { assert, describe, test } from 'orca/testing'
 import { mkdir, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AdapterTimeoutError, CommandFailedError, exec, JsonParseError, withTimeout } from './exec'
-import { listTaktTasks, readTaktProject, UnsafeTaktPathError } from './takt'
+import { createTaskListCache, listTaktTasks, readTaktProject, UnsafeTaktPathError } from './takt'
 import { listWorktrees } from './orca'
 import { listGoals } from './ols'
 import { listPullRequests } from './github'
@@ -141,6 +141,26 @@ test('reads exact TAKT run slugs in the clone and prefers instructions in the pr
     assert.equal(pending?.progress, undefined)
     assert.deepEqual(pending?.instructions, { pending: 0, delivered: 0, unconsumed: 0 })
     assert.equal(await readTaktProject(clone, now, exec), null)
+    assert.equal(calls.length, 4)
+  })
+})
+
+test('reuses the takt list answer while tasks.yaml is unchanged, for at most a minute', async () => {
+  await fixtureFiles(async (base, write) => {
+    const project = join(base, 'sample-app')
+    await write('sample-app/.takt/tasks.yaml', 'tasks: []')
+    const answer = (name: string) => JSON.stringify({ tasks: [{ name, kind: 'running' }] })
+    const { exec, calls } = fakeExec([answer('first'), answer('second'), answer('third'), answer('fourth')])
+    const cache = createTaskListCache()
+    const names = async (now: number) => (await readTaktProject(project, now, exec, cache))?.tasks.map(({ name }) => name)
+    assert.deepEqual(await names(0), ['first'])
+    assert.deepEqual(await names(59_999), ['first'])
+    assert.equal(calls.length, 1)
+    assert.deepEqual(await names(60_000), ['second'])
+    assert.equal(calls.length, 2)
+    await write('sample-app/.takt/tasks.yaml', 'tasks: [] # a task changed')
+    assert.deepEqual(await names(60_001), ['third'])
+    assert.deepEqual(await readTaktProject(project, 60_002, exec).then((value) => value?.tasks[0].name), 'fourth')
     assert.equal(calls.length, 4)
   })
 })
