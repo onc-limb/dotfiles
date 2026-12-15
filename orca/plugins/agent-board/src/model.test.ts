@@ -4,12 +4,12 @@ import { assert, describe, test } from 'orca/testing'
 import type { Agent, PullRequest, TaskLedger, TaskRow, Worktree } from './protocol'
 import {
   buildTasks,
-  classifyRow,
   groupAndSort,
   isCleanupCandidate,
   observeLedgerActivity,
   parseRootsSetting
 } from './model'
+import { classifyRow } from './row-state.js'
 
 const HOME = '/home/example'
 const HOUR = 60 * 60 * 1000
@@ -31,6 +31,8 @@ function makeRow(overrides: Partial<TaskRow> = {}): TaskRow {
     branch: 'feature/t1',
     workspaceStatus: null,
     agents: [],
+    children: [],
+    tileRoot: null,
     sessions: [],
     taktRuns: [],
     goals: [],
@@ -444,8 +446,8 @@ describe('buildTasks with task ledgers', () => {
     return {
       paneKey, terminalHandle: `term_${paneKey}`, root: ROOT, project: 'example-project', slug: 'login-fix',
       name: 'Login fix', worktreePath: LOGIN, branch: 'login-fix', agent: 'claude',
-      createdAt: new Date(NOW - 2 * HOUR).toISOString(), ...overrides
-    } as TaskLedger
+      createdAt: new Date(NOW - 2 * HOUR).toISOString(), endedAt: null, ...overrides
+    }
   }
   function build(worktrees: Worktree[], ledgers: TaskLedger[], extra: Partial<Parameters<typeof buildTasks>[0]> = {}) {
     return buildTasks({ roots, worktrees, workspaces: [], sessions: [], taktProjects: [], goals: [], ledgers, ...extra })
@@ -453,19 +455,20 @@ describe('buildTasks with task ledgers', () => {
   const panes = (row: TaskRow | undefined) => row?.agents.map(({ paneKey }) => paneKey).sort()
   const rowAt = (rows: TaskRow[], path: string) => rows.filter((row) => row.path === path)
 
-  test('moves the agent whose pane is in the ledger from the root row to the task row', () => {
+  test('ties only the matching root agent to the ledger worktree', () => {
     const tree = rootTree([terminal('tab-1:leaf-1'), terminal('tab-1:leaf-9')])
     const rows = build([tree], [ledger('tab-1:leaf-1')])
     const [task] = rowAt(rows, LOGIN)
     assert.ok(task, 'the ledger makes a row at its worktree path')
-    assert.equal(task.key, LOGIN)
+    assert.equal(task.key, 'tab-1:leaf-1')
     assert.equal(task.name, 'Login fix')
     assert.equal(task.kind, 'private')
     assert.equal(task.isRoot, false)
     assert.equal(task.isMainWorktree, false)
     assert.equal(task.branch, 'login-fix')
     assert.deepEqual(panes(task), ['tab-1:leaf-1'])
-    assert.deepEqual(panes(rowAt(rows, ROOT)[0]), ['tab-1:leaf-9'])
+    assert.deepEqual(panes(rows.find(({ key }) => key === 'tab-1:leaf-9')), ['tab-1:leaf-9'])
+    assert.deepEqual(panes(rows.find(({ isRoot }) => isRoot)), [])
     // The list Orca returned is left as it was.
     assert.deepEqual(tree.agents.map(({ paneKey }) => paneKey), ['tab-1:leaf-1', 'tab-1:leaf-9'])
   })
@@ -481,7 +484,7 @@ describe('buildTasks with task ledgers', () => {
     assert.equal(rowAt(rows, path)[0]?.kind, 'work')
   })
 
-  test('ledgers for the same worktree and the Orca worktree at that path make one row with every agent', () => {
+  test('two tied agents have separate tiles while the Orca worktree keeps its own agent', () => {
     const orcaTree: Worktree = {
       repo: 'example-project', kind: 'git', displayName: 'login-fix', path: LOGIN, branch: 'login-fix',
       lastActivityAt: NOW - 3 * HOUR, agents: [terminal('tab-3:leaf-5')]
@@ -491,11 +494,15 @@ describe('buildTasks with task ledgers', () => {
       ledger('tab-1:leaf-2', { name: 'New name', createdAt: new Date(NOW - HOUR).toISOString() })
     ])
     const matches = rowAt(rows, LOGIN)
-    assert.equal(matches.length, 1)
-    assert.deepEqual(panes(matches[0]), ['tab-1:leaf-1', 'tab-1:leaf-2', 'tab-3:leaf-5'])
-    assert.equal(matches[0].name, 'New name')
-    assert.equal(matches[0].branch, 'login-fix')
-    assert.deepEqual(panes(rowAt(rows, ROOT)[0]), ['tab-1:leaf-9'])
+    assert.equal(matches.length, 3)
+    const bandRow = matches.find(({ tileRoot }) => tileRoot === null)
+    assert.deepEqual(panes(bandRow), ['tab-3:leaf-5'])
+    assert.equal(bandRow?.name, 'New name')
+    assert.equal(bandRow?.branch, 'login-fix')
+    assert.deepEqual(matches.filter(({ tileRoot }) => tileRoot !== null).map(({ key, branch }) => [key, branch]),
+      [['tab-1:leaf-1', 'login-fix'], ['tab-1:leaf-2', 'login-fix']])
+    assert.deepEqual(panes(rows.find(({ key }) => key === 'tab-1:leaf-9')), ['tab-1:leaf-9'])
+    assert.deepEqual(panes(rows.find(({ isRoot }) => isRoot)), [])
   })
 
   test('a merged ledger row uses Orca’s branch for its open PR and cleanup eligibility', () => {
@@ -532,13 +539,13 @@ describe('buildTasks with task ledgers', () => {
     assert.equal(detached.row.pr, null)
   })
 
-  test('a ledger whose agent has ended still makes a row with its name and leaves the root agents alone', () => {
+  test('a ledger whose pane is absent names a band row while both other agents get their own tiles', () => {
     const rows = build([rootTree([terminal('tab-1:leaf-1'), terminal('tab-1:leaf-9')])], [ledger('tab-9:leaf-9')])
     const [task] = rowAt(rows, LOGIN)
     assert.ok(task)
     assert.equal(task.name, 'Login fix')
     assert.deepEqual(task.agents, [])
-    assert.deepEqual(panes(rowAt(rows, ROOT)[0]), ['tab-1:leaf-1', 'tab-1:leaf-9'])
+    assert.deepEqual(rows.filter(({ tileRoot }) => tileRoot === ROOT).map(({ key }) => key), ['tab-1:leaf-1', 'tab-1:leaf-9'])
   })
 
   test('ledger activity keeps the latest agent timestamps and drops removed ledger paths', () => {
@@ -562,9 +569,10 @@ describe('buildTasks with task ledgers', () => {
 
   test('a ledger at the root path itself is not a task and does not rename the root row', () => {
     const rows = build([rootTree([terminal('tab-1:leaf-1')])], [ledger('tab-1:leaf-1', { worktreePath: ROOT, name: 'Not a task' })])
-    assert.equal(rows.filter((row) => row.path === ROOT).length, 1)
-    assert.equal(rowAt(rows, ROOT)[0].name, 'example')
-    assert.equal(rowAt(rows, ROOT)[0].isRoot, true)
+    const [root, tile] = rowAt(rows, ROOT)
+    assert.equal(root.name, 'example')
+    assert.equal(root.isRoot, true)
+    assert.equal(tile.name, 'エージェント')
   })
 
   test('the task row gets the PR and git state read for its path', () => {
@@ -619,6 +627,6 @@ describe('buildTasks with task ledgers', () => {
     const tree = rootTree([terminal('tab-1:leaf-1')])
     const input = { roots, worktrees: [tree], workspaces: [], sessions: [], taktProjects: [], goals: [] }
     assert.deepEqual(buildTasks({ ...input, ledgers: [] }), buildTasks(input))
-    assert.deepEqual(panes(buildTasks(input)[0]), ['tab-1:leaf-1'])
+    assert.deepEqual(panes(buildTasks(input).find(({ tileRoot }) => tileRoot === ROOT)), ['tab-1:leaf-1'])
   })
 })

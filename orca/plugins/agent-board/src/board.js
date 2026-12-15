@@ -1,13 +1,17 @@
-import { canOpenTaskDetail, connectBoard, focusTarget, moveSelection, visibleRows } from './board-view.js'
+import {
+  canOpenTaskDetail, connectBoard, focusTarget, moveSelection, rememberTileHeadingScroll, restoreTileHeadingScroll,
+  visibleRows, visibleTiles
+} from './board-view.js'
 import { parseBoardScope } from './board-scope.js'
 import { createTileFeeds } from './feeds.js'
 import { CONVERSATION, SEND, TAKT_STEPS } from './requests.js'
 import { createSender } from './sender.js'
 import {
-  bandRows, bandSummary, boardLayout, boardShortcut, concurrentCount, cycleTarget, detailEntry as findDetailEntry,
-  resolveSelection, rootAgent, sendAddress, sendModes, targetKey, tileLayout, tileNumberForKey, tileOverview
+  boardShortcut, cycleTarget, numberTiles, placeChildren, resolveSelection, sendAddress, sendModes, targetKey, tileLayout, tileNumberForKey
 } from './tiles.js'
-import { AGENT_LABELS, boardTime, element as createElement, overallTitle, renderHistory, selectedTargetLabel, targetLabels } from './tile-view.js'
+import { AGENT_LABELS, RUN_LABELS, boardTime, childAgentLine, duration, element as createElement,
+  gitLabel, linkedRunLine, prLabel, renderHistory, selectedTargetLabel, targetLabels } from './tile-view.js'
+import { runGroup } from './run-state.js'
 
 /** @typedef {import('./protocol').BoardScope} BoardScope */
 /** @typedef {import('./protocol').BoardSnapshot} BoardSnapshot */
@@ -16,8 +20,6 @@ import { AGENT_LABELS, boardTime, element as createElement, overallTitle, render
 /** @typedef {import('./protocol').TaktRun} TaktRun */
 
 const GROUP_LABELS = { attention: '要対応', active: '進行中', recent: '最近終わった（24 時間）', idle: '止まっている' }
-/** @type {Record<string, string>} */
-const RUN_LABELS = { running: '実行中', pending: '待ち', completed: '完了', failed: '失敗', exceeded: '上限', pr_failed: 'PR 作成失敗', aborted: '中断' }
 const STEP_MARKS = { done: '✓ 済', current: '▶ いま', pending: '□ まだ' }
 
 /** @template {keyof HTMLElementTagNameMap} T @param {T} tag @param {string} [text] @param {string} [className] */
@@ -33,9 +35,8 @@ function required(id) {
 }
 
 const board = required('board')
-const overall = required('overall')
 const tiles = required('tiles')
-const band = /** @type {HTMLDetailsElement} */ (required('band'))
+const band = required('band')
 const cleanup = /** @type {HTMLInputElement} */ (required('cleanup-only'))
 const tasks = required('tasks')
 const detail = required('detail')
@@ -65,10 +66,20 @@ const sendResult = required('send-result')
 
 /** @type {BoardSnapshot | undefined} */
 let snapshot
+/** @type {Map<string, number>} */
+let headingScroll = new Map()
 /** @type {BoardScope | undefined} */
 let scope
-/** @type {'work' | 'private' | undefined} The one scope the board file names, if any. */
-let fixedScope
+/** @type {string | undefined} */
+let documentText
+/** @type {string | null} */
+let unmatchedBoard = null
+/** @type {Map<string, number>} */
+let numbers = new Map()
+/** @type {Map<number, string>} */
+let keysByNumber = new Map()
+/** @type {ReadonlySet<number>} */
+const noTileNumbers = new Set()
 /** @type {string | undefined} */
 let detailKey
 /** @type {string | undefined} */
@@ -76,10 +87,8 @@ let modeTarget
 /** @type {Map<string, string>} */
 const terminalIds = new Map()
 let selection = resolveSelection([], undefined, undefined, terminalIds)
-/** @type {GroupedRow[]} */
+/** @type {import('./tiles.js').NumberedTile[]} */
 let tiled = []
-/** @type {GroupedRow[]} */
-let panels = []
 /** @type {string[]} */
 let bandKeys = []
 /** @type {Set<string>} */
@@ -96,27 +105,10 @@ const feeds = createTileFeeds({
   steps: (address) => orca.plugin.request(TAKT_STEPS, address)
 }, (key, older) => historyViews.get(key)?.update(older))
 
-/** @param {import('./protocol').PullRequest | null} pr @param {string | null} [url] */
-function prLabel(pr, url) {
-  if (!pr) return url ? 'PR 状態不明' : 'PR —'
-  return ['PR', pr.draft && pr.state === 'open' ? 'draft' : pr.state,
-    pr.checks === 'failure' ? 'CI 失敗' : pr.checks === 'pending' ? 'CI 実行中' : '',
-    pr.changesRequested ? '変更要求' : ''].filter(Boolean).join(' ')
-}
-
 /** @param {import('./protocol').Agent} agent */
 function agentLabel(agent) {
   const message = agent.message?.trim().split('\n').filter((line) => line.trim()).join(' ')
   return `${agent.agent ?? '種類不明'} ${AGENT_LABELS[agent.state]}${message || agent.title ? `「${message || agent.title}」` : ''}`
-}
-
-/** @param {number} milliseconds */
-function duration(milliseconds) {
-  const minutes = Math.floor(milliseconds / 60_000)
-  if (minutes < 1) return `${Math.floor(milliseconds / 1000)} 秒`
-  if (minutes < 60) return `${minutes} 分`
-  const hours = Math.floor(minutes / 60)
-  return hours < 24 ? `${hours} 時間 ${minutes % 60} 分` : `${Math.floor(hours / 24)} 日 ${hours % 24} 時間`
 }
 
 /** @param {string} key @param {string} label */
@@ -178,13 +170,14 @@ function renderDetail(entry) {
     if (node.open) expanded.add(node.dataset.key)
     else expanded.delete(node.dataset.key)
   }
-  const number = tiled.findIndex((entry) => entry.row.key === row.key) + 1
+  const number = numbers.get(row.key)
   detailTitle.textContent = `${number ? `${number} ` : ''}${rowTitle(row)} · ${taskStatus(entry)}`
   detailTitle.classList.toggle('attention', group === 'attention')
   detailContent.replaceChildren(element('h3', 'エージェント'))
-  if (row.agents.length) {
+  if (row.agents.length || row.children.length) {
     const list = element('ul')
     for (const agent of row.agents) list.append(element('li', agentLabel(agent)))
+    for (const child of row.children) list.append(element('li', childAgentLine(child)))
     detailContent.append(list)
   } else {
     detailContent.append(element('p', '動いているエージェントなし', 'empty'))
@@ -342,44 +335,28 @@ function selectableCard(row, title, className) {
   return { card, heading }
 }
 
-/** @param {GroupedRow} entry */
-function renderOverall(entry) {
-  const { row, representative } = entry
-  const { card, heading } = selectableCard(row, overallTitle(row.name), 'overall-panel')
-  const { others } = rootAgent(row.agents)
-  if (representative) heading.append(element('div', agentLabel(representative) + (others ? ` · 他 ${others}` : ''), 'tile-meta'))
-  card.append(historyNode(row.key))
-  return card
-}
-
-/** @param {GroupedRow} entry @param {number} index */
-function renderTile(entry, index) {
-  const { row, group } = entry
-  const { card: tile, heading } = selectableCard(row, `${index + 1} ${rowTitle(row)}`, 'tile')
-  const { agent, others } = rootAgent(row.agents)
-  const overview = tileOverview(entry)
-  const run = overview?.run
+/** @param {import('./tiles.js').NumberedTile} entry @param {number} now */
+function renderTile(entry, now) {
+  const { row, group, number } = entry
+  const { card: tile, heading } = selectableCard(row, `${number} ${rowTitle(row)}`, 'tile')
   const meta = element('div', undefined, 'tile-meta')
-  meta.append(element('span', `${group === 'attention' ? '⚠ ' : '▶ '}${taskStatus(entry)}`, group === 'attention' ? 'attention' : undefined),
-    element('span', prLabel(row.pr ?? run?.pr ?? null, run?.prUrl)))
+  meta.append(
+    element('span', `${group === 'attention' ? '⚠ ' : group === 'active' ? '▶ ' : ''}${AGENT_LABELS[row.agents[0].state]}`,
+      group === 'attention' ? 'attention' : undefined),
+    element('span', row.path === row.tileRoot ? prLabel(row.pr) : `${prLabel(row.pr)} · ${gitLabel(row.git)}`)
+  )
   heading.append(meta)
-  if (overview) {
-    const { goal, otherGoals, run: { progress } } = overview
-    const title = [goal ? `ols ${goal.gid} ${goal.title}` : '', `TAKT ${RUN_LABELS[overview.run.kind] ?? overview.run.kind}`,
-      progress ? `${progress.iteration} 周目 · ${duration(progress.elapsedMs)}` : '',
-      otherGoals ? `ほか ${otherGoals} 件` : ''].filter(Boolean)
-    heading.append(element('div', title.join(' · '), 'tile-overview'))
-    if (progress?.mainline.length) {
-      const steps = element('div', undefined, 'steps compact-steps')
-      for (const { step, mark } of progress.mainline) {
-        const marker = element('span', `${STEP_MARKS[mark]} ${step}`)
-        marker.dataset.mark = mark
-        steps.append(marker)
-      }
-      heading.append(steps)
-    }
+  for (const child of row.children) {
+    const needsAnswer = child.state === 'waiting' || child.state === 'permission'
+    heading.append(element('div', `${needsAnswer ? '⚠ ' : ''}${childAgentLine(child)}`, needsAnswer ? 'tile-line attention' : 'tile-line'))
   }
-  if (agent && others) heading.append(element('small', `${agent.agent ?? '種類不明'} 他 ${others}`, 'empty'))
+  for (const run of row.taktRuns) {
+    const needsAttention = runGroup(run) === 'attention'
+    const line = linkedRunLine(run, row.goals, now)
+    const node = element('div', needsAttention ? `⚠ ${line}` : line, 'tile-line')
+    node.classList.toggle('attention', needsAttention)
+    heading.append(node)
+  }
   if (detailKey !== row.key) tile.append(historyNode(row.key))
   tile.addEventListener('dblclick', () => openDetail(row.key))
   return tile
@@ -435,7 +412,7 @@ function renderSendState() {
 
 /** @param {string | undefined} key @param {string} [target] @param {ReturnType<typeof draftTarget>} [draft] */
 function resolveRecipient(key, target, draft) {
-  return resolveSelection(tiled, key, target, terminalIds, draft, panels)
+  return resolveSelection(tiled, key, target, terminalIds, draft)
 }
 
 /** @param {string} key */
@@ -477,20 +454,24 @@ function closeDetail() {
 function renderErrors() {
   const requestError = connection.currentError()
   const items = (snapshot?.errors ?? []).map(({ source, message }) => element('li', `${source}: ${message}`))
+  if (unmatchedBoard) items.push(element('li', `ボードのファイルの 1 行目『${unmatchedBoard}』に当たるルートがありません`))
   if (requestError !== undefined) items.push(element('li', requestError instanceof Error ? requestError.message : String(requestError)))
   errors.replaceChildren(...items)
   errors.hidden = items.length === 0
 }
 
-/** @param {ReturnType<typeof visibleRows>} visible @param {ReturnType<typeof boardLayout>} layout */
-function renderBand(visible, layout) {
-  const { stopped, cleanup: cleanupCount, overflow } = bandSummary(layout)
-  required('band-title').textContent = `止まっている ${stopped}（片付けの候補 ${cleanupCount}）・タイルに入らなかった ${overflow}`
+/** @param {ReturnType<typeof visibleRows>} visible @param {GroupedRow[]} overflow
+ * @param {GroupedRow[]} allBandRows */
+function renderBand({ pinned, groups }, overflow, allBandRows) {
+  const cleanupCount = allBandRows.filter(({ cleanupCandidate }) => cleanupCandidate).length
+  const needsAttention = allBandRows.concat(overflow).filter(({ group }) => group === 'attention').length
+  required('band-title').textContent =
+    `帯 ${allBandRows.length + overflow.length}（要対応 ${needsAttention}・片付けの候補 ${cleanupCount}）・タイルに入らなかった ${overflow.length}`
   band.hidden = false
-  const { pinned, groups } = bandRows(visible, layout)
-  bandKeys = [...pinned, ...groups.flatMap(({ rows }) => rows)].map(({ row }) => row.key)
+  const visibleOverflow = overflow.filter(({ group }) => group !== 'idle' || !cleanup.checked)
+  bandKeys = [...visibleOverflow, ...pinned, ...groups.flatMap(({ rows }) => rows)].map(({ row }) => row.key)
   taskButtons.clear()
-  tasks.replaceChildren(...pinned.map(renderTask))
+  tasks.replaceChildren(...visibleOverflow.map(renderTask), ...pinned.map(renderTask))
   for (const { group, rows } of groups) {
     if (!rows.length) continue
     const section = element('section', undefined, 'group')
@@ -504,13 +485,23 @@ function renderBand(visible, layout) {
 function render(refreshFeeds = false) {
   if (!snapshot) return
   document.documentElement.dataset.appearance = snapshot.appearance ?? 'app'
-  const filter = fixedScope ?? scope ?? snapshot.defaultScope
-  const visible = visibleRows(snapshot, filter, false)
-  const layout = boardLayout([...visible.pinned, ...visible.groups.flatMap(({ rows }) => rows)])
+  const spec = parseBoardScope(documentText ?? '', snapshot.roots)
+  unmatchedBoard = spec.unmatched
+  scopeSwitch.hidden = spec.scope !== undefined
+  boardScopeLabel.hidden = spec.scope === undefined
+  boardScopeLabel.textContent = spec.scope ? `${spec.root?.name ?? spec.scope} のボード` : ''
+  const filter = spec.scope ?? scope ?? (documentText === undefined ? snapshot.defaultScope : 'all')
+  const layout = numberTiles(numbers, visibleTiles(snapshot.tiles, filter, spec.root))
+  const projected = placeChildren(snapshot, new Set(layout.numbers.keys()))
+  const visible = visibleRows(projected, filter, false)
+  const bandEntries = [...visible.pinned, ...visible.groups.flatMap(({ rows }) => rows)]
+  const overflowKeys = new Set(layout.overflow.map(({ row }) => row.key))
+  const overflow = projected.tiles.filter(({ row }) => overflowKeys.has(row.key))
+  numbers = layout.numbers
   tiled = layout.tiles
-  panels = layout.panels
+  keysByNumber = new Map(tiled.map(({ number, row }) => [number, row.key]))
   selection = resolveRecipient(selection.key, selection.targetKey, draftTarget())
-  const detailEntry = findDetailEntry(layout, detailKey)
+  const detailEntry = [...tiled, ...overflow, ...bandEntries].find(({ row }) => row.key === detailKey)
   const row = detailEntry?.row
   detailKey = row?.key
   const active = document.activeElement
@@ -518,7 +509,7 @@ function render(refreshFeeds = false) {
   const bandFocused = tasks.contains(active)
   const focusedHistory = [...historyViews].find(([, view]) => view.node.contains(active))
   const historyControl = focusedHistory?.[1].focusedControl(active)
-  parallel.textContent = `並行 ${concurrentCount(layout)}`
+  parallel.textContent = `並行 ${tiled.length + overflow.length}`
   attention.textContent = `要対応 ${visible.attention}`
   attention.classList.toggle('attention', visible.attention > 0)
   const windows = snapshot.quota?.windows
@@ -528,7 +519,8 @@ function render(refreshFeeds = false) {
   for (const button of scopeButtons) button.setAttribute('aria-pressed', String(button.getAttribute('data-scope') === filter))
   renderErrors()
 
-  const historyEntries = [...tiled, ...panels]
+  /** @type {GroupedRow[]} */
+  const historyEntries = [...tiled]
   if (detailEntry && !tiled.some(({ row }) => row.key === detailEntry.row.key)) historyEntries.push(detailEntry)
   const previous = new Map(historyEntries.map(({ row: { key } }) => [key, feeds.get(key)]))
   feeds.sync(historyEntries, refreshFeeds)
@@ -540,20 +532,24 @@ function render(refreshFeeds = false) {
       existing.add(key)
     }
   }
+  if (!board.hidden) headingScroll = rememberTileHeadingScroll(tiles)
+  for (const key of headingScroll.keys()) {
+    if (!numbers.has(key)) headingScroll.delete(key)
+  }
   board.hidden = !!row
   detail.hidden = !row
   selectionButtons.clear()
-  overall.replaceChildren(...panels.map(renderOverall))
-  overall.hidden = panels.length === 0
   tiles.setAttribute('aria-busy', 'false')
   if (tiled.length) {
     const { columns, rows: rowCount } = tileLayout(tiled.length)
     tiles.style.setProperty('--tile-columns', String(columns))
     tiles.style.setProperty('--tile-rows', String(rowCount))
-    tiles.replaceChildren(...tiled.map(renderTile))
+    const now = snapshot.updatedAt
+    tiles.replaceChildren(...tiled.map((entry) => renderTile(entry, now)))
+    if (!board.hidden) restoreTileHeadingScroll(tiles, headingScroll)
   } else tiles.replaceChildren(element('p', '並行しているタスクはありません', 'empty'))
-  const bandVisible = cleanup.checked ? visibleRows(snapshot, filter, true) : visible
-  renderBand(bandVisible, layout)
+  const bandVisible = cleanup.checked ? visibleRows(projected, filter, true) : visible
+  renderBand(bandVisible, overflow, bandEntries)
   if (detailEntry) {
     renderDetail(detailEntry)
     detailHistory.replaceChildren(historyNode(detailEntry.row.key))
@@ -585,10 +581,8 @@ const connection = connectBoard(orca, (value, refreshFeeds) => {
   else terminalIds.delete(paneKey)
   feeds.refreshAgent(paneKey)
 }, (text) => {
-  fixedScope = parseBoardScope(text)
-  scopeSwitch.hidden = fixedScope !== undefined
-  boardScopeLabel.hidden = fixedScope === undefined
-  boardScopeLabel.textContent = fixedScope ? `${fixedScope} のボード` : ''
+  if (documentText !== text) scope = undefined
+  documentText = text
   render()
 })
 
@@ -640,13 +634,14 @@ tasks.addEventListener('keydown', (event) => {
 // Keep the message field focused when a shortcut changes the recipient.
 window.addEventListener('keydown', (event) => {
   if (event.defaultPrevented) return
-  const shortcut = boardShortcut(event, detailKey ? 0 : tiled.length, detailKey ? 0 : panels.length)
+  const shortcut = boardShortcut(event, detailKey ? noTileNumbers : keysByNumber)
   if (!shortcut) return
   event.preventDefault()
   if (shortcut.action === 'send') {
     if (!submit.disabled) composer.requestSubmit()
-  } else if (shortcut.action === 'tile' || shortcut.action === 'panel') {
-    const { key } = (shortcut.action === 'panel' ? panels[0] : tiled[shortcut.number - 1]).row
+  } else if (shortcut.action === 'tile') {
+    const key = keysByNumber.get(shortcut.number)
+    if (key === undefined) return
     selectRow(key)
     if (document.activeElement !== message) selectionButtons.get(key)?.focus({ preventScroll: true })
   } else if (!sender.busy) {
@@ -664,10 +659,11 @@ window.addEventListener('keydown', (event) => {
     return
   }
   if (detailKey) return
-  const number = tileNumberForKey(event, tiled.length)
+  const number = tileNumberForKey(event, keysByNumber)
   if (number !== null) {
     event.preventDefault()
-    const { key } = tiled[number - 1].row
+    const key = keysByNumber.get(number)
+    if (key === undefined) return
     selectRow(key)
     selectionButtons.get(key)?.focus({ preventScroll: true })
   } else if (event.key === 'Enter' && selection.key && selection.number &&

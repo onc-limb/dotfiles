@@ -1,4 +1,5 @@
 import { LAST_SNAPSHOT, REFRESH_WORKSPACE, SNAPSHOT } from './requests.js'
+import { pathKey } from './paths.js'
 
 /** @typedef {import('./protocol').BoardSnapshot} BoardSnapshot */
 /** @typedef {import('./protocol').BoardScope} BoardScope */
@@ -22,10 +23,20 @@ export function visibleRows(snapshot, scope, cleanupOnly) {
   }))
   return {
     pinned, groups,
-    attention: snapshot.pinned.filter(({ group }) => group === 'attention').length +
+    attention: snapshot.tiles.filter(({ group }) => group === 'attention').length +
+      snapshot.pinned.filter(({ group }) => group === 'attention').length +
       (snapshot.groups.find(({ group }) => group === 'attention')?.rows.length ?? 0),
     keys: [...pinned, ...groups.flatMap(({ rows }) => rows)].map(({ row }) => row.key)
   }
+}
+
+/** @param {GroupedRow[]} tiles @param {BoardScope} scope @param {import('./protocol').Root | null} root */
+export function visibleTiles(tiles, scope, root) {
+  if (root) {
+    const rootPath = pathKey(root.path)
+    return tiles.filter(({ row }) => row.tileRoot === rootPath)
+  }
+  return tiles.filter(({ row }) => scope === 'all' || row.kind === scope)
 }
 
 /** @param {string[]} keys @param {string | undefined} key @param {-1 | 1} direction */
@@ -48,12 +59,35 @@ export function canOpenTaskDetail(key, selectedKey, isTile, sending) {
   return !sending || !isTile || key === selectedKey
 }
 
+/** @param {HTMLElement} tiles @returns {[string, HTMLElement][]} */
+function tileHeadings(tiles) {
+  const headings = /** @type {NodeListOf<HTMLElement>} */ (tiles.querySelectorAll('.tile-heading'))
+  return Array.from(headings).flatMap((heading) => {
+    const key = heading.querySelector('button[data-key]')?.getAttribute('data-key')
+    return key == null ? [] : [[key, heading]]
+  })
+}
+
+/** @param {HTMLElement} tiles */
+export function rememberTileHeadingScroll(tiles) {
+  return new Map(tileHeadings(tiles).map(([key, heading]) => [key, heading.scrollTop]))
+}
+
+/** @param {HTMLElement} tiles @param {ReadonlyMap<string, number>} positions */
+export function restoreTileHeadingScroll(tiles, positions) {
+  for (const [key, heading] of tileHeadings(tiles)) {
+    const position = positions.get(key)
+    if (position !== undefined) heading.scrollTop = position
+  }
+}
+
 /**
  * @param {import('orca/frame').OrcaFrameApi} orca
  * @param {(snapshot: BoardSnapshot, refreshFeeds: boolean) => void} render
  * @param {(error: unknown) => void} reportError
  * @param {{setInterval(callback: () => void, delay: number): number, clearInterval(id: number): void}} clock
  * @param {(payload: import('orca/frame').FrameEvents['agent.status.changed']) => void} [onAgentStatus]
+ * @param {(text: string) => void} [onDocument]
  */
 export function connectBoard(orca, render, reportError, clock, onAgentStatus, onDocument) {
   let closed = false

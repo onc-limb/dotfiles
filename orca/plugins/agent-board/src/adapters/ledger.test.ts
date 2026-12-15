@@ -13,8 +13,14 @@ function entry(worktreePath: string, overrides: Record<string, unknown> = {}) {
   return {
     paneKey: 'tab-1:leaf-1', terminalHandle: 'term_example', root: '/home/example/src/example-root',
     project: 'example-project', slug: 'login-fix', name: 'Login fix', worktreePath, branch: 'login-fix',
-    agent: 'claude', createdAt: '2026-01-15T10:00:00.000Z', ...overrides
+    agent: 'claude', createdAt: '2026-01-15T10:00:00.000Z', endedAt: null, ...overrides
   }
+}
+
+// A ledger written by bin/agent-task before it recorded when the agent ended.
+function oldEntry(worktreePath: string) {
+  const { endedAt: _endedAt, ...rest } = entry(worktreePath)
+  return rest
 }
 
 describe('ledgerDirectory', () => {
@@ -33,6 +39,22 @@ describe('parseLedger', () => {
 
   test('reads every field of one entry', () => {
     assert.deepEqual(parseLedger(JSON.stringify(entry(path))), entry(path))
+  })
+
+  test('reads the end time of an ended agent', () => {
+    const ended = entry(path, { endedAt: '2026-01-15T11:00:00.000Z' })
+    assert.deepEqual(parseLedger(JSON.stringify(ended)), ended)
+  })
+
+  test('reads an old entry without endedAt as an agent that has not ended', () => {
+    assert.deepEqual(parseLedger(JSON.stringify(oldEntry(path))), { ...oldEntry(path), endedAt: null })
+  })
+
+  test('rejects an endedAt that is not null or an ISO 8601 time', () => {
+    const invalidFields = (error: unknown) => error instanceof Error && error.name === 'InvalidLedgerFieldsError'
+    for (const endedAt of ['later', 42, '']) {
+      assert.throws(() => parseLedger(JSON.stringify(entry(path, { endedAt }))), invalidFields)
+    }
   })
 
   test('accepts a missing branch written as null (a detached worktree)', () => {
@@ -58,8 +80,11 @@ describe('listLedgers', () => {
       const worktree = join(base, 'example-root/worktrees/example-project/login-fix')
       await mkdir(worktree, { recursive: true })
       await write(`${DEFAULT_DIR}/tab-1-leaf-1.json`, entry(worktree))
+      await write(`${DEFAULT_DIR}/tab-1-leaf-2.json`, { ...oldEntry(worktree), paneKey: 'tab-1:leaf-2' })
       const skipped: string[] = []
-      assert.deepEqual(await listLedgers(base, {}, (file) => skipped.push(file)), [entry(worktree)])
+      const found = await listLedgers(base, {}, (file) => skipped.push(file))
+      assert.deepEqual(found.sort((a, b) => a.paneKey.localeCompare(b.paneKey)),
+        [entry(worktree), entry(worktree, { paneKey: 'tab-1:leaf-2' })])
       assert.deepEqual(skipped, [])
     })
   })

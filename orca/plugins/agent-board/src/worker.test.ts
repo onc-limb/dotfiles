@@ -42,7 +42,7 @@ function mountBoard(host: ReturnType<typeof mockHost>, overrides: Partial<Parame
       listWorktrees: async () => [], listSessions, listWorkspaces,
       readTaktProject: async () => null, listGoals: async () => [], readQuota: async () => null,
       readGitHubRepository: async () => null, readGitStatus: async () => ({ dirty: false, unpushed: 0 }),
-      listPullRequests: async () => [], listLedgers: async () => [],
+      listPullRequests: async () => [], listLedgers: async () => [], listLaunchers: async () => [],
       readLastSnapshot: async () => null, writeLastSnapshot: async () => {}, ...overrides
     })
   }, { host })
@@ -119,7 +119,7 @@ test('a restarted worker hands over the snapshot the previous one left, and leav
     settings: { roots: rootsSetting },
     results: { 'workspace.list': () => ({ workspaces: [], truncated: false }) }
   })
-  const stored = { pinned: [], groups: [], defaultScope: 'all', appearance: 'app', quota: null, updatedAt: NOW - 600_000, errors: [] } as BoardSnapshot
+  const stored = { tiles: [], roots: [], pinned: [], groups: [], defaultScope: 'all', appearance: 'app', quota: null, updatedAt: NOW - 600_000, errors: [] } as BoardSnapshot
   const written: BoardSnapshot[] = []
   let reads = 0
   const worker = await mountBoard(host, {
@@ -560,8 +560,8 @@ function rootWorkspace(agents: Agent[]): Worktree {
 function taskLedger(paneKey: string, overrides: Partial<TaskLedger> = {}): TaskLedger {
   return {
     paneKey, terminalHandle: 'term_example', root: ROOT, project: 'example-project', slug: 'login-fix', name: 'Login fix',
-    worktreePath: LOGIN, branch: 'login-fix', agent: 'claude', createdAt: new Date(NOW).toISOString(), ...overrides
-  } as TaskLedger
+    worktreePath: LOGIN, branch: 'login-fix', agent: 'claude', createdAt: new Date(NOW).toISOString(), endedAt: null, ...overrides
+  }
 }
 
 const allRows = (snapshot: BoardSnapshot) => [...snapshot.pinned, ...rows(snapshot)]
@@ -573,7 +573,7 @@ function ledgerHost() {
   })
 }
 
-test('task ledgers become rows with their agents, and their worktrees are read for git and GitHub', async () => {
+test('task ledgers name agent tiles, and their worktrees are read for git and GitHub', async () => {
   const gitCalls: string[] = []
   const githubCalls: string[] = []
   const ledgerHomes: string[] = []
@@ -587,12 +587,13 @@ test('task ledgers become rows with their agents, and their worktrees are read f
   try {
     const snapshot = await worker.request(SNAPSHOT, { scope: 'all' })
     assert.ok(ledgerHomes.length > 0 && ledgerHomes.every((home) => home === HOME))
-    const task = allRows(snapshot).find(({ row }) => row.path === LOGIN)
-    assert.ok(task, 'the ledger makes a row')
+    const task = snapshot.tiles.find(({ row }) => row.path === LOGIN)
+    assert.ok(task, 'the ledger names the tile')
     assert.equal(task.row.name, 'Login fix')
     assert.equal(task.row.kind, 'work')
     assert.deepEqual(task.row.agents.map(({ paneKey }) => paneKey), ['tab-1:leaf-1'])
-    assert.deepEqual(snapshot.pinned[0].row.agents.map(({ paneKey }) => paneKey), ['tab-1:leaf-9'])
+    assert.deepEqual(snapshot.pinned[0].row.agents, [])
+    assert.ok(snapshot.tiles.some(({ row }) => row.key === 'tab-1:leaf-9'))
     assert.ok(gitCalls.includes(LOGIN))
     assert.ok(githubCalls.includes(LOGIN))
     assert.deepEqual(task.row.git, { dirty: true, unpushed: 1 })
@@ -614,14 +615,14 @@ test('a failed ledger read is reported as its own source, keeps the last ledgers
   })
   try {
     const first = await worker.request(SNAPSHOT, { scope: 'all' })
-    assert.ok(allRows(first).some(({ row }) => row.path === LOGIN))
+    assert.ok(first.tiles.some(({ row }) => row.path === LOGIN))
 
     failing = true
     const failed = await worker.request(SNAPSHOT, { scope: 'fast' })
     assert.deepEqual(failed.errors.map(({ source }) => source), ['ledger'])
     assert.match(failed.errors[0].message, /example ledger failure/)
     assert.ok(allRows(failed).some(({ row }) => row.path === MAIN), 'the other sources still show')
-    const kept = allRows(failed).find(({ row }) => row.path === LOGIN)
+    const kept = failed.tiles.find(({ row }) => row.path === LOGIN)
     assert.ok(kept, 'the last ledgers are kept')
     assert.deepEqual(kept.row.agents.map(({ paneKey }) => paneKey), ['tab-1:leaf-1'])
 
@@ -676,7 +677,7 @@ test('an agent appearing in the root is tied to its ledger when only that worksp
     agents = [rootPane('tab-1:leaf-1')]
     ledgers = [taskLedger('tab-1:leaf-1')]
     const refreshed = await worker.request(REFRESH_WORKSPACE, { workspaceId: 'ws-root', path: ROOT })
-    const task = allRows(refreshed).find(({ row }) => row.path === LOGIN)
+    const task = refreshed.tiles.find(({ row }) => row.path === LOGIN)
     assert.ok(task, 'the ledger is read again on a workspace refresh')
     assert.deepEqual(task.row.agents.map(({ paneKey }) => paneKey), ['tab-1:leaf-1'])
     assert.deepEqual(refreshed.pinned[0].row.agents, [])
@@ -708,7 +709,7 @@ for (const state of ['working', 'done'] as const) {
     })
     const task = async () => {
       const snapshot = await worker.request(SNAPSHOT, { scope: 'all' })
-      const entry = rows(snapshot).find(({ row }) => row.path === LOGIN)
+      const entry = [...snapshot.tiles, ...rows(snapshot)].find(({ row }) => row.path === LOGIN)
       assert.ok(entry)
       return entry
     }
@@ -743,3 +744,130 @@ for (const state of ['working', 'done'] as const) {
     }
   })
 }
+
+// The launcher records of bin/takt tie a TAKT run to the root agent that started it.
+function launcherRecord(paneKey: string, startedAt: number) {
+  return {
+    paneKey, terminalHandle: 'term_example', projectPath: MAIN, pid: 4242,
+    startedAt: new Date(startedAt).toISOString(), endedAt: null
+  }
+}
+
+function launchedProject(): TaktProject {
+  return {
+    projectPath: MAIN,
+    tasks: [{
+      name: 'ols-g001-e1', kind: 'running', branch: 'ols/g001-e1', worktreePath: '/home/example/takt-clones/ols-g001-e1',
+      prUrl: null, startedAt: NOW - 60_000, completedAt: null, runSlug: '20260115-000000-ols-g001-e1-abc123'
+    }]
+  }
+}
+
+test('a run started by a root agent is shown on that agent tile, and the snapshot carries the roots', async () => {
+  const launcherHomes: string[] = []
+  const worker = await mountBoard(ledgerHost(), {
+    listWorktrees: async () => [rootWorkspace([rootPane('tab-1:leaf-1'), rootPane('tab-1:leaf-2')]), worktree(MAIN, 'working')],
+    readTaktProject: async (path) => path === MAIN ? launchedProject() : null,
+    listLaunchers: async (home: string) => { launcherHomes.push(home); return [launcherRecord('tab-1:leaf-2', NOW - 120_000)] }
+  })
+  try {
+    const snapshot = await worker.request(SNAPSHOT, { scope: 'all' })
+    assert.ok(launcherHomes.length > 0 && launcherHomes.every((home) => home === HOME))
+    assert.deepEqual(snapshot.tiles.map(({ row }) => row.key).sort(), ['tab-1:leaf-1', 'tab-1:leaf-2'])
+    const caller = snapshot.tiles.find(({ row }) => row.key === 'tab-1:leaf-2')
+    assert.deepEqual(caller?.row.taktRuns.map(({ name }) => name), ['ols-g001-e1'])
+    assert.deepEqual(allRows(snapshot).find(({ row }) => row.path === MAIN)?.row.taktRuns, [])
+    assert.deepEqual(snapshot.roots, [{ name: 'example', kind: 'work', path: ROOT }])
+    assert.deepEqual(snapshot.errors, [])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('the same worker moves a run into the band when its caller leaves and drops it when it expires or leaves the list', async () => {
+  const pane = 'tab-1:leaf-1'
+  let agents = [rootPane(pane)]
+  let project = launchedProject()
+  let now = NOW
+  const worker = await mountBoard(ledgerHost(), {
+    now: () => now,
+    listWorktrees: async () => [rootWorkspace(agents), worktree(MAIN, 'working')],
+    readTaktProject: async (path) => path === MAIN ? project : null,
+    listLaunchers: async () => [launcherRecord(pane, NOW - 120_000)]
+  })
+  const names = (snapshot: BoardSnapshot) =>
+    allRows(snapshot).find(({ row }) => row.path === MAIN)?.row.taktRuns.map(({ name }) => name)
+  try {
+    const running = await worker.request(SNAPSHOT, { scope: 'all' })
+    assert.deepEqual(running.tiles[0]?.row.taktRuns.map(({ name }) => name), ['ols-g001-e1'])
+    assert.deepEqual(names(running), [])
+
+    agents = []
+    const absent = await worker.request(SNAPSHOT, { scope: 'fast' })
+    assert.deepEqual(absent.tiles, [])
+    assert.deepEqual(names(absent), ['ols-g001-e1'])
+
+    project = { ...project, tasks: [{ ...project.tasks[0], kind: 'completed', completedAt: NOW }] }
+    now += 86_400_000
+    assert.deepEqual(names(await worker.request(SNAPSHOT, { scope: 'fast' })), ['ols-g001-e1'])
+    now += 1
+    assert.deepEqual(names(await worker.request(SNAPSHOT, { scope: 'fast' })), [])
+
+    agents = [rootPane(pane)]
+    project = launchedProject()
+    assert.equal((await worker.request(SNAPSHOT, { scope: 'fast' })).tiles[0]?.row.taktRuns.length, 1)
+    project = { ...project, tasks: [] }
+    const removed = await worker.request(SNAPSHOT, { scope: 'fast' })
+    assert.deepEqual(removed.tiles[0]?.row.taktRuns, [])
+    assert.deepEqual(names(removed), [])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('a failed launcher read is reported as its own source and keeps the last records', async () => {
+  let failing = false
+  const worker = await mountBoard(ledgerHost(), {
+    listWorktrees: async () => [rootWorkspace([rootPane('tab-1:leaf-1')]), worktree(MAIN, 'working')],
+    readTaktProject: async (path) => path === MAIN ? launchedProject() : null,
+    listLaunchers: async () => {
+      if (failing) throw new Error('example launcher failure')
+      return [launcherRecord('tab-1:leaf-1', NOW - 120_000)]
+    }
+  })
+  try {
+    const first = await worker.request(SNAPSHOT, { scope: 'all' })
+    assert.deepEqual(first.tiles[0]?.row.taktRuns.map(({ name }) => name), ['ols-g001-e1'])
+
+    failing = true
+    const failed = await worker.request(SNAPSHOT, { scope: 'fast' })
+    assert.deepEqual(failed.errors.map(({ source }) => source), ['takt launchers'])
+    assert.match(failed.errors[0].message, /example launcher failure/)
+    assert.deepEqual(failed.tiles.map(({ row }) => row.key), ['tab-1:leaf-1'], 'the tiles still show')
+    assert.deepEqual(failed.tiles[0].row.taktRuns.map(({ name }) => name), ['ols-g001-e1'], 'the last records are kept')
+
+    failing = false
+    assert.deepEqual((await worker.request(SNAPSHOT, { scope: 'fast' })).errors, [])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('unreadable launcher records are named in an error while the readable ones still tie their runs', async () => {
+  const worker = await mountBoard(ledgerHost(), {
+    listWorktrees: async () => [rootWorkspace([rootPane('tab-1:leaf-1')]), worktree(MAIN, 'working')],
+    readTaktProject: async (path) => path === MAIN ? launchedProject() : null,
+    listLaunchers: async (_home: string, _env: unknown, onSkip: (file: string, error: unknown) => void) => {
+      onSkip('bad.json', new Error('broken'))
+      return [launcherRecord('tab-1:leaf-1', NOW - 120_000)]
+    }
+  })
+  try {
+    const snapshot = await worker.request(SNAPSHOT, { scope: 'all' })
+    assert.deepEqual(snapshot.errors.map(({ source }) => source), ['takt launchers'])
+    assert.match(snapshot.errors[0].message, /bad\.json/)
+    assert.deepEqual(snapshot.tiles[0]?.row.taktRuns.map(({ name }) => name), ['ols-g001-e1'])
+  } finally {
+    await worker.deactivate()
+  }
+})

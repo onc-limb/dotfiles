@@ -1,10 +1,12 @@
 import type {
   Agent, Group, GroupedRow, InterventionCounts, OlsGoal, PullRequest, Root, RunProgress,
-  Session, Step, StepExecution, StepLogEntry, TaskLedger, TaskRow, TaktProject, Worktree, Workspace, GitStatus
+  Session, Step, StepExecution, StepLogEntry, TaskLedger, TaskRow, TaktLauncher, TaktProject, TaktRun,
+  Worktree, Workspace, GitStatus
 } from './protocol'
+import { pathKey } from './paths.js'
+import { classifyRow, DAY, GROUPS, latestTime, newestRowFirst, rowSummary } from './row-state.js'
+import { runGroup } from './run-state.js'
 
-const DAY = 86_400_000
-const GROUPS: Group[] = ['attention', 'active', 'recent', 'idle']
 const CORE = 'agora-development-core'
 const MAINLINE = ['plan', 'plan-review', 'write_tests', 'implement', 'peer-review']
 const CORE_STEP_PARENTS = new Map([
@@ -28,10 +30,6 @@ export function parseRootsSetting(text: string, home: string) {
   return { roots, errors }
 }
 
-export function pathKey(path: string) {
-  return path.replace(/\/+$/, '') || '/'
-}
-
 export function rootForPath(roots: Root[], path: string) {
   const key = pathKey(path)
   return roots.reduce<Root | undefined>((best, root) => {
@@ -39,11 +37,6 @@ export function rootForPath(roots: Root[], path: string) {
     const matches = key === prefix || key.startsWith(prefix === '/' ? prefix : prefix + '/')
     return matches && (!best || prefix.length > pathKey(best.path).length) ? root : best
   }, undefined)
-}
-
-function latestTime(...values: (number | null | undefined)[]) {
-  const known = values.filter((value): value is number => value != null)
-  return known.length ? Math.max(...known) : null
 }
 
 export type LedgerActivity = { lastActivityAt: number | null; completedAt: number | null }
@@ -58,14 +51,17 @@ function agentActivity(agents: Agent[]): LedgerActivity {
 export function observeLedgerActivity(
   previous: ReadonlyMap<string, LedgerActivity>, rows: TaskRow[], ledgerPaths: ReadonlySet<string>
 ): Map<string, LedgerActivity> {
-  return new Map(rows.filter(({ key, isRoot }) => !isRoot && ledgerPaths.has(key)).map(({ key, agents }) => {
-    const before = previous.get(key)
+  const activity = new Map([...previous].filter(([path]) => ledgerPaths.has(path)))
+  for (const { path, key, isRoot, agents, tileRoot } of rows) {
+    if (isRoot || (tileRoot === null && key !== path) || !ledgerPaths.has(path)) continue
+    const before = activity.get(path)
     const observed = agentActivity(agents)
-    return [key, {
+    activity.set(path, {
       lastActivityAt: latestTime(before?.lastActivityAt, observed.lastActivityAt),
       completedAt: latestTime(before?.completedAt, observed.completedAt)
-    }]
-  }))
+    })
+  }
+  return activity
 }
 
 type TaskInputs = {
@@ -76,6 +72,7 @@ type TaskInputs = {
   taktProjects: TaktProject[]
   goals: OlsGoal[]
   ledgers?: TaskLedger[]
+  launchers?: { records: TaktLauncher[]; now: number }
   ledgerActivity?: ReadonlyMap<string, LedgerActivity>
   prsByPath?: ReadonlyMap<string, PullRequest[]>
   gitByPath?: ReadonlyMap<string, GitStatus>
@@ -88,31 +85,83 @@ function rowKey(path: string, hostId?: string | null) {
 type TaskRowSource = Pick<TaskRow, 'key' | 'path' | 'name' | 'kind' | 'branch' | 'isRoot' | 'isMainWorktree' |
   'workspaceStatus' | 'agents' | 'lastActivityAt'>
 
-function initialTaskRow(source: TaskRowSource, input: TaskInputs): TaskRow {
-  const { key, branch, workspaceStatus } = source
-  const prs = input.prsByPath?.get(key)
+function initialTaskRow(source: TaskRowSource, input: TaskInputs, lookupPath = source.key): TaskRow {
+  const { branch, workspaceStatus } = source
+  const prs = input.prsByPath?.get(lookupPath)
   const pr = prs?.find((candidate) => candidate.branch === branch) ?? null
   return {
     ...source,
-    sessions: [], taktRuns: [], goals: [],
-    git: input.gitByPath?.get(key) ?? null, pr, prKnown: prs !== undefined,
+    sessions: [], taktRuns: [], goals: [], children: [], tileRoot: null,
+    git: input.gitByPath?.get(lookupPath) ?? null, pr, prKnown: prs !== undefined,
     completedAt: latestTime(pr?.completedAt, workspaceStatus?.state === 'done' ? workspaceStatus.lastActivityAt : null)
   }
 }
 
-function attachLedgers(rows: Map<string, TaskRow>, ledgers: TaskLedger[], input: TaskInputs) {
-  const latestByPath = new Map<string, { ledger: TaskLedger; createdAt: number }>()
-  const targetsByRoot = new Map<string, Map<string, string>>()
+function extractTiles(rows: Map<string, TaskRow>, ledgers: TaskLedger[], input: TaskInputs) {
+  const active = new Map(ledgers.filter(({ endedAt }) => endedAt === null).map((ledger) => [ledger.paneKey, ledger]))
+  const tiles = new Map<string, TaskRow>()
+  const tied: { ledger: TaskLedger; tile: TaskRow }[] = []
+  for (const root of rows.values()) {
+    if (!root.isRoot) continue
+    root.agents = root.agents.filter((agent) => {
+      const { paneKey, parentPaneKey } = agent
+      if (!paneKey || parentPaneKey) return true
+      if (tiles.has(paneKey)) return false
+      const candidate = active.get(paneKey)
+      const ledger = candidate && pathKey(candidate.root) === root.path &&
+        !rows.get(pathKey(candidate.worktreePath))?.isRoot ? candidate : undefined
+      const path = ledger ? pathKey(ledger.worktreePath) : root.path
+      const workspace = rows.get(path)
+      const tile = initialTaskRow({
+        key: paneKey, path, name: ledger?.name ?? (agent.title || 'エージェント'), kind: root.kind,
+        branch: ledger ? (workspace ? workspace.branch : ledger.branch) : root.branch,
+        isRoot: false, isMainWorktree: workspace?.isMainWorktree ?? false,
+        workspaceStatus: null, agents: [agent], lastActivityAt: agent.updatedAt
+      }, input, path)
+      tile.tileRoot = root.path
+      tiles.set(paneKey, tile)
+      if (ledger) tied.push({ ledger, tile })
+      return false
+    })
+  }
+  const counts = new Map<string, number>()
+  tied.sort((a, b) => Date.parse(a.ledger.createdAt) - Date.parse(b.ledger.createdAt) ||
+    a.tile.key.localeCompare(b.tile.key))
+  for (const { tile } of tied) {
+    const count = (counts.get(tile.path) ?? 0) + 1
+    counts.set(tile.path, count)
+    if (count > 1) tile.name += `（${count}）`
+  }
+  const attachedPanes = new Set(tiles.keys())
+  for (const row of rows.values()) {
+    row.agents = row.agents.filter((agent) => {
+      const parent = agent.parentPaneKey ? tiles.get(agent.parentPaneKey) : undefined
+      if (!parent) return true
+      row.cleanupBlocked = true
+      if (agent.paneKey && attachedPanes.has(agent.paneKey)) return false
+      if (agent.paneKey) attachedPanes.add(agent.paneKey)
+      parent.children.push({ ...agent, rowKey: row.key })
+      row.lastActivityAt = latestTime(row.lastActivityAt, agent.updatedAt)
+      if (agent.state === 'done') row.completedAt = latestTime(row.completedAt, agent.updatedAt)
+      return false
+    })
+  }
+  return { tiles, tiedPaths: counts }
+}
+
+function attachLedgers(rows: Map<string, TaskRow>, ledgers: TaskLedger[], input: TaskInputs, tiedPaths: ReadonlyMap<string, number>) {
+  const latestByPath = new Map<string, { ledger: TaskLedger; createdAt: number; preferEnded: boolean }>()
   for (const ledger of ledgers) {
     const path = pathKey(ledger.worktreePath)
     const root = pathKey(ledger.root)
-    if (path === root || rows.get(path)?.isRoot) continue
+    const tied = tiedPaths.has(path)
+    const preferEnded = tied && ledger.endedAt !== null
+    if (path === root || rows.get(path)?.isRoot || (tied && !preferEnded && !rows.has(path))) continue
     const createdAt = Date.parse(ledger.createdAt)
     const latest = latestByPath.get(path)
-    if (!latest || createdAt > latest.createdAt) latestByPath.set(path, { ledger, createdAt })
-    const targets = targetsByRoot.get(root) ?? new Map<string, string>()
-    targets.set(ledger.paneKey, path)
-    targetsByRoot.set(root, targets)
+    if (!latest || (preferEnded === latest.preferEnded ? createdAt > latest.createdAt : preferEnded)) {
+      latestByPath.set(path, { ledger, createdAt, preferEnded })
+    }
   }
 
   for (const [path, { ledger, createdAt }] of latestByPath) {
@@ -124,34 +173,65 @@ function attachLedgers(rows: Map<string, TaskRow>, ledgers: TaskLedger[], input:
       workspaceStatus: existing?.workspaceStatus ?? null, agents: existing?.agents ?? [],
       lastActivityAt: latestTime(existing?.lastActivityAt, createdAt, observed?.lastActivityAt)
     }, input)
-    task.completedAt = latestTime(task.completedAt, observed?.completedAt)
+    task.completedAt = latestTime(task.completedAt, existing?.completedAt, observed?.completedAt)
+    if (existing?.cleanupBlocked) task.cleanupBlocked = true
     rows.set(path, task)
-  }
-
-  for (const [root, targets] of targetsByRoot) {
-    const row = rows.get(root)
-    if (!row?.isRoot) continue
-    row.agents = row.agents.filter((agent) => {
-      const path = agent.paneKey ? targets.get(agent.paneKey) : undefined
-      const task = path === undefined ? undefined : rows.get(path)
-      if (!task) return true
-      if (!task.agents.some(({ paneKey }) => paneKey === agent.paneKey)) task.agents = [...task.agents, agent]
-      return false
-    })
   }
 }
 
-function attachTaktRuns(rows: Map<string, TaskRow>, projects: TaktProject[], prsByPath: TaskInputs['prsByPath']) {
-  for (const { projectPath, tasks } of projects) {
-    const project = rows.get(pathKey(projectPath))
+function launcherFor(records: TaktLauncher[], projectPath: string, startedAt: number | null) {
+  if (startedAt === null) return undefined
+  return records.reduce<{ record: TaktLauncher; start: number } | undefined>((best, record) => {
+    if (pathKey(record.projectPath) !== projectPath) return best
+    const start = Date.parse(record.startedAt)
+    if (start <= startedAt && (record.endedAt === null || startedAt <= Date.parse(record.endedAt)) &&
+        (!best || start > best.start)) return { record, start }
+    return best
+  }, undefined)?.record
+}
+
+function keepLinkedRun(run: TaktRun, now: number) {
+  const group = runGroup(run)
+  // A running run stays even when an older PR of the same branch is already merged or closed.
+  if (group === 'active') return true
+  if (run.pr) return run.pr.state === 'open'
+  return !!run.prUrl || group === 'active' || group === 'attention' ||
+    run.completedAt === null || now - run.completedAt <= DAY
+}
+
+function attachTaktRuns(rows: Map<string, TaskRow>, tiles: Map<string, TaskRow>, input: TaskInputs) {
+  const runWorkspaces = new Map<TaktRun, TaskRow | undefined>()
+  const hiddenRunNames = new Set<string>()
+  const { launchers } = input
+  for (const { projectPath, tasks } of input.taktProjects) {
+    const path = pathKey(projectPath)
+    const project = rows.get(path)
+    const prs = input.prsByPath?.get(path)
     for (const task of tasks) {
-      const row = (task.worktreePath ? rows.get(pathKey(task.worktreePath)) : undefined) ?? project
-      if (!row) continue
-      const prs = prsByPath?.get(pathKey(projectPath))
+      const launcher = launchers && launcherFor(launchers.records, path, task.startedAt)
+      const tile = launcher && tiles.get(launcher.paneKey)
+      const formerRow = (task.worktreePath ? rows.get(pathKey(task.worktreePath)) : undefined) ?? project
+      const row = tile ?? (launcher ? project : formerRow)
       const pr = prs?.find((pr) => task.prUrl ? pr.url === task.prUrl : pr.branch === task.branch) ?? null
-      row.taktRuns.push({ ...task, key: JSON.stringify([projectPath, task.name]), sessions: [], pr })
+      const run: TaktRun = { ...task, key: JSON.stringify([projectPath, task.name]), sessions: [], pr }
+      const visible = !launcher || keepLinkedRun(run, launchers.now)
+      if (formerRow && (formerRow !== row || !visible)) {
+        // Moving or hiding the run changes its display, while its worktree still has activity.
+        const group = runGroup(run)
+        if (group === 'active' || group === 'attention' || pr?.state === 'open') formerRow.cleanupBlocked = true
+        formerRow.lastActivityAt = latestTime(formerRow.lastActivityAt, run.startedAt, run.completedAt)
+        if (run.kind === 'completed') formerRow.completedAt = latestTime(formerRow.completedAt, run.completedAt)
+      }
+      if (!visible) {
+        hiddenRunNames.add(run.name)
+        continue
+      }
+      if (!row) continue
+      row.taktRuns.push(run)
+      runWorkspaces.set(run, formerRow)
     }
   }
+  return { runWorkspaces, hiddenRunNames }
 }
 
 type GoalExecutions = ReadonlyMap<string, { goal: OlsGoal; execution: OlsGoal['executions'][number] }>
@@ -172,24 +252,25 @@ function attachGoals(rows: Iterable<TaskRow>, goalsByTask: GoalExecutions) {
   }
 }
 
-function partitionSessions(rows: Map<string, TaskRow>, workspaces: Workspace[], sessions: Session[], goalsByTask: GoalExecutions) {
+function partitionSessions(rows: Map<string, TaskRow>, { runWorkspaces, hiddenRunNames }: ReturnType<typeof attachTaktRuns>,
+  input: TaskInputs, goalsByTask: GoalExecutions) {
+  const { workspaces, sessions } = input
   const workspaceRows = new Map(workspaces.map((ws) => [ws.id, rows.get(rowKey(pathKey(ws.path), ws.hostId))]))
   const byTask = new Map<string, TaskRow['taktRuns']>()
-  for (const row of rows.values()) {
-    for (const run of row.taktRuns) {
-      const candidates = byTask.get(run.name) ?? []
-      candidates.push(run)
-      byTask.set(run.name, candidates)
-    }
+  for (const run of runWorkspaces.keys()) {
+    const candidates = byTask.get(run.name) ?? []
+    candidates.push(run)
+    byTask.set(run.name, candidates)
   }
   for (const session of sessions) {
     const row = session.workspaceId ? workspaceRows.get(session.workspaceId) : undefined
     const execution = /^ols\/(.+)$/.exec(session.branch ?? '')?.[1]
     const task = execution ? `ols-${execution}` : null
     const candidates = task ? byTask.get(task) ?? [] : []
-    const run = row?.taktRuns.find((run) => candidates.includes(run)) ?? (candidates.length === 1 ? candidates[0] : undefined)
+    const run = (row && candidates.find((run) => runWorkspaces.get(run) === row)) ??
+      (candidates.length === 1 ? candidates[0] : undefined)
     if (run) run.sessions.push(session)
-    else if (task === null || !goalsByTask.has(task)) row?.sessions.push(session)
+    else if (task === null || (!goalsByTask.has(task) && !hiddenRunNames.has(task))) row?.sessions.push(session)
   }
 }
 
@@ -212,13 +293,16 @@ export function buildTasks(input: TaskInputs): TaskRow[] {
       lastActivityAt: latestTime(worktree?.lastActivityAt, workspaceStatus?.lastActivityAt)
     }, input))
   }
-  if (input.ledgers?.length) attachLedgers(rows, input.ledgers, input)
-  attachTaktRuns(rows, input.taktProjects, input.prsByPath)
+  const ledgers = input.ledgers ?? []
+  const { tiles, tiedPaths } = extractTiles(rows, ledgers, input)
+  attachLedgers(rows, ledgers, input, tiedPaths)
+  const runs = attachTaktRuns(rows, tiles, input)
+  const allRows = [...rows.values(), ...tiles.values()]
   const goalsByTask: GoalExecutions = new Map(input.goals.flatMap((goal) =>
     goal.executions.map((execution) => [`ols-${execution.eid}`, { goal, execution }] as const)))
-  attachGoals(rows.values(), goalsByTask)
-  partitionSessions(rows, input.workspaces, input.sessions, goalsByTask)
-  for (const row of rows.values()) {
+  attachGoals(allRows, goalsByTask)
+  partitionSessions(rows, runs, input, goalsByTask)
+  for (const row of allRows) {
     const observed = agentActivity(row.agents)
     row.completedAt = latestTime(row.completedAt, observed.completedAt,
       ...row.taktRuns.filter((run) => run.kind === 'completed').map((run) => run.completedAt))
@@ -226,65 +310,33 @@ export function buildTasks(input: TaskInputs): TaskRow[] {
       ...row.sessions.map((session) => session.updatedAt),
       ...row.taktRuns.map((run) => latestTime(run.startedAt, run.completedAt)))
   }
-  return [...rows.values()]
-}
-
-function runGroup(run: TaskRow['taktRuns'][number]): Group {
-  if (['failed', 'exceeded', 'pr_failed'].includes(run.kind) || needsReview(run.pr)) return 'attention'
-  return ['running', 'pending'].includes(run.kind) ? 'active' : run.kind === 'completed' ? 'recent' : 'idle'
-}
-
-function needsReview(pr: PullRequest | null | undefined) {
-  return pr?.state === 'open' && (pr.checks === 'failure' || pr.changesRequested)
-}
-
-export function classifyRow(row: TaskRow, now: number): Group {
-  const states = row.agents.map(({ state }) => state)
-  const runs = row.taktRuns.map(runGroup)
-  if (states.some((state) => state === 'waiting' || state === 'permission') ||
-      row.workspaceStatus?.state === 'permission' || runs.includes('attention') || needsReview(row.pr)) return 'attention'
-  if (states.includes('working') || row.workspaceStatus?.state === 'working' || runs.includes('active')) return 'active'
-  if (row.completedAt != null && now - row.completedAt >= 0 && now - row.completedAt <= DAY) return 'recent'
-  return 'idle'
+  return allRows
 }
 
 export function isCleanupCandidate(row: TaskRow, group: Group, now: number, cleanupDays: number) {
-  return group === 'idle' && !row.isRoot && !row.isMainWorktree && row.prKnown && row.pr?.state !== 'open' &&
+  return group === 'idle' && !row.isRoot && !row.isMainWorktree && !row.cleanupBlocked && row.prKnown && row.pr?.state !== 'open' &&
     !row.taktRuns.some((run) => run.pr?.state === 'open') &&
     row.git !== null && !row.git.dirty && row.git.unpushed === 0 &&
     row.agents.length === 0 && row.lastActivityAt != null && now - row.lastActivityAt > cleanupDays * DAY
 }
 
-const AGENT_ORDER: Agent['state'][] = ['permission', 'waiting', 'working', 'done', 'unknown']
-
-function rowSummary(row: TaskRow) {
-  const agent = [...row.agents].sort((a, b) =>
-    AGENT_ORDER.indexOf(a.state) - AGENT_ORDER.indexOf(b.state) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0] ?? null
-  const run = [...row.taktRuns].sort((a, b) =>
-    GROUPS.indexOf(runGroup(a)) - GROUPS.indexOf(runGroup(b)) ||
-    (latestTime(b.completedAt, b.startedAt) ?? 0) - (latestTime(a.completedAt, a.startedAt) ?? 0))[0]
-  const mainline = run?.progress?.mainline ?? []
-  const currentIndex = mainline.findIndex(({ mark }) => mark === 'current')
-  return {
-    agent, goalCount: row.goals.length, runCount: row.taktRuns.length,
-    run: run ? {
-      name: run.name, kind: run.kind, step: mainline[currentIndex]?.step ?? null,
-      position: currentIndex + 1, total: mainline.length
-    } : null
-  }
-}
-
 export function groupAndSort(rows: TaskRow[], now: number, cleanupDays: number) {
+  const tiles: GroupedRow[] = []
+  const tilePaths = new Set(rows.filter(({ tileRoot }) => tileRoot !== null).map(({ path }) => path))
   const pinned: GroupedRow[] = []
   const groups = GROUPS.map((group) => ({ group, rows: [] as GroupedRow[] }))
   for (const row of rows) {
     const group = classifyRow(row, now)
-    const entry = { row, group, summary: rowSummary(row), cleanupCandidate: isCleanupCandidate(row, group, now, cleanupDays) }
-    if (row.isRoot) pinned.push(entry)
+    const entry = { row, group, summary: rowSummary(row),
+      cleanupCandidate: !tilePaths.has(row.path) && isCleanupCandidate(row, group, now, cleanupDays) }
+    if (row.tileRoot !== null) tiles.push(entry)
+    else if (row.isRoot) pinned.push(entry)
     else groups[GROUPS.indexOf(group)].rows.push(entry)
   }
-  for (const group of groups) group.rows.sort((a, b) => (b.row.lastActivityAt ?? 0) - (a.row.lastActivityAt ?? 0))
-  return { pinned, groups }
+  for (const group of groups) group.rows.sort(newestRowFirst)
+  tiles.sort((a, b) => Number(b.group === 'attention') - Number(a.group === 'attention') ||
+    newestRowFirst(a, b))
+  return { tiles, pinned, groups }
 }
 
 type RunMeta = {

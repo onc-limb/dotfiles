@@ -1,10 +1,15 @@
 import { setImmediate } from 'node:timers/promises'
 import { assert, test } from 'orca/testing'
-import { canOpenTaskDetail, connectBoard, focusTarget, moveSelection, visibleRows } from './board-view.js'
+import {
+  canOpenTaskDetail, connectBoard, focusTarget, moveSelection, rememberTileHeadingScroll, restoreTileHeadingScroll,
+  visibleRows, visibleTiles
+} from './board-view.js'
+import { parseBoardScope } from './board-scope.js'
 import { buildTasks, groupAndSort } from './model'
 import type { OrcaFrameApi } from 'orca/frame'
-import type { BoardSnapshot } from './protocol'
+import type { Agent, BoardSnapshot, Root, Worktree } from './protocol'
 import { LAST_SNAPSHOT, REFRESH_WORKSPACE, SNAPSHOT } from './requests.js'
+import { numberTiles, placeChildren, targetCandidates } from './tiles.js'
 
 const NOW = 20 * 86_400_000
 const WORK = '/home/example/work/example-root'
@@ -12,6 +17,122 @@ const PRIVATE = '/home/example/private/example-root'
 const OLD = `${WORK}/old`
 const DIRTY = `${WORK}/dirty`
 const URI = 'https://github.com/example-org/sample-app/pull/1'
+
+test('a root board shows just that root while a scope board includes every root of its kind', () => {
+  const roots = [
+    { name: 'Example work', path: WORK + '/', kind: 'work' },
+    { name: 'Other work', path: '/home/example/work/other-root', kind: 'work' },
+    { name: 'Example private', path: PRIVATE, kind: 'private' }
+  ] as const
+  const settings = [...roots]
+  const worktrees = roots.map(({ path, name }, index) => ({
+    path, repo: name, kind: 'folder' as const, displayName: name, branch: null, lastActivityAt: null,
+    agents: [{ agent: 'claude', state: 'waiting' as const, title: null, message: null, updatedAt: null, paneKey: `pane-${index}` }]
+  }))
+  const rows = buildTasks({ roots: settings, worktrees, workspaces: [], sessions: [], goals: [], taktProjects: [] })
+  const group = groupAndSort(rows, NOW, 7)
+  const keysFor = (file: string) => {
+    const spec = parseBoardScope(file, settings)
+    return visibleTiles(group.tiles, spec.scope ?? 'all', spec.root).map(({ row }) => row.key)
+  }
+  assert.deepEqual(keysFor(' Example Work '), ['pane-0'])
+  assert.deepEqual(keysFor('work'), ['pane-0', 'pane-1'])
+  assert.deepEqual(keysFor('private'), ['pane-2'])
+  assert.deepEqual(keysFor(''), ['pane-0', 'pane-1', 'pane-2'])
+  assert.equal(visibleRows({ ...snapshot(false), ...group, roots: settings }, 'private', false).attention, 3)
+})
+
+const workRoot: Root = { name: 'Example work', path: WORK, kind: 'work' }
+const otherRoot: Root = { name: 'Other work', path: '/home/example/work/other-root', kind: 'work' }
+const childPath = `${WORK}/child-worktree`
+const parent: Agent = {
+  agent: 'claude', state: 'working', title: null, message: null, updatedAt: NOW - 1,
+  paneKey: 'parent-pane', terminalId: 'parent-terminal', channel: 'terminal'
+}
+const child: Agent = {
+  ...parent, paneKey: 'child-pane', terminalId: 'child-terminal', parentPaneKey: parent.paneKey,
+  state: 'waiting', title: 'Review helper'
+}
+
+function boardWithChildren(parentRoot: Root, otherAgents: Agent[] = []): BoardSnapshot {
+  const roots = [workRoot, otherRoot]
+  const tree = (path: string, kind: Worktree['kind'], agents: Agent[]): Worktree =>
+    ({ path, kind, agents, displayName: path, repo: 'example-project', branch: null, lastActivityAt: 0 })
+  const worktrees = [tree(parentRoot.path, 'folder', [...otherAgents, parent]), tree(childPath, 'git', [child])]
+  const rows = buildTasks({ roots, worktrees, workspaces: [], sessions: [], goals: [], taktProjects: [] })
+  return { ...groupAndSort(rows, NOW, 7), roots, defaultScope: 'work', appearance: 'app', quota: null, errors: [], updatedAt: NOW }
+}
+
+function renderRows(board: BoardSnapshot, root: Root, previous = new Map<string, number>()) {
+  const layout = numberTiles(previous, visibleTiles(board.tiles, root.kind, root))
+  const projected = placeChildren(board, new Set(layout.numbers.keys()))
+  const band = visibleRows(projected, root.kind, false)
+  const childRow = band.groups.flatMap(({ rows }) => rows).find(({ row }) => row.key === childPath)
+  const parentTile = projected.tiles.find(({ row }) => row.key === parent.paneKey)
+  assert.ok(childRow)
+  assert.ok(parentTile)
+  return { layout, band, childRow, parentTile }
+}
+
+test('a root filter restores the child to its band row and showing the parent moves it back once', () => {
+  const board = boardWithChildren(otherRoot)
+  const original = structuredClone(board)
+  const hidden = renderRows(board, workRoot)
+  assert.equal(hidden.layout.tiles.length, 0)
+  assert.deepEqual(hidden.parentTile.row.children, [])
+  assert.deepEqual(hidden.childRow.row.agents, [child])
+  assert.equal(hidden.childRow.group, 'attention')
+  assert.equal(hidden.childRow.summary.agent?.title, child.title)
+  assert.equal(hidden.band.attention, 1)
+  assert.equal(hidden.childRow.cleanupCandidate, false)
+
+  const shown = renderRows(board, otherRoot, hidden.layout.numbers)
+  assert.equal(shown.layout.numbers.get(parent.paneKey!), 1)
+  assert.deepEqual(shown.parentTile.row.children, [{ ...child, rowKey: childPath }])
+  assert.deepEqual(shown.childRow.row.agents, [])
+  // The waiting child now counts on the tile of its parent, not on its own row.
+  assert.equal(shown.band.attention, 1)
+  assert.deepEqual(targetCandidates(shown.parentTile.row, new Map()).map((target) => target.kind === 'terminal' && target.paneKey),
+    [parent.paneKey])
+  assert.deepEqual(board, original)
+})
+
+test('an overflowing parent loses its child to the band until a number becomes available', () => {
+  const otherAgents = Array.from({ length: 9 }, (_, index): Agent =>
+    // The occupants wait for an answer too, so the parent (with a waiting child) is still the one left over.
+    ({ ...parent, paneKey: `occupant-${index}`, state: 'waiting', updatedAt: NOW }))
+  const overflow = renderRows(boardWithChildren(workRoot, otherAgents), workRoot)
+  assert.deepEqual(overflow.layout.overflow.map(({ row }) => row.key), [parent.paneKey])
+  assert.deepEqual(overflow.parentTile.row.children, [])
+  assert.deepEqual(overflow.childRow.row.agents, [child])
+  assert.equal(overflow.childRow.group, 'attention')
+  assert.equal(overflow.childRow.summary.agent?.paneKey, child.paneKey)
+  // Nine waiting occupants plus the waiting child on its own row.
+  assert.equal(overflow.band.attention, 10)
+
+  const numbered = renderRows(boardWithChildren(workRoot, otherAgents.slice(1)), workRoot, overflow.layout.numbers)
+  assert.equal(numbered.layout.numbers.get(parent.paneKey!), 1)
+  assert.deepEqual(numbered.layout.overflow, [])
+  assert.deepEqual(numbered.parentTile.row.children.map(({ paneKey }) => paneKey), [child.paneKey])
+  assert.deepEqual(numbered.childRow.row.agents, [])
+  // Eight occupants plus the parent tile, which now carries the waiting child.
+  assert.equal(numbered.band.attention, 9)
+})
+
+test('replaced headings restore scroll positions by pane key and new panes start at zero', () => {
+  const heading = (key: string, scrollTop = 0) => ({
+    scrollTop,
+    querySelector: (selector: string) => selector === 'button[data-key]'
+      ? { getAttribute: (name: string) => name === 'data-key' ? key : null }
+      : null
+  })
+  let headings = [heading('pane-one', 40), heading('pane-two', 15), heading('pane-removed', 65)]
+  const container = { querySelectorAll: (selector: string) => selector === '.tile-heading' ? headings : [] }
+  const positions = rememberTileHeadingScroll(container as unknown as HTMLElement)
+  headings = [heading('pane-new'), heading('pane-two'), heading('pane-one')]
+  restoreTileHeadingScroll(container as unknown as HTMLElement, positions)
+  assert.deepEqual(headings.map(({ scrollTop }) => scrollTop), [0, 15, 40])
+})
 
 test('keeps the current recipient and detail aligned during a send', () => {
   assert.equal(canOpenTaskDetail('other-tile', 'selected', true, true), false)
@@ -40,7 +161,7 @@ function snapshot(waiting: boolean, showPrivate = true): BoardSnapshot {
       url: URI, branch: 'main', state: 'open', draft: false, checks: 'pending', changesRequested: false, completedAt: null
     }]]])
   })
-  return { ...groupAndSort(rows, NOW, 7), defaultScope: 'work', appearance: 'app', quota: null, errors: [], updatedAt: NOW }
+  return { ...groupAndSort(rows, NOW, 7), roots: [], defaultScope: 'work', appearance: 'app', quota: null, errors: [], updatedAt: NOW }
 }
 
 test('scope and cleanup filters preserve the global attention count and drive keyboard order', () => {

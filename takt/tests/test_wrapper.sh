@@ -29,6 +29,11 @@ echo "TAKT_OPENROUTER_API_KEY=${TAKT_OPENROUTER_API_KEY-<unset>}"
 echo "CLAUDE_CODE_USE_BEDROCK=${CLAUDE_CODE_USE_BEDROCK-<unset>}"
 echo "TAKT_OPENCODE_PATH=${TAKT_OPENCODE_PATH-<unset>}"
 echo "ARGS=$*"
+echo "PPID=$PPID"
+# Copy the launcher records as they are while takt runs.
+if [ -n "${FAKE_LAUNCHER_SNAPSHOT:-}" ]; then
+  cat "$FAKE_LAUNCHER_DIR"/*.json > "$FAKE_LAUNCHER_SNAPSHOT" 2> /dev/null || : > "$FAKE_LAUNCHER_SNAPSHOT"
+fi
 # Simulate a task that stopped on Claude API credit-out (now, or long ago).
 if [ -n "${FAKE_CREDIT_OUT:-}" ]; then
   when="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
@@ -36,10 +41,15 @@ if [ -n "${FAKE_CREDIT_OUT:-}" ]; then
   mkdir -p .takt
   printf 'tasks:\n  - name: t\n    status: failed\n    completed_at: %s\n    failure:\n      step: plan\n      error: >-\n        Claude Code returned an error result: Credit balance is too low\n' "$when" > .takt/tasks.yaml
 fi
+# Simulate a takt that fails, or that is killed by a signal.
+[ "${FAKE_TAKT_SIGNAL:-}" = TERM ] && kill -TERM $$
+exit "${FAKE_TAKT_EXIT:-0}"
 EOF
 chmod +x "$tmp/bin-real/takt"
 export PATH="$tmp/bin-wrapper:$tmp/bin-real:/usr/bin:/bin"
 unset TAKT_CONFIG_DIR TAKT_BILLING ANTHROPIC_PROFILE 2> /dev/null || true
+# The tests may run inside an Orca terminal: launcher records are written only where a test asks.
+unset ORCA_AGENT_PANE ORCA_TERMINAL_HANDLE AGENT_BOARD_TAKT_LAUNCHER_DIR 2> /dev/null || true
 
 private_root="$HOME/Documents/onclimb-industries"
 work_cfg="$HOME/.takt-work"
@@ -261,6 +271,151 @@ touch "$work_cfg/anthropic-empty/active_config"
 run "$HOME/work/app" -- run
 expect_stop "work: non-empty Anthropic config dir stops" "must stay empty"
 rm "$work_cfg/anthropic-empty/active_config"
+
+# --- launcher records (Agent Board) ---------------------------------------------
+# With ORCA_AGENT_PANE, `takt run` / `takt watch` leave one JSON record of the
+# agent that started takt, and fill in its endedAt when takt ends.
+
+# check_record DIR PANE HANDLE PROJECT PID STATE -> prints "ok" or what is wrong.
+# HANDLE is "null" for a missing handle; STATE is "ended" or "running".
+check_record() {
+  python3 - "$@" <<'PY'
+import json, os, re, sys
+from datetime import datetime, timedelta
+directory, pane, handle, project, pid, state = sys.argv[1:7]
+names = sorted(os.listdir(directory))
+if len(names) != 1 or names[0].startswith(".") or not names[0].endswith(".json"):
+    sys.exit(f"want one visible .json file, got {names}")
+record = json.load(open(os.path.join(directory, names[0]), encoding="utf-8"))
+keys = {"paneKey", "terminalHandle", "projectPath", "pid", "startedAt", "endedAt"}
+if set(record) != keys:
+    sys.exit(f"keys {sorted(record)}")
+def utc(value):
+    moment = datetime.fromisoformat(value)
+    if moment.utcoffset() != timedelta(0):
+        raise ValueError(f"not UTC: {value}")
+    return moment
+want = {"paneKey": pane, "terminalHandle": None if handle == "null" else handle, "projectPath": project}
+for key, value in want.items():
+    if record[key] != value:
+        sys.exit(f"{key}: {record[key]!r} != {value!r}")
+if type(record["pid"]) is not int or (pid and record["pid"] != int(pid)):
+    sys.exit(f"pid: {record['pid']!r} != {pid}")
+if not re.fullmatch(rf"\d{{8}}T\d{{6}}\.\d{{6}}Z-{record['pid']}\.json", names[0]):
+    sys.exit(f"launcher filename has no UTC start and pid: {names[0]}")
+started = utc(record["startedAt"])
+if state == "running":
+    if record["endedAt"] is not None:
+        sys.exit(f"endedAt while running: {record['endedAt']!r}")
+elif record["endedAt"] is None or utc(record["endedAt"]) < started:
+    sys.exit(f"endedAt: {record['endedAt']!r} (startedAt {record['startedAt']})")
+print("ok")
+PY
+}
+# expect_record NAME DIR PANE HANDLE PROJECT STATE [EXIT]: the wrapper's pid is the PPID the fake takt saw.
+expect_record() {
+  local want_code="${7:-0}" got pid
+  pid="$(sed -n 's/^PPID=//p' <<< "$out" | head -n 1)"
+  got="$(check_record "$2" "$3" "$4" "$5" "$pid" "$6" 2>&1)" || true
+  if [[ $code -eq $want_code && "$got" == ok ]]; then ok; else ng "$1 (exit $code, want $want_code): $got" "$out"; fi
+}
+expect_no_record() { # NAME DIR
+  if [[ $code -eq 0 ]] && ! ls -A "$2" 2> /dev/null | grep -q .; then ok; else ng "$1 (exit $code)" "$out$(ls -A "$2" 2> /dev/null)"; fi
+}
+
+launch_project="$HOME/elsewhere/launch"
+mkproj "$launch_project"
+launchers="$tmp/launchers"
+pane="tab-1:leaf-1"
+
+rm -rf "$launchers"
+run "$launch_project" ORCA_AGENT_PANE="$pane" ORCA_TERMINAL_HANDLE=term_example \
+  AGENT_BOARD_TAKT_LAUNCHER_DIR="$launchers" FAKE_LAUNCHER_DIR="$launchers" \
+  FAKE_LAUNCHER_SNAPSHOT="$tmp/launcher-snapshot.json" -- run
+expect_line "launcher: run still starts takt" "ARGS=run"
+expect_record "launcher: run writes a record and fills in endedAt" "$launchers" "$pane" term_example "$launch_project" ended
+python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); sys.exit(0 if r["paneKey"] == "tab-1:leaf-1" and r["endedAt"] is None else 1)' \
+  "$tmp/launcher-snapshot.json" 2> /dev/null && ok \
+  || ng "launcher: the record is in place with endedAt null while takt runs" "$(cat "$tmp/launcher-snapshot.json" 2> /dev/null)"
+
+rm -rf "$launchers"
+run "$launch_project" ORCA_AGENT_PANE="$pane" AGENT_BOARD_TAKT_LAUNCHER_DIR="$launchers" -- watch
+expect_record "launcher: watch writes a record (no handle -> null)" "$launchers" "$pane" null "$launch_project" ended
+
+rm -rf "$launchers"
+run "$launch_project" ORCA_AGENT_PANE="$pane" AGENT_BOARD_TAKT_LAUNCHER_DIR="$launchers" -- list
+expect_line "launcher: list still starts takt" "ARGS=list"
+expect_no_record "launcher: list writes no record" "$launchers"
+
+rm -rf "$launchers"
+run "$launch_project" AGENT_BOARD_TAKT_LAUNCHER_DIR="$launchers" -- run
+expect_line "launcher: run without ORCA_AGENT_PANE still starts takt" "ARGS=run"
+expect_no_record "launcher: no ORCA_AGENT_PANE writes no record" "$launchers"
+
+rm -rf "$launchers"
+run "$launch_project" ORCA_AGENT_PANE="$pane" AGENT_BOARD_TAKT_LAUNCHER_DIR="$launchers" FAKE_TAKT_EXIT=3 -- run
+expect_record "launcher: a failing takt gets endedAt and its exit status" "$launchers" "$pane" null "$launch_project" ended 3
+
+rm -rf "$launchers"
+run "$launch_project" ORCA_AGENT_PANE="$pane" AGENT_BOARD_TAKT_LAUNCHER_DIR="$launchers" FAKE_TAKT_SIGNAL=TERM -- run
+expect_record "launcher: a takt killed by a signal gets endedAt" "$launchers" "$pane" null "$launch_project" ended 143
+
+rm -rf "$launchers"
+run "$launch_project" ORCA_AGENT_PANE="$pane" AGENT_BOARD_TAKT_LAUNCHER_DIR="$launchers" -- --pipeline -t x
+expect_record "launcher: pipeline mode writes a record" "$launchers" "$pane" null "$launch_project" ended
+
+rm -rf "$launchers"
+run "$launch_project" ORCA_AGENT_PANE="$pane" AGENT_BOARD_TAKT_LAUNCHER_DIR="$launchers" -- run
+run "$launch_project" ORCA_AGENT_PANE="$pane" AGENT_BOARD_TAKT_LAUNCHER_DIR="$launchers" -- run
+count="$(ls "$launchers" 2> /dev/null | grep -c '\.json$' || true)"
+[[ $code -eq 0 && "$count" == 2 ]] && ok || ng "launcher: two runs leave two records (got $count)" "$(ls -A "$launchers" 2> /dev/null)"
+
+default_launchers="$HOME/.local/state/agent-board/takt-launchers"
+rm -rf "$default_launchers"
+run "$launch_project" ORCA_AGENT_PANE="$pane" -- run
+expect_record "launcher: default directory under ~/.local/state" "$default_launchers" "$pane" null "$launch_project" ended
+rm -rf "$default_launchers"
+
+# projectPath is the main checkout, also when takt starts in a linked worktree.
+git -C "$launch_project" -c user.email=t@example.invalid -c user.name=t commit -q --allow-empty -m init
+git -C "$launch_project" worktree add -q "$HOME/elsewhere/launch-wt" -b login-fix
+rm -rf "$launchers"
+run "$HOME/elsewhere/launch-wt" ORCA_AGENT_PANE="$pane" AGENT_BOARD_TAKT_LAUNCHER_DIR="$launchers" -- run
+expect_record "launcher: projectPath is the main checkout" "$launchers" "$pane" null "$launch_project" ended
+
+# A directory that cannot be written: takt still starts, with its exit status.
+printf 'not a directory\n' > "$tmp/blocked"
+run "$launch_project" ORCA_AGENT_PANE="$pane" AGENT_BOARD_TAKT_LAUNCHER_DIR="$tmp/blocked/launchers" -- run
+expect_line "launcher: an unwritable directory does not stop takt" "ARGS=run"
+run "$launch_project" ORCA_AGENT_PANE="$pane" AGENT_BOARD_TAKT_LAUNCHER_DIR="$tmp/blocked/launchers" FAKE_TAKT_EXIT=4 -- run
+[[ $code -eq 4 ]] && grep -qxF "ARGS=run" <<< "$out" && ok \
+  || ng "launcher: an unwritable directory keeps takt's exit status (exit $code)" "$out"
+
+# archive_runs (EXIT trap) still runs next to the endedAt update. A copy of the
+# wrapper finds fake takt-archive-runs / takt-pr-report next to itself.
+mkdir -p "$tmp/bin-copy"
+cp "$wrapper" "$tmp/bin-copy/takt"
+printf '#!/bin/sh\necho archived >> "%s"\n' "$tmp/archive-calls" > "$tmp/bin-copy/takt-archive-runs"
+printf '#!/bin/sh\nexit 0\n' > "$tmp/bin-copy/takt-pr-report"
+chmod +x "$tmp/bin-copy/takt" "$tmp/bin-copy/takt-archive-runs" "$tmp/bin-copy/takt-pr-report"
+run_copy() { # run_copy DIR [ENV=VALUE ...] -- ARGS...
+  local dir="$1"; shift
+  local envs=()
+  while [[ $# -gt 0 && "$1" != "--" ]]; do envs+=("$1"); shift; done
+  [[ "${1:-}" == "--" ]] && shift
+  code=0
+  out="$(cd "$dir" && env -u TAKT_NO_ARCHIVE PATH="$tmp/bin-real:/usr/bin:/bin" ${envs[@]+"${envs[@]}"} "$test_bash" "$tmp/bin-copy/takt" "$@" 2>&1)" || code=$?
+}
+for args in run list; do
+  rm -rf "$launchers" "$tmp/archive-calls"
+  run_copy "$launch_project" ORCA_AGENT_PANE="$pane" AGENT_BOARD_TAKT_LAUNCHER_DIR="$launchers" FAKE_TAKT_EXIT=5 -- $args
+  [[ $code -eq 5 && "$(cat "$tmp/archive-calls" 2> /dev/null)" == archived ]] && ok \
+    || ng "launcher: archive_runs runs once after '$args' (exit $code)" "$out$(cat "$tmp/archive-calls" 2> /dev/null)"
+done
+rm -rf "$launchers" "$tmp/archive-calls"
+run_copy "$launch_project" ORCA_AGENT_PANE="$pane" AGENT_BOARD_TAKT_LAUNCHER_DIR="$launchers" FAKE_TAKT_EXIT=5 -- run
+expect_record "launcher: endedAt is written next to archive_runs" "$launchers" "$pane" null "$launch_project" ended 5
+rm -rf "$launchers" "$tmp/archive-calls"
 
 printf '%d passed, %d failed (%s)\n' "$pass" "$fail" "$("$test_bash" -c 'echo $BASH_VERSION')"
 [[ $fail -eq 0 ]]

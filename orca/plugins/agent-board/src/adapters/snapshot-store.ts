@@ -8,7 +8,7 @@ import { readOptional } from './files'
 // machine, readable by its owner only.
 
 /** Raise this when BoardSnapshot changes shape: a file written by an older board is then ignored. */
-export const SNAPSHOT_FORMAT = 1
+export const SNAPSHOT_FORMAT = 2
 
 export function lastSnapshotPath(home: string) {
   return join(home, '.local', 'state', 'agent-board', 'last-snapshot.json')
@@ -16,8 +16,8 @@ export function lastSnapshotPath(home: string) {
 
 function isSnapshot(value: unknown): value is BoardSnapshot {
   if (typeof value !== 'object' || value === null) return false
-  const { pinned, groups, updatedAt, errors } = value as Record<string, unknown>
-  return Array.isArray(pinned) && Array.isArray(groups) && Array.isArray(errors) &&
+  const { tiles, roots, pinned, groups, updatedAt, errors } = value as Record<string, unknown>
+  return Array.isArray(tiles) && Array.isArray(roots) && Array.isArray(pinned) && Array.isArray(groups) && Array.isArray(errors) &&
     typeof updatedAt === 'number' && Number.isFinite(updatedAt)
 }
 

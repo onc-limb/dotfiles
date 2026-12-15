@@ -1,6 +1,6 @@
 // The worker's conversation, step-log and send requests with every outside call swapped:
 // the chat send, takt-mcp and logs are stand-ins and terminal.sendText is answered by mockHost.
-import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
+import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { AdapterTimeoutError } from './adapters/exec'
 import { createActivate } from './worker'
 import { CONVERSATION, SEND, SNAPSHOT, TAKT_STEPS } from './requests.js'
@@ -9,9 +9,9 @@ import { CommandFailedError, SOURCE_TIMEOUT } from './adapters/exec'
 import { listWorktrees, sendToChat } from './adapters/orca'
 import { TaktMcpError } from './adapters/mcp'
 import type { tellRun } from './adapters/takt'
-import type { Agent, BoardSnapshot, Conversation, SendInput, TaktProject, TaskLedger, Worktree } from './protocol'
+import type { Agent, BoardSnapshot, Conversation, SendInput, TaktLauncher, TaktProject, TaskLedger, Worktree } from './protocol'
 import { createSender } from './sender.js'
-import { resolveSelection, selectTiles, sendAddress, splitOverall, targetKey } from './tiles.js'
+import { numberTiles, resolveSelection, sendAddress, targetKey } from './tiles.js'
 import { selectedTargetLabel, targetLabels } from './tile-view.js'
 
 const HOME = '/home/example'
@@ -63,6 +63,7 @@ function setup(options: {
   listWorktreesFails?: () => boolean
   terminal?: (params: { terminalId: string; text: string; enter?: boolean }) => unknown
   ledgers?: () => TaskLedger[]
+  launchers?: TaktLauncher[]
 } = {}) {
   const calls: Calls = { chat: [], tell: [], read: [], steps: [], terminal: [], trees: 0, takt: 0 }
   const host = mockHost({
@@ -86,7 +87,7 @@ function setup(options: {
     },
     listGoals: async () => [], readQuota: async () => null,
     readGitHubRepository: async () => null, readGitStatus: async () => ({ dirty: false, unpushed: 0 }),
-    listPullRequests: async () => [], listLedgers: async () => options.ledgers?.() ?? [],
+    listPullRequests: async () => [], listLedgers: async () => options.ledgers?.() ?? [], listLaunchers: async () => options.launchers ?? [],
     readLastSnapshot: async () => null, writeLastSnapshot: async () => {}
   }, {
     sendToChat: async (id: string, text: string, now: boolean) => {
@@ -120,7 +121,7 @@ function setup(options: {
 
 const invalid = (error: unknown) => (error as { code?: string }).code === 'invalid_params'
 
-const rowsIn = (snapshot: BoardSnapshot) => [...snapshot.pinned, ...snapshot.groups.flatMap(({ rows }) => rows)]
+const numbered = (snapshot: BoardSnapshot) => numberTiles(new Map(), snapshot.tiles).tiles
 
 async function withWorker(context: ReturnType<typeof setup>, body: (worker: Awaited<ReturnType<typeof mountWorker>>) => Promise<void>) {
   const worker = await context.mount()
@@ -219,7 +220,7 @@ test('terminal: snapshot address is selectable without notifications and reaches
   let address: string | undefined = 'terminal-from-ps'
   let state: Agent['state'] = 'waiting'
   const context = setup({ taktClone: () => false, listWorktrees: () => listWorktrees(async () => JSON.stringify({ result: { worktrees: [{
-    ...worktree([]), workspaceKind: 'git', agents: [{
+    ...worktree([]), path: ROOT, workspaceKind: 'git', agents: [{
       agentType: TERMINAL_AGENT.agent, state, updatedAt: NOW,
       paneKey: TERMINAL_AGENT.paneKey, orcaSessionId: TERMINAL_AGENT.orcaSessionId, address
     }]
@@ -232,8 +233,8 @@ test('terminal: snapshot address is selectable without notifications and reaches
     ] as const) {
       address = id
       state = nextState
-      const rows = rowsIn(await worker.request(SNAPSHOT, { scope }))
-      const selection = resolveSelection(selectTiles(rows).tiles, MAIN, undefined, notificationIds)
+      const tiles = numbered(await worker.request(SNAPSHOT, { scope }))
+      const selection = resolveSelection(tiles, TERMINAL_AGENT.paneKey, undefined, notificationIds)
       assert.equal(selection.candidates.length, 1)
       assert.ok(selection.target?.kind === 'terminal')
       assert.equal(selection.target.terminalId, id)
@@ -244,47 +245,39 @@ test('terminal: snapshot address is selectable without notifications and reaches
       { terminalId: 'terminal-from-refresh', text: 'hello', enter: true }
     ])
     notificationIds.set(TERMINAL_AGENT.paneKey, 'terminal-from-notification')
-    const rows = rowsIn(await worker.request(SNAPSHOT, { scope: 'fast' }))
-    const override = resolveSelection(rows, MAIN, undefined, notificationIds).target
+    const tiles = numbered(await worker.request(SNAPSHOT, { scope: 'fast' }))
+    const override = resolveSelection(tiles, TERMINAL_AGENT.paneKey, undefined, notificationIds).target
     assert.ok(override?.kind === 'terminal')
     assert.equal(override.terminalId, 'terminal-from-notification')
     notificationIds.clear()
     address = undefined
-    const withoutId = rowsIn(await worker.request(SNAPSHOT, { scope: 'all' }))
-    assert.deepEqual(resolveSelection(withoutId, MAIN, undefined, notificationIds).candidates, [])
+    const withoutId = numbered(await worker.request(SNAPSHOT, { scope: 'all' }))
+    assert.deepEqual(resolveSelection(withoutId, TERMINAL_AGENT.paneKey, undefined, notificationIds).candidates, [])
   })
 })
 
-for (const [scenario, firstTitle, secondTitle, labelEnd] of [
-  ['SCN-U6-P1: different titles', 'First', 'Second', ' · Second'],
-  ['SCN-U6-N1: a title matching the other session identifier', null, 'sess-a', ' · sess-a · sess-b']
-] as const) {
-  test(`chat: ${scenario} shows the selected recipient and sends to its session`, async () => {
-    const first = { ...CHAT_AGENT, title: firstTitle, orcaSessionId: 'sess-a' }
-    const second = { ...CHAT_AGENT, title: secondTitle, paneKey: 'structured-agent-session-2', orcaSessionId: 'sess-b' }
-    const context = setup({ agents: () => [first, second], taktClone: () => false })
-    await withWorker(context, async (worker) => {
-      const rows = rowsIn(await worker.request(SNAPSHOT, { scope: 'fast' }))
-      const terminalIds = new Map<string, string>()
-      const initial = resolveSelection(rows, MAIN, undefined, terminalIds)
-      const labels = targetLabels(initial.candidates)
-      assert.equal(labels.size, 2)
-      assert.equal(new Set(labels.values()).size, 2)
-      const selected = [...labels].find(([, label]) => label.endsWith(labelEnd))
-      assert.ok(selected)
-      const [selectedKey, optionLabel] = selected
-      const chosen = resolveSelection(rows, MAIN, selectedKey, terminalIds)
-      assert.ok(chosen.row && chosen.target)
-      assert.equal(targetKey(chosen.target), selectedKey)
+test('two agents in one root have distinct selectable tiles, each sending to its own session', async () => {
+  const first = { ...CHAT_AGENT, title: 'Same title', orcaSessionId: 'sess-a' }
+  const second = { ...first, paneKey: 'structured-agent-session-2', orcaSessionId: 'sess-b' }
+  const context = setup({ listWorktrees: async () => [{ ...worktree([first, second]), path: ROOT }] })
+  await withWorker(context, async (worker) => {
+    const tiles = numbered(await worker.request(SNAPSHOT, { scope: 'fast' }))
+    assert.equal(tiles.length, 2)
+    const labels = []
+    for (const agent of [first, second]) {
+      const chosen = resolveSelection(tiles, agent.paneKey, undefined, new Map())
+      assert.ok(chosen.row && chosen.target?.kind === 'chat')
+      assert.equal(chosen.candidates.length, 1)
+      assert.equal(chosen.target.orcaSessionId, agent.orcaSessionId)
       const heading = selectedTargetLabel(chosen, targetLabels(chosen.candidates))
-      assert.equal(heading, `送り先 ［${chosen.number}］ ${chosen.row.name} → ${optionLabel}`)
-      assert.ok(heading.includes(secondTitle))
-      assert.notEqual(heading, selectedTargetLabel(initial, labels))
-      assert.equal((await worker.request(SEND, { target: sendAddress(chosen.target), text: 'second', mode: 'queue' })).status, 'accepted')
-      assert.deepEqual(context.calls.chat, [['sess-b', 'second', false]])
-    })
+      assert.match(heading, new RegExp(`［${chosen.number}］ Same title`))
+      labels.push(heading)
+      assert.equal((await worker.request(SEND, { target: sendAddress(chosen.target), text: 'check', mode: 'queue' })).status, 'accepted')
+    }
+    assert.notEqual(labels[0], labels[1])
+    assert.deepEqual(context.calls.chat, [['sess-a', 'check', false], ['sess-b', 'check', false]])
   })
-}
+})
 
 for (const [label, answer, reason] of [
   ['not accepted', () => ({ accepted: false }), 'ターミナルが送信を受け付けませんでした'],
@@ -452,22 +445,20 @@ test('reads TAKT steps from the run folder the worker found, not from a path the
   })
 })
 
-test('terminal: an agent moved from the root to its task ledger row is sent to through the same path', async () => {
+test('terminal: a ledger-tied pane still sends through the same terminal path', async () => {
   const task = `${ROOT}/worktrees/example-project/login-fix`
   const rootWorkspace: Worktree = {
     path: ROOT, repo: 'example-root', kind: 'folder', displayName: 'example-root', branch: null,
     agents: [{ ...TERMINAL_AGENT, terminalId: 'terminal-7' }], lastActivityAt: NOW
   }
-  const ledger = {
+  const ledger: TaskLedger = {
     paneKey: TERMINAL_AGENT.paneKey, terminalHandle: 'term_example', root: ROOT, project: 'example-project', slug: 'login-fix',
-    name: 'Login fix', worktreePath: task, branch: 'login-fix', agent: 'codex', createdAt: new Date(NOW).toISOString()
-  } as TaskLedger
+    name: 'Login fix', worktreePath: task, branch: 'login-fix', agent: 'codex', createdAt: new Date(NOW).toISOString(), endedAt: null
+  }
   const context = setup({ listWorktrees: async () => [rootWorkspace], ledgers: () => [ledger] })
   await withWorker(context, async (worker) => {
     const snapshot = await worker.request(SNAPSHOT, { scope: 'fast' })
-    const { tileEntries, panels } = splitOverall(rowsIn(snapshot))
-    const { tiles } = selectTiles(tileEntries)
-    assert.deepEqual(panels, [])
+    const tiles = numbered(snapshot)
     const tile = tiles.find(({ row }) => row.path === task)
     assert.ok(tile, 'the task row is a tile')
     const selection = resolveSelection(tiles, tile.row.key, undefined, new Map())
@@ -478,24 +469,29 @@ test('terminal: an agent moved from the root to its task ledger row is sent to t
   })
 })
 
-test('terminal: the overall panel sends through the same worker path as a tile', async () => {
+test('a linked running TAKT is an alternate recipient and sends through tellRun', async () => {
   const context = setup({
-    listWorktrees: async () => [{
-      path: ROOT, repo: 'example-root', kind: 'folder', displayName: 'example-root', branch: null,
-      agents: [{ ...TERMINAL_AGENT, terminalId: TERMINAL.terminalId }], lastActivityAt: NOW
+    listWorktrees: async () => [
+      { ...worktree([{ ...TERMINAL_AGENT, terminalId: TERMINAL.terminalId }]), path: ROOT },
+      worktree([])
+    ],
+    launchers: [{
+      paneKey: TERMINAL.paneKey, terminalHandle: null, projectPath: MAIN, pid: 42,
+      startedAt: new Date(NOW - 1000).toISOString(), endedAt: null
     }]
   })
   await withWorker(context, async (worker) => {
-    const snapshot = await worker.request(SNAPSHOT, { scope: 'fast' })
-    const { tileEntries, panels } = splitOverall(rowsIn(snapshot))
-    const { tiles } = selectTiles(tileEntries)
-    assert.equal(tiles.length, 0)
-    assert.equal(panels.length, 1)
-    const selection = resolveSelection(tiles, panels[0].row.key, undefined, new Map(), undefined, panels)
-    assert.ok(selection.target?.kind === 'terminal')
-    assert.equal(selection.target.orcaSessionId, TERMINAL_AGENT.orcaSessionId)
-    const result = await worker.request(SEND, { target: sendAddress(selection.target), text: 'show the progress', mode: 'queue' })
-    assert.equal(result.status, 'accepted')
-    assert.deepEqual(context.calls.terminal, [{ terminalId: TERMINAL.terminalId, text: 'show the progress', enter: true }])
+    const tiles = numbered(await worker.request(SNAPSHOT, { scope: 'fast' }))
+    const initial = resolveSelection(tiles, TERMINAL.paneKey, undefined, new Map())
+    assert.equal(initial.target?.kind, 'terminal')
+    const run = initial.candidates.find(({ kind }) => kind === 'takt')
+    assert.ok(run)
+    const chosen = resolveSelection(tiles, TERMINAL.paneKey, targetKey(run), new Map())
+    assert.equal(chosen.target?.kind, 'takt')
+    assert.equal((await worker.request(SEND, {
+      target: sendAddress(chosen.target), text: 'check the PR', mode: 'queue'
+    })).status, 'accepted')
+    assert.deepEqual(context.calls.tell, [[MAIN, SLUG, 'check the PR']])
+    assert.deepEqual(context.calls.terminal, [])
   })
 })
