@@ -20,7 +20,7 @@ export function selectTiles(entries) {
   const stopped = []
   for (const entry of entries) {
     const { row, group } = entry
-    if (row.agents.some(({ state }) => ACTIVE_AGENTS.has(state)) || row.taktRuns.some(isRunning)) candidates.push(entry)
+    if (row.agents.some(isTiledAgent) || row.taktRuns.some(isRunning)) candidates.push(entry)
     else stopped.push({ entry, attention: group === 'attention' })
   }
   candidates.sort((a, b) => Number(b.group === 'attention') - Number(a.group === 'attention') ||
@@ -82,6 +82,15 @@ export function bandRows(visible, { tiles }) {
   const inBand = ({ row }) => !tiled.has(row.key)
   return { pinned: visible.pinned.filter(inBand),
     groups: visible.groups.map(({ group, rows }) => ({ group, rows: rows.filter(inBand) })) }
+}
+
+/**
+ * A terminal Claude is a conversation: it reports done after every reply while it waits for the next
+ * message, so it keeps its tile whatever its state. Other agents keep a tile only while they are active.
+ * @param {Agent} agent
+ */
+function isTiledAgent({ state, agent, channel, parentPaneKey }) {
+  return ACTIVE_AGENTS.has(state) || (channel === 'terminal' && agent === 'claude' && !parentPaneKey)
 }
 
 /** @param {TaktRun} run */
@@ -179,4 +188,32 @@ export function tileNumberForKey({ key, target }, count) {
   const tagName = /** @type {{tagName?: string} | null} */ (target)?.tagName
   if (tagName && ['TEXTAREA', 'INPUT', 'SELECT'].includes(tagName)) return null
   return /^[1-9]$/.test(key) && Number(key) <= count ? Number(key) : null
+}
+
+/** @typedef {{action: 'send'} | {action: 'tile', number: number} | {action: 'target', direction: -1 | 1}} Shortcut */
+
+/** Keys that work everywhere on the board, the message field included.
+ * Cmd+1..9 and Ctrl+1..9 belong to Orca, so tiles are chosen with Alt and the physical digit key.
+ * @param {{key: string, code: string, altKey: boolean, ctrlKey: boolean, metaKey: boolean, shiftKey: boolean,
+ *   isComposing?: boolean}} event @param {number} count @returns {Shortcut | null} */
+export function boardShortcut({ key, code, altKey, ctrlKey, metaKey, shiftKey, isComposing }, count) {
+  if (isComposing) return null
+  if (key === 'Enter' && (metaKey || ctrlKey) && !altKey && !shiftKey) return { action: 'send' }
+  if (!altKey || ctrlKey || metaKey || shiftKey) return null
+  const digit = /^Digit([1-9])$/.exec(code)
+  if (digit) return Number(digit[1]) <= count ? { action: 'tile', number: Number(digit[1]) } : null
+  if (code === 'ArrowUp') return { action: 'target', direction: -1 }
+  if (code === 'ArrowDown') return { action: 'target', direction: 1 }
+  return null
+}
+
+/** The recipient next to the current one among the selected tile's candidates, wrapping around.
+ * @param {{target: Target | null, candidates: Target[]}} selection @param {-1 | 1} direction
+ * @returns {string | undefined} */
+export function cycleTarget({ target, candidates }, direction) {
+  if (!candidates.length) return undefined
+  const index = target ? candidates.findIndex((candidate) => targetKey(candidate) === targetKey(target)) : -1
+  const next = index === -1 ? (direction === 1 ? 0 : candidates.length - 1)
+    : (index + direction + candidates.length) % candidates.length
+  return targetKey(candidates[next])
 }
