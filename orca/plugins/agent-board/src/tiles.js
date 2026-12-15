@@ -53,7 +53,9 @@ export function placeChildren(snapshot, shownKeys) {
       children.push(agent)
       childrenByRow.set(rowKey, children)
     }
-    return { ...entry, row: { ...entry.row, children: [] } }
+    // The parent no longer carries the child's state once the child goes back to its own row.
+    const row = { ...entry.row, children: [] }
+    return { ...entry, row, group: classifyRow(row, snapshot.updatedAt), summary: rowSummary(row) }
   })
   if (!childrenByRow.size) return snapshot
 

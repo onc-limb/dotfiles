@@ -346,7 +346,10 @@ function renderTile(entry, now) {
     element('span', row.path === row.tileRoot ? prLabel(row.pr) : `${prLabel(row.pr)} · ${gitLabel(row.git)}`)
   )
   heading.append(meta)
-  for (const child of row.children) heading.append(element('div', childAgentLine(child), 'tile-line'))
+  for (const child of row.children) {
+    const needsAnswer = child.state === 'waiting' || child.state === 'permission'
+    heading.append(element('div', `${needsAnswer ? '⚠ ' : ''}${childAgentLine(child)}`, needsAnswer ? 'tile-line attention' : 'tile-line'))
+  }
   for (const run of row.taktRuns) {
     const needsAttention = runGroup(run) === 'attention'
     const line = linkedRunLine(run, row.goals, now)
