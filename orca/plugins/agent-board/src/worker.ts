@@ -256,13 +256,20 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
     async function readGitHub(paths: string[]) {
       const found = await source('github', async () => {
         const repos = await collect(paths.map(async (path) => [path, await deps.readGitHubRepository(path)] as const))
-        const names = [...new Set(repos.values.flatMap(([, repo]) => repo ? [repo] : []))]
-        const prs = await collect(names.map(async (repo) => [repo, await deps.listPullRequests(repo)] as const))
+        // The same repository is read once per gh config folder, since each folder may be another account.
+        const lookup = (path: string, repo: string) => JSON.stringify([repo, rootForPath(roots, path)?.ghConfigDir ?? null])
+        const wanted = new Map(repos.values.flatMap(([path, repo]) => repo
+          ? [[lookup(path, repo), { repo, ghConfigDir: rootForPath(roots, path)?.ghConfigDir }] as const] : []))
+        const prs = await collect([...wanted].map(async ([key, { repo, ghConfigDir }]) =>
+          [key, await deps.listPullRequests(repo, ghConfigDir).catch((error: unknown) => {
+            // Name the repository, so a failure such as an account that cannot see it can be traced.
+            throw new Error(`${repo}: ${errorMessage(error)}`, { cause: error })
+          })] as const))
         const byRepo = new Map(prs.values)
         return {
           failure: [repos.failure, prs.failure].filter(Boolean).join(' / '),
           entries: repos.values.flatMap(([path, repo]) => {
-            const value = repo === null ? [] : byRepo.get(repo)
+            const value = repo === null ? [] : byRepo.get(lookup(path, repo))
             return value ? [[path, value] as const] : []
           })
         }
