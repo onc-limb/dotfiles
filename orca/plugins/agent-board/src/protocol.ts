@@ -121,10 +121,12 @@ export type Quota = {
   updatedAt: number
 }
 export type AdapterErrorEntry = { source: string; message: string }
+export type BoardAppearance = 'app' | 'light' | 'dark'
 export type BoardSnapshot = {
   pinned: GroupedRow[]
   groups: { group: Group; rows: GroupedRow[] }[]
   defaultScope: BoardScope
+  appearance: BoardAppearance
   quota: Quota | null
   updatedAt: number
   errors: AdapterErrorEntry[]

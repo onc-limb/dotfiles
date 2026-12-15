@@ -2,7 +2,7 @@ import { homedir } from 'node:os'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { pathKey, rootForPath, buildTasks, groupAndSort, parseRootsSetting } from './model'
 import type {
-  AdapterErrorEntry, Agent, BoardScope, BoardSnapshot, GitStatus, PullRequest, Quota, Root,
+  AdapterErrorEntry, Agent, BoardAppearance, BoardScope, BoardSnapshot, GitStatus, PullRequest, Quota, Root,
   SendInput, SendResult, SendTarget, Session, SnapshotScope, TaktProject, TaktRunAddress, Workspace,
   WorkspaceRefresh, Worktree
 } from './protocol'
@@ -123,6 +123,7 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
     const historyFailures = new Map<string, string>()
     let roots: Root[] = []
     let defaultScope: BoardScope = 'all'
+    let appearance: BoardAppearance = 'app'
     let cleanupDays = 7
     let worktrees: Worktree[] = []
     let workspaces: Workspace[] = []
@@ -153,6 +154,7 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
       const changed = JSON.stringify(roots) !== JSON.stringify(parsed)
       roots = parsed
       defaultScope = settings.defaultScope === 'work' || settings.defaultScope === 'private' ? settings.defaultScope : 'all'
+      appearance = settings.appearance === 'light' || settings.appearance === 'dark' ? settings.appearance : 'app'
       cleanupDays = typeof settings.cleanupDays === 'number' && Number.isInteger(settings.cleanupDays) &&
         settings.cleanupDays >= 0 ? settings.cleanupDays : 7
       return changed
@@ -301,7 +303,7 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
       })
       const updatedAt = deps.now()
       return {
-        ...groupAndSort(rows, updatedAt, cleanupDays), defaultScope, quota, updatedAt,
+        ...groupAndSort(rows, updatedAt, cleanupDays), defaultScope, appearance, quota, updatedAt,
         errors: [...errors].map(([source, message]): AdapterErrorEntry => ({ source, message }))
       }
     }
