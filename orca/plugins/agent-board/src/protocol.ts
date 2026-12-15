@@ -14,6 +14,15 @@ export type TaskLedger = {
   branch: string | null
   agent: 'claude' | 'codex'
   createdAt: string
+  endedAt: string | null
+}
+export type TaktLauncher = {
+  paneKey: string
+  terminalHandle: string | null
+  projectPath: string
+  pid: number
+  startedAt: string
+  endedAt: string | null
 }
 export type AgentState = 'working' | 'waiting' | 'permission' | 'done' | 'unknown'
 export type Agent = {
@@ -28,6 +37,7 @@ export type Agent = {
   channel?: 'chat' | 'terminal'
   terminalId?: string
 }
+export type ChildAgent = Agent & { rowKey: string }
 export type Worktree = {
   repo: string
   kind: 'git' | 'folder' | 'unknown'
@@ -111,6 +121,9 @@ export type TaskRow = {
   branch: string | null
   workspaceStatus: Workspace['status'] | null
   agents: Agent[]
+  children: ChildAgent[]
+  tileRoot: string | null
+  cleanupBlocked?: true
   sessions: Session[]
   taktRuns: TaktRun[]
   goals: GoalEntry[]
@@ -127,7 +140,7 @@ export type RowSummary = {
   goalCount: number
   run: { name: string; kind: string; step: string | null; position: number; total: number } | null
 }
-export type GroupedRow = { row: TaskRow; group: Group; summary: RowSummary; cleanupCandidate: boolean; representative?: Agent | null }
+export type GroupedRow = { row: TaskRow; group: Group; summary: RowSummary; cleanupCandidate: boolean }
 export type Quota = {
   windows: Partial<Record<'5h' | 'week', { pct: number; resetsAt: number | null }>>
   updatedAt: number
@@ -135,6 +148,8 @@ export type Quota = {
 export type AdapterErrorEntry = { source: string; message: string }
 export type BoardAppearance = 'app' | 'light' | 'dark'
 export type BoardSnapshot = {
+  tiles: GroupedRow[]
+  roots: Root[]
   pinned: GroupedRow[]
   groups: { group: Group; rows: GroupedRow[] }[]
   defaultScope: BoardScope

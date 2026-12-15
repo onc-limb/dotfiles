@@ -314,6 +314,68 @@ archive_runs() {
   "$bin_dir/takt-archive-runs" --quiet \
     || echo "takt wrapper: takt-archive-runs failed (see above); run records were NOT archived" >&2
 }
+
+launcher_record=''
+write_launcher_record() {
+  python3 - "$launcher_record" "$main_checkout" "$$" <<'PY'
+import json
+import os
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+record, project, pid = sys.argv[1:]
+now = datetime.now(timezone.utc)
+timestamp = now.isoformat(timespec="milliseconds")
+temporary = None
+try:
+    if record:
+        path = Path(record)
+        entry = json.loads(path.read_text(encoding="utf-8"))
+        entry["endedAt"] = timestamp
+    else:
+        configured = os.environ.get("AGENT_BOARD_TAKT_LAUNCHER_DIR")
+        directory = Path(configured) if configured else Path.home() / ".local/state/agent-board/takt-launchers"
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / f"{now.strftime('%Y%m%dT%H%M%S.%fZ')}-{pid}.json"
+        entry = {
+            "paneKey": os.environ["ORCA_AGENT_PANE"],
+            "terminalHandle": os.environ.get("ORCA_TERMINAL_HANDLE") or None,
+            "projectPath": str(Path(project).resolve()),
+            "pid": int(pid),
+            "startedAt": timestamp,
+            "endedAt": None,
+        }
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                     prefix=".", suffix=".tmp", delete=False) as file:
+        temporary = Path(file.name)
+        json.dump(entry, file)
+        file.write("\n")
+    os.replace(temporary, path)
+    temporary = None
+except (OSError, ValueError) as error:
+    print(f"takt wrapper: could not write launcher record: {error}", file=sys.stderr)
+    sys.exit(1)
+finally:
+    if temporary is not None:
+        temporary.unlink(missing_ok=True)
+if not record:
+    print(path)
+PY
+}
+
+finish_launcher_record() {
+  if [[ -n "$launcher_record" ]] && write_launcher_record; then
+    launcher_record=''
+  fi
+}
+
+finish_run() {
+  finish_launcher_record
+  archive_runs
+}
+
 # True when a task of this project failed with the Claude API credit-out
 # message after $1 (UTC, ISO 8601). Reads .takt/tasks.yaml without a YAML
 # library: each task is a block that starts with "  - ".
@@ -331,10 +393,14 @@ sys.exit(1)
 PY
 }
 run_real() {
-  trap archive_runs EXIT
+  trap finish_run EXIT
   local status=0 started
   started="$(date -u +%Y-%m-%dT%H:%M:%S)"
+  if $runs_workflow && [[ -n "${ORCA_AGENT_PANE:-}" ]]; then
+    launcher_record="$(write_launcher_record)" || launcher_record=''
+  fi
   "$real" "$@" || status=$?
+  finish_launcher_record
   if [[ "$mode" == private && "${billing:-}" == api ]] && $post_report && credit_out_since "$started"; then
     mkdir -p "$(dirname "$billing_state")"
     printf 'opencode\n' > "$billing_state"

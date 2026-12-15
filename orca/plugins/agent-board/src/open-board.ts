@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { parseBoardScope } from './board-scope.js'
-import { parseRootsSetting, pathKey, rootForPath } from './model'
+import { parseRootsSetting, rootForPath } from './model'
+import { pathKey } from './paths.js'
 
 export const OPEN_BOARD_COMMAND = 'open-board'
 
@@ -17,8 +18,7 @@ function readBoardText(path: string): string | null {
 
 // Orca opens only files inside a workspace, by a path relative to it. So each board file
 // lives in one workspace, and the command shows that workspace with the board in a tab.
-// With several board files, it opens the one whose scope (the file's first line) matches
-// the root of the focused workspace, then one with no scope, then the first.
+// Prefer the focused root, then its scope, then an empty first line, then the first file.
 export async function openBoard(
   host: OrcaWorkerApi['host'],
   settings: { boardFile?: unknown; roots?: unknown },
@@ -29,19 +29,20 @@ export async function openBoard(
     .map((line) => line.trim().replace(/^~(?=\/|$)/, home))
     .filter((line) => line.startsWith('/') && line.endsWith('.agentboard'))
   if (!paths.length) return NO_FILE
+  const { roots } = parseRootsSetting(typeof settings.roots === 'string' ? settings.roots : '', home)
   const boards = paths.flatMap((path) => {
     const text = readText(path)
-    return text === null ? [] : [{ path, scope: parseBoardScope(text) }]
+    return text === null ? [] : [{ path, ...parseBoardScope(text, roots) }]
   })
   if (!boards.length) return 'ボードのファイルが見つかりません'
 
-  const { roots } = parseRootsSetting(typeof settings.roots === 'string' ? settings.roots : '', home)
   const { workspaces } = await host.call('workspace.list', {})
   const context = await host.call('workspace.readContext', {})
   const focused = workspaces.find(({ id }) => id === context?.workspaceId)
-  const kind = focused ? rootForPath(roots, focused.path)?.kind : undefined
-  const board = boards.find(({ scope }) => scope !== undefined && scope === kind) ??
-    boards.find(({ scope }) => scope === undefined) ?? boards[0]
+  const root = focused ? rootForPath(roots, focused.path) : undefined
+  const board = boards.find((board) => board.root === root) ??
+    boards.find((board) => board.root === null && board.scope !== undefined && board.scope === root?.kind) ??
+    boards.find(({ scope, unmatched }) => scope === undefined && unmatched === null) ?? boards[0]
 
   const owner = workspaces
     .filter(({ path }) => board.path.startsWith(`${pathKey(path)}/`))

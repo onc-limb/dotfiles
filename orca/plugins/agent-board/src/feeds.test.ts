@@ -5,12 +5,34 @@ import { setImmediate } from 'node:timers/promises'
 import { createTileFeeds } from './feeds.js'
 import type { Agent, Conversation, ConversationItem, ConversationMessage, RowSummary, TaktRun } from './protocol'
 
-const historyEntry = (row: { key: string; agents: Agent[]; taktRuns: TaktRun[] }, run: RowSummary['run'] = null) =>
-  ({ row, summary: { run } })
+const historyEntry = (row: { key: string; agents: Agent[]; taktRuns: TaktRun[]; tileRoot?: string }, run: RowSummary['run'] = null) =>
+  ({ row: { tileRoot: null, ...row }, summary: { run } })
 const chatAgent: Agent = {
   agent: 'claude', state: 'working', title: null, message: null, updatedAt: 1,
   paneKey: 'structured-agent-session-1', orcaSessionId: 'sess-1', channel: 'chat'
 }
+
+test('two tiles in one root read only their own conversations and refresh by pane', async () => {
+  const calls: string[] = []
+  const feeds = createTileFeeds({
+    conversation: async (id) => {
+      calls.push(id)
+      return { entries: [], items: [], state: null, limited: false }
+    },
+    steps: async () => { throw new Error('agent tiles should read conversations') }
+  }, () => {})
+  const first = chatAgent
+  const second = { ...first, paneKey: 'structured-agent-session-2', orcaSessionId: 'sess-other' }
+  const tiles = [first, second].map((agent) => historyEntry({
+    key: agent.paneKey!, agents: [agent], taktRuns: [], tileRoot: '/home/example/src/example-root'
+  }))
+  feeds.sync(tiles, false)
+  await setImmediate()
+  assert.deepEqual(calls, ['sess-1', 'sess-other'])
+  feeds.refreshAgent(second.paneKey)
+  await setImmediate()
+  assert.deepEqual(calls, ['sess-1', 'sess-other', 'sess-other'])
+})
 
 function conversationFeed(load: (limit: number) => Promise<Conversation>) {
   const feeds = createTileFeeds({ conversation: (_id, limit) => load(limit), steps: async () => [] }, () => {})
