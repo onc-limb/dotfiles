@@ -479,6 +479,7 @@ function renderBand(visible, layout) {
 /** @param {boolean} [refreshFeeds] */
 function render(refreshFeeds = false) {
   if (!snapshot) return
+  document.documentElement.dataset.appearance = snapshot.appearance ?? 'app'
   const filter = fixedScope ?? scope ?? snapshot.defaultScope
   const visible = visibleRows(snapshot, filter, false)
   const layout = selectTiles([...visible.pinned, ...visible.groups.flatMap(({ rows }) => rows)])

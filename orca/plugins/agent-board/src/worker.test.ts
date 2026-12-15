@@ -142,7 +142,7 @@ test('keeps other sources, caches slow data, and updates the same worker through
   let workspaces: Workspace[] = [{ id: 'list-main', path: MAIN }]
   let mainTitle = 'Initial conversation'
   const host = mockHost({
-    settings: { roots: rootsSetting, defaultScope: 'work' },
+    settings: { roots: rootsSetting, defaultScope: 'work', appearance: 'light' },
     results: {
       'workspace.list': () => ({
         workspaces: workspaces.map((ws) => ({ ...ws, kind: 'worktree', name: 'sample-app', branch: 'main', hostId: 'local' })),
@@ -171,6 +171,7 @@ test('keeps other sources, caches slow data, and updates the same worker through
   try {
     const initial = await worker.request(SNAPSHOT, { scope: 'all' })
     assert.equal(initial.defaultScope, 'work')
+    assert.equal(initial.appearance, 'light')
     assert.equal(initial.pinned[0].row.path, ROOT)
     assert.equal(initial.quota?.windows['5h']?.pct, 73)
     assert.deepEqual(initial.errors, [{ source: 'ols', message: 'ols timed out' }])

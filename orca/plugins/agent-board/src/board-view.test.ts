@@ -40,7 +40,7 @@ function snapshot(waiting: boolean, showPrivate = true): BoardSnapshot {
       url: URI, branch: 'main', state: 'open', draft: false, checks: 'pending', changesRequested: false, completedAt: null
     }]]])
   })
-  return { ...groupAndSort(rows, NOW, 7), defaultScope: 'work', quota: null, errors: [], updatedAt: NOW }
+  return { ...groupAndSort(rows, NOW, 7), defaultScope: 'work', appearance: 'app', quota: null, errors: [], updatedAt: NOW }
 }
 
 test('scope and cleanup filters preserve the global attention count and drive keyboard order', () => {
