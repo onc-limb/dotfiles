@@ -8,7 +8,7 @@ import { readOptional } from './files'
 // machine, readable by its owner only.
 
 /** Raise this when BoardSnapshot changes shape: a file written by an older board is then ignored. */
-export const SNAPSHOT_FORMAT = 2
+export const SNAPSHOT_FORMAT = 3
 
 export function lastSnapshotPath(home: string) {
   return join(home, '.local', 'state', 'agent-board', 'last-snapshot.json')

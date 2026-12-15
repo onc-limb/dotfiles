@@ -1,17 +1,17 @@
 import {
-  canOpenTaskDetail, connectBoard, focusTarget, moveSelection, rememberTileHeadingScroll, restoreTileHeadingScroll,
-  visibleRows, visibleTiles
+  canOpenTaskDetail, connectBoard, drawerOpenAfter, drawerRows, drawerShown, escapeTarget, focusTarget,
+  moveSelection, rememberTileHeadingScroll, restoreTileHeadingScroll, visibleRows, visibleTiles
 } from './board-view.js'
 import { parseBoardScope } from './board-scope.js'
 import { createTileFeeds } from './feeds.js'
+import { agentMark, GROUP_LABELS, groupMark, renderMark, runMark } from './marks.js'
 import { CONVERSATION, SEND, TAKT_STEPS } from './requests.js'
 import { createSender } from './sender.js'
 import {
-  boardShortcut, cycleTarget, numberTiles, placeChildren, resolveSelection, sendAddress, sendModes, targetKey, tileLayout, tileNumberForKey
+  boardShortcut, cycleTarget, numberTiles, placeChildren, resolveSelection, sendAddress, sendModes, targetKey, tileNumberForKey, tileSlots
 } from './tiles.js'
 import { AGENT_LABELS, RUN_LABELS, boardTime, childAgentLine, duration, element as createElement,
-  gitLabel, linkedRunLine, prLabel, renderHistory, selectedTargetLabel, targetLabels } from './tile-view.js'
-import { runGroup } from './run-state.js'
+  gitLabel, linkedRunLine, prLabel, renderHistory, runSegments, selectedTargetLabel, targetLabels } from './tile-view.js'
 
 /** @typedef {import('./protocol').BoardScope} BoardScope */
 /** @typedef {import('./protocol').BoardSnapshot} BoardSnapshot */
@@ -19,8 +19,8 @@ import { runGroup } from './run-state.js'
 /** @typedef {import('./protocol').TaskRow} TaskRow */
 /** @typedef {import('./protocol').TaktRun} TaktRun */
 
-const GROUP_LABELS = { attention: '要対応', active: '進行中', recent: '最近終わった（24 時間）', idle: '止まっている' }
-const STEP_MARKS = { done: '✓ 済', current: '▶ いま', pending: '□ まだ' }
+const STEP_LABELS = { done: '済', current: 'いま', pending: 'まだ' }
+const NO_TASKS = '表示するワークツリーなし'
 
 /** @template {keyof HTMLElementTagNameMap} T @param {T} tag @param {string} [text] @param {string} [className] */
 function element(tag, text, className) {
@@ -36,7 +36,12 @@ function required(id) {
 
 const board = required('board')
 const tiles = required('tiles')
-const band = required('band')
+const loading = required('loading')
+const menu = required('menu')
+const menuAttention = required('menu-attention')
+const drawer = required('drawer')
+const drawerClose = required('drawer-close')
+const drawerSummary = required('drawer-summary')
 const cleanup = /** @type {HTMLInputElement} */ (required('cleanup-only'))
 const tasks = required('tasks')
 const detail = required('detail')
@@ -45,13 +50,9 @@ const detailContent = required('detail-content')
 const detailHistory = required('detail-history')
 const back = required('back')
 const errors = required('errors')
-const parallel = required('parallel')
-const attention = required('attention')
-const quota = required('quota')
 const updated = required('updated')
 const scopeButtons = document.querySelectorAll('button[data-scope]')
 const scopeSwitch = /** @type {HTMLFieldSetElement} */ (document.querySelector('fieldset[aria-label="表示範囲"]'))
-const boardScopeLabel = required('board-scope')
 const refreshButton = required('refresh')
 const message = /** @type {HTMLTextAreaElement} */ (required('message'))
 const composer = /** @type {HTMLFormElement} */ (required('composer'))
@@ -89,8 +90,9 @@ const terminalIds = new Map()
 let selection = resolveSelection([], undefined, undefined, terminalIds)
 /** @type {import('./tiles.js').NumberedTile[]} */
 let tiled = []
+let drawerOpen = false
 /** @type {string[]} */
-let bandKeys = []
+let drawerKeys = []
 /** @type {Set<string>} */
 const expanded = new Set()
 /** @type {Map<string, HTMLButtonElement>} */
@@ -136,7 +138,7 @@ function appendProgress(target, run, key) {
   if (progress) {
     const bar = element('div', undefined, 'steps')
     for (const step of progress.mainline) {
-      const marker = disclosure(JSON.stringify([key, step.workflow, step.step]), `${STEP_MARKS[step.mark]} ${step.step}（${step.count} 回）`)
+      const marker = disclosure(JSON.stringify([key, step.workflow, step.step]), `${STEP_LABELS[step.mark]} ${step.step}（${step.count} 回）`)
       marker.dataset.mark = step.mark
       if (step.children.length) {
         const children = element('ul')
@@ -218,10 +220,15 @@ function renderTask({ row, group, summary, cleanupCandidate }) {
   button.type = 'button'
   button.dataset.key = row.key
   button.title = row.path
-  const prefix = (group === 'attention' ? '⚠ ' : group === 'active' ? '▶ ' : group === 'recent' ? '✓ ' : '') + (row.isRoot ? '★ ' : '')
-  button.append(element('strong', `${prefix}${rowTitle(row)}`, 'task-name'))
+  const title = row.isRoot ? `★ ${rowTitle(row)}` : rowTitle(row)
+  button.append(element('strong', title, 'task-name'))
   const age = snapshot && row.lastActivityAt != null ? `${duration(Math.max(0, snapshot.updatedAt - row.lastActivityAt))}前` : ''
-  button.append(element('small', [row.kind, cleanupCandidate ? '片付けの候補' : '', age].filter(Boolean).join(' · ')))
+  const meta = element('span', undefined, 'task-meta')
+  const status = element('small')
+  status.append(renderMark(document, groupMark(group)))
+  meta.append(status, element('small', [row.kind, age].filter(Boolean).join(' · ')))
+  if (cleanupCandidate) meta.append(element('small', '片付けの候補', 'cleanup-badge'))
+  button.append(meta)
   const { agent, run, goalCount, runCount } = summary
   const activeStep = run?.step ? ` ${run.step}${run.position ? `（${run.position}/${run.total}）` : ''}` : ''
   const label = [agent ? agentLabel(agent) : '',
@@ -318,48 +325,74 @@ function historyNode(key) {
   return view.node
 }
 
-/** @param {TaskRow} row @param {string} title @param {string} className */
-function selectableCard(row, title, className) {
-  const card = element('article', undefined, className)
+/** @param {import('./tiles.js').NumberedTile} entry @param {number} now @param {HTMLElement} caption */
+function renderTile({ row, group, number }, now, caption) {
+  const tile = element('article', undefined, 'tile')
+  tile.dataset.group = group
   const heading = element('div', undefined, 'tile-heading')
+  const title = rowTitle(row)
   const button = element('button', title, 'tile-select')
   button.type = 'button'
   button.dataset.key = row.key
-  button.title = row.path
+  button.title = `${title}\n${row.path}`
+  button.setAttribute('aria-label', `${number} ${title}`)
   button.setAttribute('aria-pressed', String(selection.key === row.key))
   selectionButtons.set(row.key, button)
-  heading.append(button)
-  card.append(heading)
-  card.dataset.selected = String(selection.key === row.key)
-  card.addEventListener('click', () => selectRow(row.key))
-  return { card, heading }
-}
-
-/** @param {import('./tiles.js').NumberedTile} entry @param {number} now */
-function renderTile(entry, now) {
-  const { row, group, number } = entry
-  const { card: tile, heading } = selectableCard(row, `${number} ${rowTitle(row)}`, 'tile')
+  heading.append(caption, button)
+  tile.append(heading)
+  tile.dataset.selected = String(selection.key === row.key)
+  tile.addEventListener('click', () => selectRow(row.key))
   const meta = element('div', undefined, 'tile-meta')
+  const status = renderMark(document, agentMark(row.agents[0].state))
+  status.classList.add('status-badge')
   meta.append(
-    element('span', `${group === 'attention' ? '⚠ ' : group === 'active' ? '▶ ' : ''}${AGENT_LABELS[row.agents[0].state]}`,
-      group === 'attention' ? 'attention' : undefined),
+    status,
     element('span', row.path === row.tileRoot ? prLabel(row.pr) : `${prLabel(row.pr)} · ${gitLabel(row.git)}`)
   )
   heading.append(meta)
   for (const child of row.children) {
-    const needsAnswer = child.state === 'waiting' || child.state === 'permission'
-    heading.append(element('div', `${needsAnswer ? '⚠ ' : ''}${childAgentLine(child)}`, needsAnswer ? 'tile-line attention' : 'tile-line'))
+    const node = element('div', undefined, 'tile-line')
+    node.append(renderMark(document, agentMark(child.state), { label: childAgentLine(child) }))
+    heading.append(node)
   }
   for (const run of row.taktRuns) {
-    const needsAttention = runGroup(run) === 'attention'
-    const line = linkedRunLine(run, row.goals, now)
-    const node = element('div', needsAttention ? `⚠ ${line}` : line, 'tile-line')
-    node.classList.toggle('attention', needsAttention)
+    const node = element('div', undefined, 'tile-line')
+    node.append(renderMark(document, runMark(run), { label: linkedRunLine(run, row.goals, now) }))
+    const segments = runSegments(run)
+    if (segments.length) {
+      const progress = element('span', undefined, 'run-progress')
+      progress.setAttribute('aria-hidden', 'true')
+      progress.append(...segments.map((mark) => {
+        const segment = element('span')
+        segment.dataset.mark = mark
+        return segment
+      }))
+      node.append(progress)
+    }
     heading.append(node)
   }
   if (detailKey !== row.key) tile.append(historyNode(row.key))
   tile.addEventListener('dblclick', () => openDetail(row.key))
   return tile
+}
+
+function renderSlots() {
+  const updatedAt = snapshot?.updatedAt
+  tiles.replaceChildren(...tileSlots(tiled).map(({ area, number, column, row, tile }) => {
+    const caption = element('div', undefined, 'slot-caption')
+    caption.append(element('kbd', `⌃⇧${number}`))
+    if (area === 'main') caption.append(element('span', 'メイン', 'main-badge'))
+    const card = tile && updatedAt !== undefined
+      ? renderTile(tile, updatedAt, caption)
+      : element('article', undefined, 'tile tile-empty')
+    if (!tile) card.append(caption, element('strong', '空き'), element('span', 'エージェントを起動すると入る', 'empty'))
+    card.dataset.area = area
+    if (area === 'grid') {
+      card.style.setProperty('--slot-column', String(column + 1))
+      card.style.setProperty('--slot-row', String(row))
+    }
+    return card
+  }))
 }
 
 function draftTarget() {
@@ -431,11 +464,17 @@ function selectRow(key) {
 }
 
 /** @param {string} key */
+function scrollToSelectedTile(key) {
+  if (selection.key !== key) return
+  selectionButtons.get(key)?.closest('article')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
+/** @param {string} key */
 function openDetail(key) {
   if (!canOpenTaskDetail(key, selection.key, selectionButtons.has(key), sender.busy)) return
   if (selectionButtons.has(key)) selectRow(key)
   else {
-    // A strip row is not a tile: clear the target so a message cannot go to the previously selected tile.
+    // Clear the target to prevent sending a message to the previously selected tile from a drawer row.
     selection = resolveRecipient(undefined)
     renderComposer()
   }
@@ -448,7 +487,9 @@ function closeDetail() {
   const key = detailKey
   detailKey = undefined
   render()
-  if (key) (selectionButtons.get(key) ?? taskButtons.get(key))?.focus({ preventScroll: true })
+  if (key === undefined) return
+  const returnFocus = selectionButtons.get(key) ?? (drawer.hidden ? undefined : taskButtons.get(key)) ?? menu
+  returnFocus.focus({ preventScroll: true })
 }
 
 function renderErrors() {
@@ -460,25 +501,56 @@ function renderErrors() {
   errors.hidden = items.length === 0
 }
 
-/** @param {ReturnType<typeof visibleRows>} visible @param {GroupedRow[]} overflow
- * @param {GroupedRow[]} allBandRows */
-function renderBand({ pinned, groups }, overflow, allBandRows) {
-  const cleanupCount = allBandRows.filter(({ cleanupCandidate }) => cleanupCandidate).length
-  const needsAttention = allBandRows.concat(overflow).filter(({ group }) => group === 'attention').length
-  required('band-title').textContent =
-    `帯 ${allBandRows.length + overflow.length}（要対応 ${needsAttention}・片付けの候補 ${cleanupCount}）・タイルに入らなかった ${overflow.length}`
-  band.hidden = false
-  const visibleOverflow = overflow.filter(({ group }) => group !== 'idle' || !cleanup.checked)
-  bandKeys = [...visibleOverflow, ...pinned, ...groups.flatMap(({ rows }) => rows)].map(({ row }) => row.key)
+/** @param {'toggle' | 'close'} action */
+function setDrawer(action, { focusFirst = false } = {}) {
+  const detailOpen = detailKey !== undefined
+  // closeDetail moves focus back to the tile; a shortcut typed in the message field must leave the field in use,
+  // or the next digit would pick a tile and Cmd+Enter would send from outside the field.
+  const keepMessage = !focusFirst && document.activeElement === message
+  drawerOpen = drawerOpenAfter(drawerOpen, action, detailOpen)
+  if (detailOpen && drawerOpen) closeDetail()
+  else updateDrawerVisibility()
+  if (keepMessage && document.activeElement !== message) message.focus({ preventScroll: true })
+  // Opening from the menu button moves focus into the drawer, which comes after every tile in the tab order.
+  // Ctrl+Shift+B keeps focus where it is, so the message field stays in use.
+  if (focusFirst && drawerOpen && !drawer.hidden && !drawer.contains(document.activeElement)) {
+    const first = drawerKeys.length ? taskButtons.get(drawerKeys[0]) : undefined
+    first?.focus({ preventScroll: true })
+  }
+}
+
+function updateDrawerVisibility() {
+  const shown = drawerShown(drawerOpen, detailKey !== undefined)
+  const restoreFocus = !shown && drawer.contains(document.activeElement)
+  drawer.hidden = !shown
+  menu.setAttribute('aria-expanded', String(shown))
+  if (restoreFocus) menu.focus({ preventScroll: true })
+}
+
+/** @param {ReturnType<typeof drawerRows>} visible */
+function renderDrawer({ overflow, pinned, groups, keys, attention, cleanupCount }) {
+  drawerKeys = keys
+  menuAttention.hidden = attention === 0
+  menuAttention.textContent = String(attention)
+  menuAttention.setAttribute('aria-label', `要対応 ${attention} 件`)
+  drawerSummary.textContent = `${keys.length} 件（要対応 ${attention}・片付けの候補 ${cleanupCount}）`
   taskButtons.clear()
-  tasks.replaceChildren(...visibleOverflow.map(renderTask), ...pinned.map(renderTask))
-  for (const { group, rows } of groups) {
-    if (!rows.length) continue
+  tasks.replaceChildren()
+  if (overflow.length) {
     const section = element('section', undefined, 'group')
-    section.append(element('h2', GROUP_LABELS[group], 'group-title'), ...rows.map(renderTask))
+    section.append(element('h3', `タイルに入らなかった ${overflow.length}`, 'group-title'), ...overflow.map(renderTask))
     tasks.append(section)
   }
-  if (!bandKeys.length) tasks.append(element('p', '表示するワークツリーなし', 'empty'))
+  tasks.append(...pinned.map(renderTask))
+  for (const { group, rows } of groups) {
+    const section = element('section', undefined, 'group')
+    const heading = element('h3', undefined, 'group-title')
+    const mark = groupMark(group)
+    heading.append(renderMark(document, mark, { label: `${mark.label} ${rows.length}` }))
+    section.append(heading, ...rows.map(renderTask))
+    tasks.append(section)
+  }
+  if (!keys.length) tasks.append(element('p', NO_TASKS, 'empty'))
 }
 
 /** @param {boolean} [refreshFeeds] */
@@ -488,33 +560,25 @@ function render(refreshFeeds = false) {
   const spec = parseBoardScope(documentText ?? '', snapshot.roots)
   unmatchedBoard = spec.unmatched
   scopeSwitch.hidden = spec.scope !== undefined
-  boardScopeLabel.hidden = spec.scope === undefined
-  boardScopeLabel.textContent = spec.scope ? `${spec.root?.name ?? spec.scope} のボード` : ''
-  const filter = spec.scope ?? scope ?? (documentText === undefined ? snapshot.defaultScope : 'all')
+  const filter = spec.scope ?? scope ?? 'all'
   const layout = numberTiles(numbers, visibleTiles(snapshot.tiles, filter, spec.root))
   const projected = placeChildren(snapshot, new Set(layout.numbers.keys()))
   const visible = visibleRows(projected, filter, false)
-  const bandEntries = [...visible.pinned, ...visible.groups.flatMap(({ rows }) => rows)]
+  const drawerEntries = [...visible.pinned, ...visible.groups.flatMap(({ rows }) => rows)]
   const overflowKeys = new Set(layout.overflow.map(({ row }) => row.key))
   const overflow = projected.tiles.filter(({ row }) => overflowKeys.has(row.key))
   numbers = layout.numbers
   tiled = layout.tiles
   keysByNumber = new Map(tiled.map(({ number, row }) => [number, row.key]))
   selection = resolveRecipient(selection.key, selection.targetKey, draftTarget())
-  const detailEntry = [...tiled, ...overflow, ...bandEntries].find(({ row }) => row.key === detailKey)
+  const detailEntry = [...tiled, ...overflow, ...drawerEntries].find(({ row }) => row.key === detailKey)
   const row = detailEntry?.row
   detailKey = row?.key
   const active = document.activeElement
   const focusedKey = active instanceof HTMLButtonElement ? active.dataset.key : undefined
-  const bandFocused = tasks.contains(active)
+  const drawerFocused = tasks.contains(active)
   const focusedHistory = [...historyViews].find(([, view]) => view.node.contains(active))
   const historyControl = focusedHistory?.[1].focusedControl(active)
-  parallel.textContent = `並行 ${tiled.length + overflow.length}`
-  attention.textContent = `要対応 ${visible.attention}`
-  attention.classList.toggle('attention', visible.attention > 0)
-  const windows = snapshot.quota?.windows
-  const limits = [windows?.['5h'] ? `5h ${windows['5h'].pct}%` : '', windows?.week ? `週 ${windows.week.pct}%` : ''].filter(Boolean)
-  quota.textContent = limits.length ? limits.join(' · ') : '利用制限 —'
   updated.textContent = `${boardTime.format(snapshot.updatedAt)} 更新`
   for (const button of scopeButtons) button.setAttribute('aria-pressed', String(button.getAttribute('data-scope') === filter))
   renderErrors()
@@ -538,18 +602,13 @@ function render(refreshFeeds = false) {
   }
   board.hidden = !!row
   detail.hidden = !row
+  updateDrawerVisibility()
   selectionButtons.clear()
+  loading.hidden = true
   tiles.setAttribute('aria-busy', 'false')
-  if (tiled.length) {
-    const { columns, rows: rowCount } = tileLayout(tiled.length)
-    tiles.style.setProperty('--tile-columns', String(columns))
-    tiles.style.setProperty('--tile-rows', String(rowCount))
-    const now = snapshot.updatedAt
-    tiles.replaceChildren(...tiled.map((entry) => renderTile(entry, now)))
-    if (!board.hidden) restoreTileHeadingScroll(tiles, headingScroll)
-  } else tiles.replaceChildren(element('p', '並行しているタスクはありません', 'empty'))
-  const bandVisible = cleanup.checked ? visibleRows(projected, filter, true) : visible
-  renderBand(bandVisible, overflow, bandEntries)
+  renderSlots()
+  if (!board.hidden) restoreTileHeadingScroll(tiles, headingScroll)
+  renderDrawer(drawerRows(projected, filter, cleanup.checked, overflow))
   if (detailEntry) {
     renderDetail(detailEntry)
     detailHistory.replaceChildren(historyNode(detailEntry.row.key))
@@ -562,19 +621,23 @@ function render(refreshFeeds = false) {
   }
   renderComposer()
   if (focusedHistory && historyControl) historyViews.get(focusedHistory[0])?.restoreFocus(historyControl)
-  if (!row && focusedKey !== undefined) {
-    const key = bandFocused ? focusTarget(bandKeys, focusedKey, undefined) :
+  if (focusedKey !== undefined && (drawerFocused ? !drawer.hidden : !row)) {
+    const key = drawerFocused ? focusTarget(drawerKeys, focusedKey, undefined) :
       focusTarget([...selectionButtons.keys()], focusedKey, selection.key)
-    if (key !== undefined) (bandFocused ? taskButtons : selectionButtons).get(key)?.focus({ preventScroll: true })
+    if (key !== undefined) (drawerFocused ? taskButtons : selectionButtons).get(key)?.focus({ preventScroll: true })
+    else if (drawerFocused) drawerClose.focus({ preventScroll: true })
   }
 }
 
+renderSlots()
+tasks.append(element('p', loading.textContent ?? undefined, 'empty'))
 const connection = connectBoard(orca, (value, refreshFeeds) => {
   snapshot = value
   render(refreshFeeds)
 }, () => {
   renderErrors()
-  if (!snapshot) tiles.replaceChildren()
+  if (!snapshot) tasks.replaceChildren(element('p', NO_TASKS, 'empty'))
+  loading.hidden = true
   tiles.setAttribute('aria-busy', 'false')
 }, window, ({ paneKey, terminalId }) => {
   if (terminalId) terminalIds.set(paneKey, terminalId)
@@ -595,6 +658,8 @@ for (const button of scopeButtons) {
   })
 }
 cleanup.addEventListener('change', () => render())
+menu.addEventListener('click', () => setDrawer('toggle', { focusFirst: true }))
+drawerClose.addEventListener('click', () => setDrawer('close'))
 back.addEventListener('click', closeDetail)
 chooseTarget.addEventListener('click', () => {
   targets.hidden = !targets.hidden
@@ -628,7 +693,7 @@ composer.addEventListener('submit', async (event) => {
 tasks.addEventListener('keydown', (event) => {
   if (!(event.target instanceof HTMLButtonElement) || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
   event.preventDefault()
-  const key = moveSelection(bandKeys, event.target.dataset.key, event.key === 'ArrowUp' ? -1 : 1)
+  const key = moveSelection(drawerKeys, event.target.dataset.key, event.key === 'ArrowUp' ? -1 : 1)
   if (key !== undefined) taskButtons.get(key)?.focus()
 })
 // Keep the message field focused when a shortcut changes the recipient.
@@ -639,11 +704,14 @@ window.addEventListener('keydown', (event) => {
   event.preventDefault()
   if (shortcut.action === 'send') {
     if (!submit.disabled) composer.requestSubmit()
+  } else if (shortcut.action === 'drawer') {
+    setDrawer('toggle')
   } else if (shortcut.action === 'tile') {
     const key = keysByNumber.get(shortcut.number)
     if (key === undefined) return
     selectRow(key)
     if (document.activeElement !== message) selectionButtons.get(key)?.focus({ preventScroll: true })
+    scrollToSelectedTile(key)
   } else if (!sender.busy) {
     const key = cycleTarget(selection, shortcut.direction)
     if (key === undefined) return
@@ -654,8 +722,12 @@ window.addEventListener('keydown', (event) => {
 })
 window.addEventListener('keydown', (event) => {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return
-  if (event.key === 'Escape' && detailKey) {
-    closeDetail()
+  if (event.key === 'Escape') {
+    const target = escapeTarget(detailKey !== undefined, drawerOpen)
+    if (target === null) return
+    event.preventDefault()
+    if (target === 'detail') closeDetail()
+    else setDrawer('close')
     return
   }
   if (detailKey) return
@@ -666,6 +738,7 @@ window.addEventListener('keydown', (event) => {
     if (key === undefined) return
     selectRow(key)
     selectionButtons.get(key)?.focus({ preventScroll: true })
+    scrollToSelectedTile(key)
   } else if (event.key === 'Enter' && selection.key && selection.number &&
       (!(event.target instanceof HTMLElement) || !event.target.closest('button, input, textarea, select, summary, .history'))) {
     event.preventDefault()

@@ -98,6 +98,11 @@ export function linkedRunLine(run, goals, now) {
     elapsed === null ? '経過時間不明' : duration(elapsed), prLabel(run.pr, run.prUrl)].join(' · ')
 }
 
+/** @param {import('./protocol').TaktRun} run */
+export function runSegments(run) {
+  return run.progress?.mainline.map(({ mark }) => mark) ?? []
+}
+
 /** @template {keyof HTMLElementTagNameMap} T
  * @param {Document} doc @param {T} tag @param {string} [text] @param {string} [className] */
 export function element(doc, tag, text, className) {

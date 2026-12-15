@@ -11,8 +11,10 @@ import { classifyRow, newestRowFirst, rowSummary } from './row-state.js'
  * (Extract<SendTarget, {kind: 'terminal'}> & {agent: Agent}) |
  * (Extract<SendTarget, {kind: 'takt'}> & {run: TaktRun})} Target */
 
-const MAX_TILES = 9
-const LAYOUTS = [[1, 1], [2, 1], [2, 2], [2, 2], [3, 2], [3, 2], [3, 3], [3, 3], [3, 3]]
+const MAX_TILES = 7
+const GRID_COLUMNS = 3
+const TILE_NUMBERS = Array.from({ length: MAX_TILES }, (_, index) => index + 1)
+const DIGIT_KEYS = new Map(TILE_NUMBERS.map((number) => [String(number), number]))
 const MISSING_RECIPIENT = '送り先が利用できなくなりました。送り先を選び直してください'
 
 /** @typedef {GroupedRow & {number: number}} NumberedTile */
@@ -23,10 +25,10 @@ export function numberTiles(previous, candidates) {
   const numbers = new Map()
   for (const { row } of candidates) {
     const number = previous.get(row.key)
-    if (number !== undefined) numbers.set(row.key, number)
+    if (number !== undefined && TILE_NUMBERS.includes(number)) numbers.set(row.key, number)
   }
   const used = new Set(numbers.values())
-  const free = LAYOUTS.map((_, index) => index + 1).filter((number) => !used.has(number))
+  const free = TILE_NUMBERS.filter((number) => !used.has(number))
   const tiles = []
   const overflow = []
   for (const entry of candidates) {
@@ -75,19 +77,17 @@ export function placeChildren(snapshot, shownKeys) {
   return { ...snapshot, tiles, pinned, groups }
 }
 
-export class TileCountError extends Error {
-  /** @param {number} count */
-  constructor(count) {
-    super(`Expected one to ${MAX_TILES} tiles, got ${count}`)
-    this.name = 'TileCountError'
-  }
-}
+/** @typedef {{number: number, area: 'main' | 'grid', row: number, column: number, tile: NumberedTile | null}} TileSlot */
 
-/** @param {number} count */
-export function tileLayout(count) {
-  if (!Number.isInteger(count) || count < 1 || count > MAX_TILES) throw new TileCountError(count)
-  const [columns, rows] = LAYOUTS[count - 1]
-  return { columns, rows }
+/** @param {NumberedTile[]} tiles @returns {TileSlot[]} */
+export function tileSlots(tiles) {
+  const byNumber = new Map(tiles.map((tile) => [tile.number, tile]))
+  return TILE_NUMBERS.map((number, index) => {
+    const tile = byNumber.get(number) ?? null
+    if (index === 0) return { number, area: 'main', row: 1, column: 1, tile }
+    const gridIndex = index - 1
+    return { number, area: 'grid', row: Math.floor(gridIndex / GRID_COLUMNS) + 1, column: gridIndex % GRID_COLUMNS + 1, tile }
+  })
 }
 
 /** @param {TaskRunSummary} entry */
@@ -185,10 +185,11 @@ export function sendModes(target) {
 export function tileNumberForKey({ key, target }, numbers) {
   const tagName = /** @type {{tagName?: string} | null} */ (target)?.tagName
   if (tagName && ['TEXTAREA', 'INPUT', 'SELECT'].includes(tagName)) return null
-  return /^[1-9]$/.test(key) && numbers.has(Number(key)) ? Number(key) : null
+  const number = DIGIT_KEYS.get(key)
+  return number !== undefined && numbers.has(number) ? number : null
 }
 
-/** @typedef {{action: 'send'} | {action: 'tile', number: number} | {action: 'target', direction: -1 | 1}} Shortcut */
+/** @typedef {{action: 'send'} | {action: 'drawer'} | {action: 'tile', number: number} | {action: 'target', direction: -1 | 1}} Shortcut */
 
 /** Keys that work everywhere on the board, the message field included.
  * Cmd+1..9 and Ctrl+1..9 belong to Orca and Alt+1..9 to window managers such as AeroSpace, so tiles are
@@ -197,13 +198,12 @@ export function tileNumberForKey({ key, target }, numbers) {
  *   isComposing?: boolean}} event @param {Pick<ReadonlySet<number>, 'has'>} numbers @returns {Shortcut | null} */
 export function boardShortcut({ key, code, altKey, ctrlKey, metaKey, shiftKey, isComposing }, numbers) {
   if (isComposing) return null
-  if (key === 'Enter' && (metaKey || ctrlKey) && !altKey && !shiftKey) return { action: 'send' }
-  const digit = /^Digit([1-9])$/.exec(code)
-  if (digit) {
-    if (!ctrlKey || !shiftKey || altKey || metaKey) return null
-    const number = Number(digit[1])
-    return numbers.has(number) ? { action: 'tile', number } : null
+  if (ctrlKey && shiftKey && !altKey && !metaKey) {
+    if (code === 'KeyB') return { action: 'drawer' }
+    const number = code.startsWith('Digit') ? DIGIT_KEYS.get(code.slice('Digit'.length)) : undefined
+    return number !== undefined && numbers.has(number) ? { action: 'tile', number } : null
   }
+  if (key === 'Enter' && (metaKey || ctrlKey) && !altKey && !shiftKey) return { action: 'send' }
   if (!altKey || ctrlKey || metaKey || shiftKey) return null
   if (code === 'ArrowUp') return { action: 'target', direction: -1 }
   if (code === 'ArrowDown') return { action: 'target', direction: 1 }
