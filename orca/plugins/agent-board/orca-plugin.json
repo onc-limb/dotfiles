@@ -29,7 +29,8 @@
       { "key": "roots", "title": "ルート", "type": "string", "default": "", "multiline": true, "placeholder": "example | private | ~/src/example-root" },
       { "key": "cleanupDays", "title": "片付けの候補にする日数", "type": "integer", "default": 7, "minimum": 0 },
       { "key": "boardFile", "title": "ボードのファイル", "type": "string", "default": "", "multiline": true, "placeholder": "~/src/example-root/data/board.agentboard" },
-      { "key": "defaultScope", "title": "既定の表示", "type": "string", "default": "all", "enum": ["all", "work", "private"], "enumLabels": ["全部", "work", "private"] }
+      { "key": "defaultScope", "title": "既定の表示", "type": "string", "default": "all", "enum": ["all", "work", "private"], "enumLabels": ["全部", "work", "private"] },
+      { "key": "appearance", "title": "配色", "type": "string", "default": "app", "enum": ["app", "light", "dark"], "enumLabels": ["アプリに合わせる", "ライト", "ダーク"] }
     ]
   }
 }

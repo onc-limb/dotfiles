@@ -7,6 +7,8 @@
   --muted: color-mix(in srgb, currentColor 70%, transparent);
   --active: color-mix(in srgb, Highlight 17%, transparent);
 }
+:root[data-appearance="light"] { color-scheme: light; color: CanvasText; background: Canvas; }
+:root[data-appearance="dark"] { color-scheme: dark; color: CanvasText; background: Canvas; }
 body { margin: 0; height: 100dvh; display: flex; flex-direction: column; }
 [hidden] { display: none !important; }
 header, fieldset, .group-title { display: flex; align-items: center; flex-wrap: wrap; gap: 0.65rem; }
