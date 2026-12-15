@@ -1,4 +1,4 @@
-import { REFRESH_WORKSPACE, SNAPSHOT } from './requests.js'
+import { LAST_SNAPSHOT, REFRESH_WORKSPACE, SNAPSHOT } from './requests.js'
 
 /** @typedef {import('./protocol').BoardSnapshot} BoardSnapshot */
 /** @typedef {import('./protocol').BoardScope} BoardScope */
@@ -58,6 +58,10 @@ export function canOpenTaskDetail(key, selectedKey, isTile, sending) {
 export function connectBoard(orca, render, reportError, clock, onAgentStatus, onDocument) {
   let closed = false
   let draining = false
+  // Set once a fresh snapshot is drawn, so a late last snapshot never replaces it.
+  let fresh = false
+  // The conversations of a last snapshot just started loading; the first fresh one need not reload them.
+  let feedsStarted = false
   /** @type {unknown} */
   let requestError
   /** @type {Set<SnapshotScope>} */
@@ -88,7 +92,9 @@ export function connectBoard(orca, render, reportError, clock, onAgentStatus, on
           }
           if (!closed) {
             requestError = undefined
-            render(snapshot, scope === 'all' || scope === 'fast')
+            const reload = (scope === 'all' || scope === 'fast') && !(feedsStarted && !fresh)
+            fresh = true
+            render(snapshot, reload)
           }
         } catch (error) {
           if (!closed) {
@@ -132,6 +138,12 @@ export function connectBoard(orca, render, reportError, clock, onAgentStatus, on
     }))
   const fast = clock.setInterval(() => void refresh('fast'), FAST_MS)
   const slow = clock.setInterval(() => void refresh('slow'), SLOW_MS)
+  // Draw what the worker last saw at once; the fresh snapshot follows and replaces it.
+  void Promise.resolve(orca.plugin.request(LAST_SNAPSHOT, {}, REQUEST_OPTIONS)).then((snapshot) => {
+    if (closed || fresh || !snapshot) return
+    feedsStarted = true
+    render(snapshot, false)
+  }, () => {})
   void refresh('all')
 
   return {

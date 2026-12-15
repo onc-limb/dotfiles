@@ -6,10 +6,12 @@ import type {
   SendInput, SendResult, SendTarget, Session, SnapshotScope, TaktProject, TaktRunAddress, Workspace,
   WorkspaceRefresh, Worktree
 } from './protocol'
-import { CONVERSATION, MAX_CONVERSATION_MESSAGES, REFRESH_WORKSPACE, SEND, SNAPSHOT, TAKT_STEPS } from './requests.js'
+import {
+  CONVERSATION, LAST_SNAPSHOT, MAX_CONVERSATION_MESSAGES, REFRESH_WORKSPACE, SEND, SNAPSHOT, TAKT_STEPS
+} from './requests.js'
 import { listWorktrees, readConversation, sendToChat, sendToTerminal } from './adapters/orca'
 import { listSessions, listWorkspaces } from './adapters/host'
-import { readStepLog, readTaktProject, tellRun } from './adapters/takt'
+import { createTaskListCache, readStepLog, readTaktProject, tellRun } from './adapters/takt'
 import { listGoals } from './adapters/ols'
 import { listPullRequests } from './adapters/github'
 import { readGitHubRepository, readGitStatus } from './adapters/git'
@@ -129,6 +131,8 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
     let workspaces: Workspace[] = []
     let sessions: Session[] = []
     let taktProjects: TaktProject[] = []
+    const taskLists = createTaskListCache()
+    let lastSnapshot: BoardSnapshot | null = null
     let goals: Awaited<ReturnType<Dependencies['listGoals']>> = []
     let quota: Quota | null = null
     let prsByPath = new Map<string, PullRequest[]>()
@@ -224,7 +228,7 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
     // When a source fails or times out, keep what it last returned, per path, instead of blanking it.
     async function readProjects(paths: string[], now: number) {
       const previous = new Map(taktProjects.map((project) => [pathKey(project.projectPath), project]))
-      const found = await source('takt', () => collectByKey(paths, (path) => deps.readTaktProject(path, now)))
+      const found = await source('takt', () => collectByKey(paths, (path) => deps.readTaktProject(path, now, undefined, taskLists)))
       if (!found) return paths.flatMap((path) => previous.get(path) ?? [])
       recordError('takt', found.failure)
       return paths.flatMap((path) => found.values.has(path) ? found.values.get(path) ?? [] : previous.get(path) ?? [])
@@ -302,10 +306,11 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
         roots, worktrees, workspaces, sessions, taktProjects, goals, prsByPath, gitByPath
       })
       const updatedAt = deps.now()
-      return {
+      lastSnapshot = {
         ...groupAndSort(rows, updatedAt, cleanupDays), defaultScope, appearance, quota, updatedAt,
         errors: [...errors].map(([source, message]): AdapterErrorEntry => ({ source, message }))
       }
+      return lastSnapshot
     }
 
     function cachedRun(target: TaktRunAddress) {
@@ -380,6 +385,8 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
       }
       return enqueue(scope, signal)
     })
+    // A board that opens shows the last snapshot at once, then asks for a fresh one. Not queued behind refreshes.
+    orca.panels.handle(LAST_SNAPSHOT, () => lastSnapshot)
     orca.panels.handle(REFRESH_WORKSPACE, (input, { signal }) => enqueue('fast', signal, input))
     orca.panels.handle(CONVERSATION, (input, { signal }) => {
       const id = input?.orcaSessionId
