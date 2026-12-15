@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises'
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { createActivate } from './worker'
 import { LAST_SNAPSHOT, REFRESH_WORKSPACE, SNAPSHOT } from './requests.js'
@@ -41,7 +42,7 @@ function mountBoard(host: ReturnType<typeof mockHost>, overrides: Partial<Parame
       listWorktrees: async () => [], listSessions, listWorkspaces,
       readTaktProject: async () => null, listGoals: async () => [], readQuota: async () => null,
       readGitHubRepository: async () => null, readGitStatus: async () => ({ dirty: false, unpushed: 0 }),
-      listPullRequests: async () => [], ...overrides
+      listPullRequests: async () => [], readLastSnapshot: async () => null, writeLastSnapshot: async () => {}, ...overrides
     })
   }, { host })
 }
@@ -107,6 +108,59 @@ test('keeps the last snapshot for a board that opens, and has none before the fi
     assert.deepEqual(await worker.request(LAST_SNAPSHOT, {}), first)
     const second = await worker.request(SNAPSHOT, { scope: 'fast' })
     assert.deepEqual(await worker.request(LAST_SNAPSHOT, {}), second)
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('a restarted worker hands over the snapshot the previous one left, and leaves every fresh one for the next', async () => {
+  const host = mockHost({
+    settings: { roots: rootsSetting },
+    results: { 'workspace.list': () => ({ workspaces: [], truncated: false }) }
+  })
+  const stored = { pinned: [], groups: [], defaultScope: 'all', appearance: 'app', quota: null, updatedAt: NOW - 600_000, errors: [] } as BoardSnapshot
+  const written: BoardSnapshot[] = []
+  let reads = 0
+  const worker = await mountBoard(host, {
+    listWorktrees: async () => [worktree(MAIN, 'working')],
+    readLastSnapshot: async () => { reads += 1; return stored },
+    writeLastSnapshot: async (_path, snapshot) => { written.push(snapshot) }
+  })
+  try {
+    assert.deepEqual(await worker.request(LAST_SNAPSHOT, {}), stored)
+    assert.deepEqual(await worker.request(LAST_SNAPSHOT, {}), stored)
+    assert.equal(reads, 1)
+    const fresh = await worker.request(SNAPSHOT, { scope: 'all' })
+    await setImmediate()
+    assert.deepEqual(written.at(-1), fresh)
+    assert.deepEqual(await worker.request(LAST_SNAPSHOT, {}), fresh)
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('a snapshot that cannot be written shows as an error of its own and the board keeps working', async () => {
+  const host = mockHost({
+    settings: { roots: rootsSetting },
+    results: { 'workspace.list': () => ({ workspaces: [], truncated: false }) }
+  })
+  let fail = true
+  const worker = await mountBoard(host, {
+    listWorktrees: async () => [worktree(MAIN, 'working')],
+    writeLastSnapshot: async () => { if (fail) throw new Error('example disk full') }
+  })
+  try {
+    await worker.request(SNAPSHOT, { scope: 'all' })
+    await setImmediate()
+    const failed = await worker.request(SNAPSHOT, { scope: 'all' })
+    assert.equal(failed.errors.find(({ source }) => source === 'last snapshot')?.message.includes('example disk full'), true)
+    assert.equal(rows(failed).length > 0, true)
+    fail = false
+    await setImmediate()
+    await worker.request(SNAPSHOT, { scope: 'all' })
+    await setImmediate()
+    const recovered = await worker.request(SNAPSHOT, { scope: 'all' })
+    assert.equal(recovered.errors.some(({ source }) => source === 'last snapshot'), false)
   } finally {
     await worker.deactivate()
   }

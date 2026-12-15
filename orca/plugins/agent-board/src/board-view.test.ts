@@ -255,3 +255,22 @@ test('ignores a last snapshot that arrives after the fresh one', async () => {
     connection.dispose()
   }
 })
+
+test('a last snapshot that fails to draw is skipped, and the fresh one still draws', async () => {
+  const renders: string[] = []
+  const fakeFrame = {
+    on() { return { dispose() {} } },
+    plugin: { async request(name: string) { return name === LAST_SNAPSHOT ? { broken: true } : snapshot(true) } }
+  }
+  const connection = connectBoard(fakeFrame as unknown as OrcaFrameApi, (value) => {
+    if (!('groups' in value)) throw new TypeError('example old snapshot')
+    renders.push('fresh')
+  }, () => {}, { setInterval: () => 0, clearInterval() {} })
+  try {
+    await setImmediate()
+    await setImmediate()
+    assert.deepEqual(renders, ['fresh'])
+  } finally {
+    connection.dispose()
+  }
+})
