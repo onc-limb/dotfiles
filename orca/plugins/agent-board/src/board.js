@@ -504,9 +504,13 @@ function renderErrors() {
 /** @param {'toggle' | 'close'} action */
 function setDrawer(action, { focusFirst = false } = {}) {
   const detailOpen = detailKey !== undefined
+  // closeDetail moves focus back to the tile; a shortcut typed in the message field must leave the field in use,
+  // or the next digit would pick a tile and Cmd+Enter would send from outside the field.
+  const keepMessage = !focusFirst && document.activeElement === message
   drawerOpen = drawerOpenAfter(drawerOpen, action, detailOpen)
   if (detailOpen && drawerOpen) closeDetail()
   else updateDrawerVisibility()
+  if (keepMessage && document.activeElement !== message) message.focus({ preventScroll: true })
   // Opening from the menu button moves focus into the drawer, which comes after every tile in the tab order.
   // Ctrl+Shift+B keeps focus where it is, so the message field stays in use.
   if (focusFirst && drawerOpen && !drawer.hidden && !drawer.contains(document.activeElement)) {
