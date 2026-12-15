@@ -77,17 +77,31 @@ export function placeChildren(snapshot, shownKeys) {
   return { ...snapshot, tiles, pinned, groups }
 }
 
-/** @typedef {{number: number, area: 'main' | 'grid', row: number, column: number, tile: NumberedTile | null}} TileSlot */
+/** @typedef {{number: number, area: 'main' | 'grid', row: number, column: number, span: number, tile: NumberedTile}} TileSlot */
+/** @typedef {{main: boolean, columns: number, rows: number, slots: TileSlot[]}} TileLayout */
 
-/** @param {NumberedTile[]} tiles @returns {TileSlot[]} */
+/** Only the tiles that exist take room. Tile 1 is the main tile on the left; the others fill a grid on its right
+ * (or the whole board when there is no tile 1) in number order, at most 3 columns by 2 rows. A row that is not full
+ * lets its last tile take the rest of the row, so no cell stays blank.
+ * @param {NumberedTile[]} tiles @returns {TileLayout} */
 export function tileSlots(tiles) {
-  const byNumber = new Map(tiles.map((tile) => [tile.number, tile]))
-  return TILE_NUMBERS.map((number, index) => {
-    const tile = byNumber.get(number) ?? null
-    if (index === 0) return { number, area: 'main', row: 1, column: 1, tile }
-    const gridIndex = index - 1
-    return { number, area: 'grid', row: Math.floor(gridIndex / GRID_COLUMNS) + 1, column: gridIndex % GRID_COLUMNS + 1, tile }
+  const sorted = [...tiles].sort((a, b) => a.number - b.number)
+  const main = sorted[0]?.number === 1 ? sorted[0] : null
+  const others = main ? sorted.slice(1) : sorted
+  // Beside the main tile the grid is at most 2 rows high; without it, up to 3 tiles share one row first.
+  const columns = main
+    ? (others.length <= 1 ? others.length : Math.min(GRID_COLUMNS, Math.ceil(others.length / 2)))
+    : (others.length <= GRID_COLUMNS ? others.length : Math.ceil(others.length / 2))
+  const rows = others.length === 0 ? 1 : Math.ceil(others.length / columns)
+  /** @type {TileSlot[]} */
+  const slots = main ? [{ number: 1, area: 'main', row: 1, column: 0, span: 1, tile: main }] : []
+  others.forEach((tile, index) => {
+    const row = Math.floor(index / columns) + 1
+    const column = index % columns + 1
+    const last = index === others.length - 1
+    slots.push({ number: tile.number, area: 'grid', row, column, span: last ? columns - column + 1 : 1, tile })
   })
+  return { main: main !== null, columns, rows, slots }
 }
 
 /** @param {TaskRunSummary} entry */
