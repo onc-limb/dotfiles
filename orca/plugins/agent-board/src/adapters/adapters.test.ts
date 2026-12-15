@@ -391,7 +391,7 @@ test('keeps the last snapshot in a file only its owner can read, and ignores a b
     const path = join(base, 'state', 'agent-board', 'last-snapshot.json')
     assert.equal(await readLastSnapshot(path), null)
     const snapshot = {
-      tiles: [], pinned: [], groups: [], roots: [], defaultScope: 'all' as const, appearance: 'app' as const,
+      tiles: [], pinned: [], groups: [], roots: [], appearance: 'app' as const,
       quota: null, updatedAt: 1, errors: []
     }
     await writeLastSnapshot(path, snapshot)
@@ -420,12 +420,16 @@ test('a last snapshot from the board before agent tiles is ignored', async () =>
     assert.ok(SNAPSHOT_FORMAT > 1, 'the format is raised for the new shape')
     await write(relative, { format: 1, snapshot: before })
     assert.equal(await readLastSnapshot(path), null)
+    const { defaultScope, ...current } = before
+    // Format 2 had tiles and roots, but still carried the removed scope setting.
+    await write(relative, { format: 2, snapshot: { ...current, tiles: [], roots: [], defaultScope } })
+    assert.equal(await readLastSnapshot(path), null)
     // The current format without the tiles or the roots is not a snapshot either.
-    await write(relative, { format: SNAPSHOT_FORMAT, snapshot: { ...before, roots: [] } })
+    await write(relative, { format: SNAPSHOT_FORMAT, snapshot: { ...current, roots: [] } })
     assert.equal(await readLastSnapshot(path), null)
-    await write(relative, { format: SNAPSHOT_FORMAT, snapshot: { ...before, tiles: [] } })
+    await write(relative, { format: SNAPSHOT_FORMAT, snapshot: { ...current, tiles: [] } })
     assert.equal(await readLastSnapshot(path), null)
-    await write(relative, { format: SNAPSHOT_FORMAT, snapshot: { ...before, tiles: [], roots: [] } })
-    assert.deepEqual(await readLastSnapshot(path), { ...before, tiles: [], roots: [] })
+    await write(relative, { format: SNAPSHOT_FORMAT, snapshot: { ...current, tiles: [], roots: [] } })
+    assert.deepEqual(await readLastSnapshot(path), { ...current, tiles: [], roots: [] })
   })
 })

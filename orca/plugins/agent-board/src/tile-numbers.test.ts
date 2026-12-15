@@ -1,12 +1,12 @@
-// Fixed tile numbers: a tile keeps the number it got until it leaves, a freed number goes to the next tile, and
-// the keys choose tiles by number. Also the one-line views of a tied TAKT run and of a child agent.
+// Fixed tile numbers: a tile keeps the number it got until it leaves, a freed number goes to the next tile, the
+// number decides the slot a tile is drawn in, and the keys choose tiles by number. Also the one-line views of a tied TAKT run and of a child agent.
 // Pure functions over made-up keys and rows; no Orca and no files.
 import { assert, describe, test } from 'orca/testing'
 import { buildRunProgress } from './model'
 import type { Agent, GoalEntry, GroupedRow, TaktRun } from './protocol'
 import { mainlinePosition } from './run-state.js'
-import { boardShortcut, numberTiles, tileNumberForKey } from './tiles.js'
-import { childAgentLine, gitLabel, linkedRunLine } from './tile-view.js'
+import { boardShortcut, numberTiles, tileNumberForKey, tileSlots } from './tiles.js'
+import { childAgentLine, gitLabel, linkedRunLine, runSegments } from './tile-view.js'
 
 const MINUTE = 60 * 1000
 const NOW = Date.UTC(2026, 0, 15, 12, 0, 0)
@@ -47,20 +47,27 @@ describe('numberTiles', () => {
     assert.deepEqual(order(next.tiles), ['A', 'B'])
   })
 
-  test('beyond nine tiles the numbered ones stay, free numbers go in candidate order and the rest overflow', () => {
-    const kept = Object.fromEntries(Array.from({ length: 8 }, (_, index) => [`K${index + 1}`, index + 1]))
+  test('beyond seven tiles the numbered ones stay, free numbers go in candidate order and the rest overflow', () => {
+    const kept = Object.fromEntries(Array.from({ length: 6 }, (_, index) => [`K${index + 1}`, index + 1]))
     const next = numberTiles(assigned(kept), candidates('X', ...Object.keys(kept), 'Y'))
-    assert.deepEqual(numbered(next.numbers), { ...kept, X: 9 })
+    assert.deepEqual(numbered(next.numbers), { ...kept, X: 7 })
     assert.deepEqual(order(next.tiles), [...Object.keys(kept), 'X'])
     assert.deepEqual(order(next.overflow), ['Y'])
   })
 
-  test('with 1 to 9 taken, a new tile that needs attention takes no number from them', () => {
-    const kept = Object.fromEntries(Array.from({ length: 9 }, (_, index) => [`K${index + 1}`, index + 1]))
+  test('with 1 to 7 taken, a new tile that needs attention takes no number from them', () => {
+    const kept = Object.fromEntries(Array.from({ length: 7 }, (_, index) => [`K${index + 1}`, index + 1]))
     const next = numberTiles(assigned(kept), candidates('Z', ...Object.keys(kept)))
     assert.deepEqual(numbered(next.numbers), kept)
     assert.deepEqual(order(next.overflow), ['Z'])
-    assert.equal(next.tiles.length, 9)
+    assert.equal(next.tiles.length, 7)
+  })
+
+  test('a first board with nine candidates numbers seven of them 1 to 7 and leaves the last two over', () => {
+    const nine = Array.from({ length: 9 }, (_, index) => `K${index + 1}`)
+    const next = numberTiles(new Map(), candidates(...nine))
+    assert.deepEqual(next.tiles.map(({ number }) => number), [1, 2, 3, 4, 5, 6, 7])
+    assert.deepEqual(order(next.overflow), ['K8', 'K9'])
   })
 
   test('each result feeds the next call: numbers survive a sequence of changes', () => {
@@ -75,10 +82,10 @@ describe('numberTiles', () => {
   })
 
   test('an overflowing tile gets the first number that frees up', () => {
-    const nine = Array.from({ length: 9 }, (_, index) => `K${index + 1}`)
-    const full = numberTiles(new Map(), candidates(...nine, 'W'))
+    const seven = Array.from({ length: 7 }, (_, index) => `K${index + 1}`)
+    const full = numberTiles(new Map(), candidates(...seven, 'W'))
     assert.deepEqual(order(full.overflow), ['W'])
-    const next = numberTiles(full.numbers, candidates('W', ...nine.filter((key) => key !== 'K4')))
+    const next = numberTiles(full.numbers, candidates('W', ...seven.filter((key) => key !== 'K4')))
     assert.equal(next.numbers.get('W'), 4)
     assert.deepEqual(next.overflow, [])
   })
@@ -87,6 +94,45 @@ describe('numberTiles', () => {
     const previous = assigned({ A: 1, B: 2 })
     numberTiles(previous, candidates('C'))
     assert.deepEqual(numbered(previous), { A: 1, B: 2 })
+  })
+})
+
+describe('tileSlots', () => {
+  /** Where each slot sits: the main slot on the left, or the row and column of the 3 by 2 grid on the right. */
+  const places = (slots: ReturnType<typeof tileSlots>) => slots.map((slot) =>
+    [slot.number, slot.area === 'main' ? 'main' : `grid ${slot.row}-${slot.column}`])
+  const occupants = (slots: ReturnType<typeof tileSlots>) => slots.map(({ number, tile }) => [number, tile?.row.key ?? null])
+
+  test('there are always seven slots: number 1 is the main slot and 2 to 7 fill the grid from the top row, left first', () => {
+    const { tiles } = numberTiles(new Map(), candidates('A', 'B', 'C', 'D', 'E', 'F', 'G'))
+    const slots = tileSlots(tiles)
+    assert.deepEqual(places(slots), [
+      [1, 'main'], [2, 'grid 1-1'], [3, 'grid 1-2'], [4, 'grid 1-3'], [5, 'grid 2-1'], [6, 'grid 2-2'], [7, 'grid 2-3']
+    ])
+    assert.deepEqual(occupants(slots), [[1, 'A'], [2, 'B'], [3, 'C'], [4, 'D'], [5, 'E'], [6, 'F'], [7, 'G']])
+  })
+
+  test('a tile goes to the slot of its number, and the slots of free numbers stay empty in place', () => {
+    const { tiles } = numberTiles(assigned({ A: 3, B: 7 }), candidates('B', 'A'))
+    const slots = tileSlots(tiles)
+    assert.deepEqual(places(slots), [
+      [1, 'main'], [2, 'grid 1-1'], [3, 'grid 1-2'], [4, 'grid 1-3'], [5, 'grid 2-1'], [6, 'grid 2-2'], [7, 'grid 2-3']
+    ])
+    assert.deepEqual(occupants(slots), [[1, null], [2, null], [3, 'A'], [4, null], [5, null], [6, null], [7, 'B']])
+  })
+
+  test('when tile 1 leaves, the main slot is empty until the next new tile takes number 1', () => {
+    const first = numberTiles(new Map(), candidates('A', 'B'))
+    const left = numberTiles(first.numbers, candidates('B'))
+    assert.deepEqual(occupants(tileSlots(left.tiles)).slice(0, 2), [[1, null], [2, 'B']])
+    const next = numberTiles(left.numbers, candidates('B', 'C'))
+    assert.deepEqual(occupants(tileSlots(next.tiles)).slice(0, 2), [[1, 'C'], [2, 'B']])
+  })
+
+  test('a board without tiles still has the seven empty slots', () => {
+    const slots = tileSlots([])
+    assert.deepEqual(occupants(slots), [[1, null], [2, null], [3, null], [4, null], [5, null], [6, null], [7, null]])
+    assert.deepEqual(places(slots).map(([, place]) => place), ['main', 'grid 1-1', 'grid 1-2', 'grid 1-3', 'grid 2-1', 'grid 2-2', 'grid 2-3'])
   })
 })
 
@@ -100,6 +146,13 @@ describe('choosing a tile by its number', () => {
     assert.deepEqual(boardShortcut(ctrlShift(3), taken), { action: 'tile', number: 3 })
     assert.equal(boardShortcut(ctrlShift(2), taken), null)
     assert.deepEqual(boardShortcut(ctrlShift(1), taken), { action: 'tile', number: 1 })
+  })
+
+  test('Ctrl+Shift+8 and Ctrl+Shift+9 do nothing now that the numbers end at 7', () => {
+    const taken = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    assert.deepEqual(boardShortcut(ctrlShift(7), taken), { action: 'tile', number: 7 })
+    assert.equal(boardShortcut(ctrlShift(8), taken), null)
+    assert.equal(boardShortcut(ctrlShift(9), taken), null)
   })
 
   test('Ctrl+Shift+0 does nothing: the overall-progress panel is gone', () => {
@@ -174,6 +227,11 @@ describe('the lines under a tile', () => {
       draft: false, checks: 'failure' as const, changesRequested: false, completedAt: null }
     const line = linkedRunLine({ ...run, kind: 'failed', progress: undefined, completedAt: NOW - 30 * MINUTE, pr, prUrl: pr.url }, [], NOW)
     for (const part of ['失敗', 'PR open', 'CI 失敗', '1 時間', 'ステップ不明']) assert.ok(line.includes(part), `${part}: ${line}`)
+  })
+
+  test('the bar of a TAKT line has one segment per mainline step, showing how far the run has come', () => {
+    assert.deepEqual(runSegments(run), ['done', 'done', 'current', 'pending', 'pending'])
+    assert.deepEqual(runSegments({ ...run, progress: undefined }), [])
   })
 
   test('a child line has the kind, the state and the name of the agent', () => {

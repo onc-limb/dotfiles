@@ -1,13 +1,13 @@
 import { setImmediate } from 'node:timers/promises'
 import { assert, test } from 'orca/testing'
 import {
-  canOpenTaskDetail, connectBoard, focusTarget, moveSelection, rememberTileHeadingScroll, restoreTileHeadingScroll,
-  visibleRows, visibleTiles
+  canOpenTaskDetail, connectBoard, drawerOpenAfter, drawerRows, drawerShown, escapeTarget, focusTarget, moveSelection,
+  rememberTileHeadingScroll, restoreTileHeadingScroll, visibleRows, visibleTiles
 } from './board-view.js'
 import { parseBoardScope } from './board-scope.js'
 import { buildTasks, groupAndSort } from './model'
 import type { OrcaFrameApi } from 'orca/frame'
-import type { Agent, BoardSnapshot, Root, Worktree } from './protocol'
+import type { Agent, BoardSnapshot, Group, GroupedRow, Root, Worktree } from './protocol'
 import { LAST_SNAPSHOT, REFRESH_WORKSPACE, SNAPSHOT } from './requests.js'
 import { numberTiles, placeChildren, targetCandidates } from './tiles.js'
 
@@ -39,7 +39,6 @@ test('a root board shows just that root while a scope board includes every root 
   assert.deepEqual(keysFor('work'), ['pane-0', 'pane-1'])
   assert.deepEqual(keysFor('private'), ['pane-2'])
   assert.deepEqual(keysFor(''), ['pane-0', 'pane-1', 'pane-2'])
-  assert.equal(visibleRows({ ...snapshot(false), ...group, roots: settings }, 'private', false).attention, 3)
 })
 
 const workRoot: Root = { name: 'Example work', path: WORK, kind: 'work' }
@@ -60,18 +59,21 @@ function boardWithChildren(parentRoot: Root, otherAgents: Agent[] = []): BoardSn
     ({ path, kind, agents, displayName: path, repo: 'example-project', branch: null, lastActivityAt: 0 })
   const worktrees = [tree(parentRoot.path, 'folder', [...otherAgents, parent]), tree(childPath, 'git', [child])]
   const rows = buildTasks({ roots, worktrees, workspaces: [], sessions: [], goals: [], taktProjects: [] })
-  return { ...groupAndSort(rows, NOW, 7), roots, defaultScope: 'work', appearance: 'app', quota: null, errors: [], updatedAt: NOW }
+  return { ...groupAndSort(rows, NOW, 7), roots, appearance: 'app', quota: null, errors: [], updatedAt: NOW }
 }
 
+/** The way the board draws: number the tiles, move children, then fill the drawer with what is left. */
 function renderRows(board: BoardSnapshot, root: Root, previous = new Map<string, number>()) {
   const layout = numberTiles(previous, visibleTiles(board.tiles, root.kind, root))
   const projected = placeChildren(board, new Set(layout.numbers.keys()))
-  const band = visibleRows(projected, root.kind, false)
-  const childRow = band.groups.flatMap(({ rows }) => rows).find(({ row }) => row.key === childPath)
+  const overflowKeys = new Set(layout.overflow.map(({ row }) => row.key))
+  const overflow = projected.tiles.filter(({ row }) => overflowKeys.has(row.key))
+  const drawer = drawerRows(projected, root.kind, false, overflow)
+  const childRow = drawer.groups.flatMap(({ rows }) => rows).find(({ row }) => row.key === childPath)
   const parentTile = projected.tiles.find(({ row }) => row.key === parent.paneKey)
   assert.ok(childRow)
   assert.ok(parentTile)
-  return { layout, band, childRow, parentTile }
+  return { layout, drawer, childRow, parentTile }
 }
 
 test('a root filter restores the child to its band row and showing the parent moves it back once', () => {
@@ -83,22 +85,22 @@ test('a root filter restores the child to its band row and showing the parent mo
   assert.deepEqual(hidden.childRow.row.agents, [child])
   assert.equal(hidden.childRow.group, 'attention')
   assert.equal(hidden.childRow.summary.agent?.title, child.title)
-  assert.equal(hidden.band.attention, 1)
+  assert.equal(hidden.drawer.attention, 1)
   assert.equal(hidden.childRow.cleanupCandidate, false)
 
   const shown = renderRows(board, otherRoot, hidden.layout.numbers)
   assert.equal(shown.layout.numbers.get(parent.paneKey!), 1)
   assert.deepEqual(shown.parentTile.row.children, [{ ...child, rowKey: childPath }])
   assert.deepEqual(shown.childRow.row.agents, [])
-  // The waiting child now counts on the tile of its parent, not on its own row.
-  assert.equal(shown.band.attention, 1)
+  // The waiting child now counts on the tile of its parent, not on its own row in the drawer.
+  assert.equal(shown.drawer.attention, 0)
   assert.deepEqual(targetCandidates(shown.parentTile.row, new Map()).map((target) => target.kind === 'terminal' && target.paneKey),
     [parent.paneKey])
   assert.deepEqual(board, original)
 })
 
-test('an overflowing parent loses its child to the band until a number becomes available', () => {
-  const otherAgents = Array.from({ length: 9 }, (_, index): Agent =>
+test('an overflowing parent loses its child to the drawer until a number becomes available', () => {
+  const otherAgents = Array.from({ length: 7 }, (_, index): Agent =>
     // The occupants wait for an answer too, so the parent (with a waiting child) is still the one left over.
     ({ ...parent, paneKey: `occupant-${index}`, state: 'waiting', updatedAt: NOW }))
   const overflow = renderRows(boardWithChildren(workRoot, otherAgents), workRoot)
@@ -107,16 +109,17 @@ test('an overflowing parent loses its child to the band until a number becomes a
   assert.deepEqual(overflow.childRow.row.agents, [child])
   assert.equal(overflow.childRow.group, 'attention')
   assert.equal(overflow.childRow.summary.agent?.paneKey, child.paneKey)
-  // Nine waiting occupants plus the waiting child on its own row.
-  assert.equal(overflow.band.attention, 10)
+  assert.deepEqual(overflow.drawer.overflow.map(({ row }) => row.key), [parent.paneKey])
+  // The waiting child on its own row; the seven waiting occupants are tiles, not drawer rows.
+  assert.equal(overflow.drawer.attention, 1)
 
   const numbered = renderRows(boardWithChildren(workRoot, otherAgents.slice(1)), workRoot, overflow.layout.numbers)
   assert.equal(numbered.layout.numbers.get(parent.paneKey!), 1)
   assert.deepEqual(numbered.layout.overflow, [])
   assert.deepEqual(numbered.parentTile.row.children.map(({ paneKey }) => paneKey), [child.paneKey])
   assert.deepEqual(numbered.childRow.row.agents, [])
-  // Eight occupants plus the parent tile, which now carries the waiting child.
-  assert.equal(numbered.band.attention, 9)
+  // The parent tile now carries the waiting child, so nothing in the drawer needs attention.
+  assert.equal(numbered.drawer.attention, 0)
 })
 
 test('replaced headings restore scroll positions by pane key and new panes start at zero', () => {
@@ -161,16 +164,23 @@ function snapshot(waiting: boolean, showPrivate = true): BoardSnapshot {
       url: URI, branch: 'main', state: 'open', draft: false, checks: 'pending', changesRequested: false, completedAt: null
     }]]])
   })
-  return { ...groupAndSort(rows, NOW, 7), roots: [], defaultScope: 'work', appearance: 'app', quota: null, errors: [], updatedAt: NOW }
+  return { ...groupAndSort(rows, NOW, 7), roots: [], appearance: 'app', quota: null, errors: [], updatedAt: NOW }
 }
 
-test('scope and cleanup filters preserve the global attention count and drive keyboard order', () => {
+/** How many rows and tiles of a snapshot need attention; tells the drawn snapshots apart. */
+function attentionCount({ tiles, pinned, groups }: BoardSnapshot) {
+  return [...tiles, ...pinned, ...groups.flatMap(({ rows }) => rows)].filter(({ group }) => group === 'attention').length
+}
+
+test('scope and cleanup filters drive the drawer rows, their attention count and keyboard order', () => {
   const board = snapshot(true)
-  const scoped = visibleRows(board, 'work', true)
-  assert.equal(scoped.attention, 2)
+  const scoped = drawerRows(board, 'work', true, [])
+  assert.equal(scoped.attention, 1)
   assert.deepEqual(scoped.keys, [WORK, `${WORK}/sample-app`, OLD])
-  assert.deepEqual(visibleRows(board, 'private', false).keys, [PRIVATE, `${PRIVATE}/sample-app`])
-  assert.deepEqual(visibleRows(board, 'all', false).groups[3].rows.map(({ row }) => row.key), [DIRTY, OLD])
+  assert.equal(drawerRows(board, 'all', false, []).attention, 2)
+  assert.deepEqual(drawerRows(board, 'private', false, []).keys, [PRIVATE, `${PRIVATE}/sample-app`])
+  assert.deepEqual(drawerRows(board, 'all', false, []).groups.find(({ group }) => group === 'idle')?.rows.map(({ row }) => row.key),
+    [DIRTY, OLD])
   assert.equal(moveSelection(scoped.keys, WORK, 1), `${WORK}/sample-app`)
   assert.equal(moveSelection(scoped.keys, OLD, 1), OLD)
   assert.equal(moveSelection(scoped.keys, `${WORK}/sample-app`, -1), WORK)
@@ -208,23 +218,23 @@ test('one connected editor consumes replacement snapshots from three notificatio
   })
   try {
     await setImmediate()
-    assert.equal(visibleRows(renders.at(-1)!, 'all', false).attention, 0)
+    assert.equal(attentionCount(renders.at(-1)!), 0)
     next = snapshot(true)
     await listeners.get('agent.status.changed')?.({ workspaceId: 'work-event', workspaceListId: 'work-list' })
-    assert.equal(visibleRows(renders.at(-1)!, 'all', false).attention, 2)
+    assert.equal(attentionCount(renders.at(-1)!), 2)
     next = snapshot(true, false)
     await listeners.get('workspace.removed')?.({ workspaceId: 'private-event', path: PRIVATE })
-    assert.equal(visibleRows(renders.at(-1)!, 'all', false).attention, 1)
+    assert.equal(attentionCount(renders.at(-1)!), 1)
     next = snapshot(true)
     await listeners.get('workspace.created')?.({ workspaceId: 'private-event', path: PRIVATE })
-    assert.equal(visibleRows(renders.at(-1)!, 'all', false).attention, 2)
+    assert.equal(attentionCount(renders.at(-1)!), 2)
     timerSnapshots.push(snapshot(false), snapshot(true, false))
     intervals.get(15_000)?.()
     intervals.get(60_000)?.()
     await setImmediate()
-    assert.deepEqual(renders.slice(-2).map((value) => visibleRows(value, 'all', false).attention), [0, 1])
+    assert.deepEqual(renders.slice(-2).map(attentionCount), [0, 1])
     await connection.refresh()
-    assert.equal(visibleRows(renders.at(-1)!, 'all', false).attention, 2)
+    assert.equal(attentionCount(renders.at(-1)!), 2)
     assert.deepEqual(requests, [
       [SNAPSHOT, { scope: 'all' }],
       [REFRESH_WORKSPACE, { workspaceId: 'work-event', workspaceListId: 'work-list' }],
@@ -394,4 +404,81 @@ test('a last snapshot that fails to draw is skipped, and the fresh one still dra
   } finally {
     connection.dispose()
   }
+})
+
+/** A drawer row; only the key, the kind, the group and the cleanup mark matter to the drawer. */
+function drawerEntry(key: string, group: Group, kind: 'work' | 'private', cleanupCandidate = false): GroupedRow {
+  return { row: { key, kind }, group, summary: { agent: null, runCount: 0, goalCount: 0, run: null }, cleanupCandidate } as unknown as GroupedRow
+}
+
+function drawerBoard(): BoardSnapshot {
+  return {
+    tiles: [], roots: [], appearance: 'app', quota: null, errors: [], updatedAt: NOW,
+    pinned: [drawerEntry('pinned-root', 'attention', 'work')],
+    groups: [
+      { group: 'attention', rows: [drawerEntry('waiting-task', 'attention', 'work')] },
+      { group: 'active', rows: [] },
+      { group: 'recent', rows: [drawerEntry('private-done', 'recent', 'private')] },
+      { group: 'idle', rows: [drawerEntry('old-clean', 'idle', 'work', true), drawerEntry('old-dirty', 'idle', 'work')] }
+    ]
+  }
+}
+const leftOver = [drawerEntry('left-over-failed', 'attention', 'work'), drawerEntry('left-over-idle', 'idle', 'work')]
+const groupKeys = (drawer: ReturnType<typeof drawerRows>) =>
+  drawer.groups.map(({ group, rows }) => [group, rows.map(({ row }) => row.key)])
+
+test('the drawer lists the tiles that did not fit first, then the pinned rows, then each group that has rows', () => {
+  const drawer = drawerRows(drawerBoard(), 'all', false, leftOver)
+  assert.deepEqual(drawer.overflow.map(({ row }) => row.key), ['left-over-failed', 'left-over-idle'])
+  assert.deepEqual(drawer.pinned.map(({ row }) => row.key), ['pinned-root'])
+  assert.deepEqual(groupKeys(drawer), [
+    ['attention', ['waiting-task']], ['recent', ['private-done']], ['idle', ['old-clean', 'old-dirty']]
+  ])
+  assert.deepEqual(drawer.keys,
+    ['left-over-failed', 'left-over-idle', 'pinned-root', 'waiting-task', 'private-done', 'old-clean', 'old-dirty'])
+  // The left-over tile, the pinned row and the grouped row that need attention.
+  assert.equal(drawer.attention, 3)
+  assert.equal(drawer.cleanupCount, 1)
+})
+
+test('showing only cleanup candidates drops the other idle rows, left-over tiles included, and keeps everything else', () => {
+  const drawer = drawerRows(drawerBoard(), 'all', true, leftOver)
+  assert.deepEqual(drawer.overflow.map(({ row }) => row.key), ['left-over-failed'])
+  assert.deepEqual(drawer.pinned.map(({ row }) => row.key), ['pinned-root'])
+  assert.deepEqual(groupKeys(drawer), [['attention', ['waiting-task']], ['recent', ['private-done']], ['idle', ['old-clean']]])
+  assert.deepEqual(drawer.keys, ['left-over-failed', 'pinned-root', 'waiting-task', 'private-done', 'old-clean'])
+  assert.equal(drawer.attention, 3)
+})
+
+test('the drawer follows the scope, and a scope without rows leaves the drawer empty with nothing to count', () => {
+  const work = drawerRows(drawerBoard(), 'work', false, [])
+  assert.deepEqual(groupKeys(work), [['attention', ['waiting-task']], ['idle', ['old-clean', 'old-dirty']]])
+  assert.equal(work.attention, 2)
+  const empty = drawerRows({ ...drawerBoard(), pinned: [], groups: drawerBoard().groups.map(({ group }) => ({ group, rows: [] })) },
+    'all', false, [])
+  assert.deepEqual(empty.keys, [])
+  assert.deepEqual(empty.groups, [])
+  assert.equal(empty.attention, 0)
+  assert.equal(empty.cleanupCount, 0)
+})
+
+test('the menu button and Ctrl+Shift+B toggle the drawer, and Esc or the close button only close it', () => {
+  assert.equal(drawerOpenAfter(false, 'toggle'), true)
+  assert.equal(drawerOpenAfter(true, 'toggle'), false)
+  assert.equal(drawerOpenAfter(true, 'close'), false)
+  assert.equal(drawerOpenAfter(false, 'close'), false)
+})
+
+test('Esc closes the open detail first, then the drawer, and otherwise does nothing', () => {
+  assert.equal(escapeTarget(true, true), 'detail')
+  assert.equal(escapeTarget(true, false), 'detail')
+  assert.equal(escapeTarget(false, true), 'drawer')
+  assert.equal(escapeTarget(false, false), null)
+})
+
+test('the drawer is shown only when it is open and no detail is displayed', () => {
+  assert.equal(drawerShown(false, false), false)
+  assert.equal(drawerShown(false, true), false)
+  assert.equal(drawerShown(true, false), true)
+  assert.equal(drawerShown(true, true), false)
 })
