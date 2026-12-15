@@ -13,22 +13,27 @@
       <button type="button" data-scope="work" aria-pressed="false">work</button>
       <button type="button" data-scope="private" aria-pressed="false">private</button>
     </fieldset>
-    <strong id="board-scope" hidden></strong>
-    <span id="parallel">並行 —</span>
-    <strong id="attention">要対応 —</strong>
-    <span id="quota">利用制限 —</span>
-    <time id="updated">更新 —</time>
-    <button type="button" id="refresh">更新</button>
+    <div class="header-actions">
+      <time id="updated">更新 —</time>
+      <button type="button" id="refresh">
+        <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor">
+          <path d="M13 6a5.3 5.3 0 1 0 .1 4M13 2v4h-4"/>
+        </svg>
+        更新
+      </button>
+      <button type="button" id="menu" aria-controls="drawer" aria-expanded="false" aria-keyshortcuts="Control+Shift+B">
+        <span class="menu-icon" aria-hidden="true">≡</span>
+        タスク
+        <span id="menu-attention" role="img" hidden></span>
+        <kbd aria-hidden="true">⌃⇧B</kbd>
+      </button>
+    </div>
   </header>
   <ul id="errors" aria-live="polite" hidden></ul>
   <main id="main">
     <div id="board">
-      <section id="tiles" aria-label="並行タスク" aria-busy="true"><p class="empty">読み込み中…</p></section>
-      <details id="band" hidden>
-        <summary id="band-title"></summary>
-        <label class="cleanup-filter"><input type="checkbox" id="cleanup-only">片付けの候補だけ</label>
-        <section id="tasks" aria-label="帯のタスク一覧"></section>
-      </details>
+      <p id="loading" class="empty" role="status">読み込み中…</p>
+      <section id="tiles" aria-label="並行タスク" aria-busy="true"></section>
     </div>
     <section id="detail" aria-label="タスク詳細" hidden>
       <div class="detail-header"><button type="button" id="back">← 戻る</button><h2 id="detail-title"></h2></div>
@@ -37,6 +42,17 @@
         <div id="detail-history"></div>
       </div>
     </section>
+    <aside id="drawer" aria-labelledby="drawer-title" hidden>
+      <div class="drawer-header">
+        <h2 id="drawer-title">タスク</h2>
+        <button type="button" id="drawer-close" aria-label="タスク一覧を閉じる">
+          <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor"><path d="m4 4 8 8m0-8-8 8"/></svg>
+        </button>
+      </div>
+      <p id="drawer-summary" class="empty"></p>
+      <label class="cleanup-filter"><input type="checkbox" id="cleanup-only">片付けの候補だけ</label>
+      <section id="tasks" aria-label="タスク一覧"></section>
+    </aside>
   </main>
   <form id="composer">
     <div class="destination">
@@ -52,7 +68,7 @@
       </label>
     </div>
     <div class="compose-row">
-      <textarea id="message" aria-label="指示" placeholder="指示（⌘Enter で送信・⌃⇧1〜9 でタイル・⌥↑↓ で送り先）" rows="2"></textarea>
+      <textarea id="message" aria-label="指示" placeholder="指示（⌘Enter で送信・⌃⇧1〜7 でタイル・⌥↑↓ で送り先・⌃⇧B でタスクの一覧）" rows="2"></textarea>
       <button type="submit" id="send" title="⌘Enter" disabled>送信</button>
     </div>
     <div id="send-result" role="status"></div>

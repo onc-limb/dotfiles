@@ -23,11 +23,40 @@ export function visibleRows(snapshot, scope, cleanupOnly) {
   }))
   return {
     pinned, groups,
-    attention: snapshot.tiles.filter(({ group }) => group === 'attention').length +
-      snapshot.pinned.filter(({ group }) => group === 'attention').length +
-      (snapshot.groups.find(({ group }) => group === 'attention')?.rows.length ?? 0),
     keys: [...pinned, ...groups.flatMap(({ rows }) => rows)].map(({ row }) => row.key)
   }
+}
+
+/** @param {BoardSnapshot} snapshot @param {BoardScope} scope @param {boolean} cleanupOnly @param {GroupedRow[]} overflow */
+export function drawerRows(snapshot, scope, cleanupOnly, overflow) {
+  const { pinned, groups } = visibleRows(snapshot, scope, cleanupOnly)
+  const visibleGroups = groups.filter(({ rows }) => rows.length)
+  const visibleOverflow = cleanupOnly ? overflow.filter(({ group }) => group !== 'idle') : overflow
+  const rows = [...visibleOverflow, ...pinned, ...visibleGroups.flatMap((section) => section.rows)]
+  return {
+    overflow: visibleOverflow, pinned, groups: visibleGroups,
+    keys: rows.map(({ row }) => row.key),
+    attention: rows.filter(({ group }) => group === 'attention').length,
+    cleanupCount: rows.filter(({ cleanupCandidate }) => cleanupCandidate).length
+  }
+}
+
+/** While a detail is shown the drawer is hidden, so toggling it there means "show the drawer": the board closes the
+ * detail and the drawer opens, instead of flipping a state the user cannot see.
+ * @param {boolean} open @param {'toggle' | 'close'} action @param {boolean} [detailOpen] */
+export function drawerOpenAfter(open, action, detailOpen = false) {
+  if (action === 'close') return false
+  return detailOpen || !open
+}
+
+/** @param {boolean} drawerOpen @param {boolean} detailOpen */
+export function drawerShown(drawerOpen, detailOpen) {
+  return drawerOpen && !detailOpen
+}
+
+/** @param {boolean} detailOpen @param {boolean} drawerOpen */
+export function escapeTarget(detailOpen, drawerOpen) {
+  return detailOpen ? 'detail' : drawerOpen ? 'drawer' : null
 }
 
 /** @param {GroupedRow[]} tiles @param {BoardScope} scope @param {import('./protocol').Root | null} root */
