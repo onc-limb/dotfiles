@@ -334,7 +334,7 @@ function renderTile({ row, group, number }, now, caption) {
   const button = element('button', title, 'tile-select')
   button.type = 'button'
   button.dataset.key = row.key
-  button.title = row.path
+  button.title = `${title}\n${row.path}`
   button.setAttribute('aria-label', `${number} ${title}`)
   button.setAttribute('aria-pressed', String(selection.key === row.key))
   selectionButtons.set(row.key, button)
@@ -502,9 +502,17 @@ function renderErrors() {
 }
 
 /** @param {'toggle' | 'close'} action */
-function setDrawer(action) {
-  drawerOpen = drawerOpenAfter(drawerOpen, action)
-  updateDrawerVisibility()
+function setDrawer(action, { focusFirst = false } = {}) {
+  const detailOpen = detailKey !== undefined
+  drawerOpen = drawerOpenAfter(drawerOpen, action, detailOpen)
+  if (detailOpen && drawerOpen) closeDetail()
+  else updateDrawerVisibility()
+  // Opening from the menu button moves focus into the drawer, which comes after every tile in the tab order.
+  // Ctrl+Shift+B keeps focus where it is, so the message field stays in use.
+  if (focusFirst && drawerOpen && !drawer.hidden && !drawer.contains(document.activeElement)) {
+    const first = drawerKeys.length ? taskButtons.get(drawerKeys[0]) : undefined
+    first?.focus({ preventScroll: true })
+  }
 }
 
 function updateDrawerVisibility() {
@@ -646,7 +654,7 @@ for (const button of scopeButtons) {
   })
 }
 cleanup.addEventListener('change', () => render())
-menu.addEventListener('click', () => setDrawer('toggle'))
+menu.addEventListener('click', () => setDrawer('toggle', { focusFirst: true }))
 drawerClose.addEventListener('click', () => setDrawer('close'))
 back.addEventListener('click', closeDetail)
 chooseTarget.addEventListener('click', () => {

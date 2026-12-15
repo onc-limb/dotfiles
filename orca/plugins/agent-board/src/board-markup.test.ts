@@ -300,13 +300,18 @@ test('the same frame keeps the drawer open across refreshes, updates its badge, 
     assert.equal(drawer.hidden, true)
 
     menu.dispatchEvent(new Event('click'))
+    assert.equal(document.activeElement, tasks.querySelectorAll('button[data-key]')[0], 'opening from the menu button moves focus to the first row')
     findTask().dispatchEvent(new Event('click'))
     keydown(back, drawerKey)
+    assert.equal(detail.hidden, true, 'Ctrl+Shift+B in a detail closes the detail to show the drawer')
+    assert.equal(drawer.hidden, false)
+    assert.equal(menu.getAttribute('aria-expanded'), 'true')
+    findTask().dispatchEvent(new Event('click'))
     assert.equal(detail.hidden, false)
-    assert.equal(drawer.hidden, true)
-    assert.equal(menu.getAttribute('aria-expanded'), 'false')
+    menu.dispatchEvent(new Event('click'))
+    assert.equal(detail.hidden, true, 'the menu button in a detail also closes the detail to show the drawer')
+    assert.equal(drawer.hidden, false)
     escape()
-    assert.equal(detail.hidden, true)
     assert.equal(drawer.hidden, true)
     assert.equal(document.activeElement, menu)
 
@@ -359,10 +364,7 @@ test('the same frame keeps the drawer open across refreshes, updates its badge, 
 
     tiles.children[0].dispatchEvent(new Event('dblclick'))
     menu.dispatchEvent(new Event('click'))
-    assert.equal(detail.hidden, false)
-    assert.equal(drawer.hidden, true)
-    assert.equal(menu.getAttribute('aria-expanded'), 'false')
-    node('back').dispatchEvent(new Event('click'))
+    assert.equal(detail.hidden, true, 'the menu button in a tile detail returns to the board with the drawer open')
     assert.equal(drawer.hidden, false)
     assert.equal(menu.getAttribute('aria-expanded'), 'true')
   } finally {
