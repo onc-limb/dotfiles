@@ -193,15 +193,19 @@ export function tileNumberForKey({ key, target }, count) {
 /** @typedef {{action: 'send'} | {action: 'tile', number: number} | {action: 'target', direction: -1 | 1}} Shortcut */
 
 /** Keys that work everywhere on the board, the message field included.
- * Cmd+1..9 and Ctrl+1..9 belong to Orca, so tiles are chosen with Alt and the physical digit key.
+ * Cmd+1..9 and Ctrl+1..9 belong to Orca and Alt+1..9 to window managers such as AeroSpace, so tiles are
+ * chosen with Ctrl+Shift and the physical digit key, which Shift does not change.
  * @param {{key: string, code: string, altKey: boolean, ctrlKey: boolean, metaKey: boolean, shiftKey: boolean,
  *   isComposing?: boolean}} event @param {number} count @returns {Shortcut | null} */
 export function boardShortcut({ key, code, altKey, ctrlKey, metaKey, shiftKey, isComposing }, count) {
   if (isComposing) return null
   if (key === 'Enter' && (metaKey || ctrlKey) && !altKey && !shiftKey) return { action: 'send' }
-  if (!altKey || ctrlKey || metaKey || shiftKey) return null
   const digit = /^Digit([1-9])$/.exec(code)
-  if (digit) return Number(digit[1]) <= count ? { action: 'tile', number: Number(digit[1]) } : null
+  if (digit) {
+    if (!ctrlKey || !shiftKey || altKey || metaKey) return null
+    return Number(digit[1]) <= count ? { action: 'tile', number: Number(digit[1]) } : null
+  }
+  if (!altKey || ctrlKey || metaKey || shiftKey) return null
   if (code === 'ArrowUp') return { action: 'target', direction: -1 }
   if (code === 'ArrowDown') return { action: 'target', direction: 1 }
   return null
