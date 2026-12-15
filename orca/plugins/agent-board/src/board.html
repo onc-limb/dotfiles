@@ -23,6 +23,7 @@
   <ul id="errors" aria-live="polite" hidden></ul>
   <main id="main">
     <div id="board">
+      <section id="overall" aria-label="全体の進捗" hidden></section>
       <section id="tiles" aria-label="並行タスク" aria-busy="true"><p class="empty">読み込み中…</p></section>
       <details id="band" hidden>
         <summary id="band-title"></summary>
@@ -52,7 +53,7 @@
       </label>
     </div>
     <div class="compose-row">
-      <textarea id="message" aria-label="指示" placeholder="指示（⌘Enter で送信・⌃⇧1〜9 でタイル・⌥↑↓ で送り先）" rows="2"></textarea>
+      <textarea id="message" aria-label="指示" placeholder="指示（⌘Enter で送信・⌃⇧0 で全体の進捗・⌃⇧1〜9 でタイル・⌥↑↓ で送り先）" rows="2"></textarea>
       <button type="submit" id="send" title="⌘Enter" disabled>送信</button>
     </div>
     <div id="send-result" role="status"></div>

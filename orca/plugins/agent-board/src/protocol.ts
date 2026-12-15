@@ -3,6 +3,18 @@ import { CONVERSATION, LAST_SNAPSHOT, REFRESH_WORKSPACE, SEND, SNAPSHOT, TAKT_ST
 type RootKind = 'work' | 'private'
 export type BoardScope = 'all' | RootKind
 export type Root = { name: string; kind: RootKind; path: string }
+export type TaskLedger = {
+  paneKey: string
+  terminalHandle: string
+  root: string
+  project: string
+  slug: string
+  name: string
+  worktreePath: string
+  branch: string | null
+  agent: 'claude' | 'codex'
+  createdAt: string
+}
 export type AgentState = 'working' | 'waiting' | 'permission' | 'done' | 'unknown'
 export type Agent = {
   agent: string | null
@@ -115,7 +127,7 @@ export type RowSummary = {
   goalCount: number
   run: { name: string; kind: string; step: string | null; position: number; total: number } | null
 }
-export type GroupedRow = { row: TaskRow; group: Group; summary: RowSummary; cleanupCandidate: boolean }
+export type GroupedRow = { row: TaskRow; group: Group; summary: RowSummary; cleanupCandidate: boolean; representative?: Agent | null }
 export type Quota = {
   windows: Partial<Record<'5h' | 'week', { pct: number; resetsAt: number | null }>>
   updatedAt: number
