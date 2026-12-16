@@ -5,7 +5,7 @@ import { assert, describe, test } from 'orca/testing'
 import { buildRunProgress } from './model'
 import type { Agent, GoalEntry, GroupedRow, TaktRun } from './protocol'
 import { mainlinePosition } from './run-state.js'
-import { boardShortcut, numberTiles, tileNumberForKey, tileSlots } from './tiles.js'
+import { boardShortcut, KEEP_NUMBER_MS, numberTiles as numberAt, tileNumberForKey, tileSlots } from './tiles.js'
 import { childAgentLine, gitLabel, linkedRunLine, runSegments } from './tile-view.js'
 
 const MINUTE = 60 * 1000
@@ -18,7 +18,13 @@ function entry(key: string): GroupedRow {
 const candidates = (...keys: string[]) => keys.map(entry)
 const numbered = (numbers: ReadonlyMap<string, number>) => Object.fromEntries([...numbers].sort(([a], [b]) => a.localeCompare(b)))
 const order = (entries: GroupedRow[]) => entries.map(({ row }) => row.key)
-const assigned = (pairs: Record<string, number>) => new Map(Object.entries(pairs))
+// Numbers given long enough ago that a tile which is gone no longer keeps its number.
+const assigned = (pairs: Record<string, number>, seenAt = NOW - KEEP_NUMBER_MS) =>
+  new Map(Object.entries(pairs).map(([key, number]) => [key, { number, seenAt }]))
+type Remembered = Parameters<typeof numberAt>[0]
+// Each call is a refresh a minute after the one before, so the numbers of tiles that left are free again.
+let clock = NOW
+const numberTiles = (previous: Remembered, entries: GroupedRow[], now = (clock += MINUTE)) => numberAt(previous, entries, now)
 
 test('the git status of a ledger worktree distinguishes dirty, unpushed and unknown states', () => {
   assert.equal(gitLabel({ dirty: true, unpushed: 2 }), '未コミットあり · 未 push 2')
@@ -72,12 +78,12 @@ describe('numberTiles', () => {
 
   test('each result feeds the next call: numbers survive a sequence of changes', () => {
     const first = numberTiles(new Map(), candidates('A', 'B', 'C'))
-    const second = numberTiles(first.numbers, candidates('C', 'A'))
+    const second = numberTiles(first.remembered, candidates('C', 'A'))
     assert.deepEqual(numbered(second.numbers), { A: 1, C: 3 })
-    const third = numberTiles(second.numbers, candidates('D', 'C', 'A', 'E'))
+    const third = numberTiles(second.remembered, candidates('D', 'C', 'A', 'E'))
     assert.deepEqual(numbered(third.numbers), { A: 1, C: 3, D: 2, E: 4 })
     assert.deepEqual(order(third.tiles), ['A', 'D', 'C', 'E'])
-    const fourth = numberTiles(third.numbers, candidates('E', 'D', 'C', 'A'))
+    const fourth = numberTiles(third.remembered, candidates('E', 'D', 'C', 'A'))
     assert.deepEqual(numbered(fourth.numbers), numbered(third.numbers))
   })
 
@@ -85,15 +91,31 @@ describe('numberTiles', () => {
     const seven = Array.from({ length: 7 }, (_, index) => `K${index + 1}`)
     const full = numberTiles(new Map(), candidates(...seven, 'W'))
     assert.deepEqual(order(full.overflow), ['W'])
-    const next = numberTiles(full.numbers, candidates('W', ...seven.filter((key) => key !== 'K4')))
+    const next = numberTiles(full.remembered, candidates('W', ...seven.filter((key) => key !== 'K4')))
     assert.equal(next.numbers.get('W'), 4)
     assert.deepEqual(next.overflow, [])
+  })
+
+  test('a tile that is gone for less than KEEP_NUMBER_MS gets its number back; a new tile takes that number last', () => {
+    const first = numberTiles(new Map(), candidates('A', 'B', 'C'), NOW)
+    const gone = numberTiles(first.remembered, candidates('A', 'C'), NOW + 5_000)
+    assert.deepEqual(numbered(gone.numbers), { A: 1, C: 3 })
+    assert.equal(gone.remembered.get('B')?.number, 2, 'B keeps 2 for a while')
+    const back = numberTiles(gone.remembered, candidates('D', 'B', 'A', 'C'), NOW + 10_000)
+    assert.deepEqual(numbered(back.numbers), { A: 1, B: 2, C: 3, D: 4 })
+
+    const full = numberTiles(new Map(), candidates('K1', 'K2', 'K3', 'K4', 'K5', 'K6', 'K7'), NOW)
+    const one = numberTiles(full.remembered, candidates('K1', 'K3', 'K4', 'K5', 'K6', 'K7'), NOW + 1_000)
+    const taken = numberTiles(one.remembered, candidates('N', 'K1', 'K3', 'K4', 'K5', 'K6', 'K7'), NOW + 2_000)
+    assert.equal(taken.numbers.get('N'), 2, 'with no other number free, the kept one goes')
+    const later = numberTiles(one.remembered, candidates('N', 'K1', 'K3'), NOW + KEEP_NUMBER_MS + 1_000)
+    assert.equal(later.numbers.get('N'), 2, 'after KEEP_NUMBER_MS the number is free as any other')
   })
 
   test('the previous numbers are not changed', () => {
     const previous = assigned({ A: 1, B: 2 })
     numberTiles(previous, candidates('C'))
-    assert.deepEqual(numbered(previous), { A: 1, B: 2 })
+    assert.deepEqual(Object.fromEntries([...previous].map(([key, { number }]) => [key, number])), { A: 1, B: 2 })
   })
 })
 
@@ -126,19 +148,31 @@ describe('tileSlots', () => {
       [[1, 'main'], [2, 'grid 1-1'], [3, 'grid 1-2'], [4, 'grid 1-3'], [5, 'grid 2-1'], [6, 'grid 2-2 span 2']])
   })
 
-  test('tiles keep their numbers but close up in number order, and without tile 1 the grid takes the whole board', () => {
-    const { tiles } = numberTiles(assigned({ A: 3, B: 7 }), candidates('B', 'A'))
+  test('each number keeps its place: a number that is not shown leaves its place blank', () => {
+    const { tiles } = numberTiles(assigned({ A: 1, B: 2, D: 4 }), candidates('B', 'A', 'D'))
     const layout = tileSlots(tiles)
-    assert.deepEqual(shape(layout), { main: false, columns: 2, rows: 1 })
-    assert.deepEqual(places(layout), [[3, 'grid 1-1'], [7, 'grid 1-2']])
+    assert.deepEqual(shape(layout), { main: true, columns: 2, rows: 2 })
+    assert.deepEqual(places(layout), [[1, 'main'], [2, 'grid 1-1'], [4, 'grid 2-1 span 2']], '3 stays blank at 1-2')
+
+    const without = tileSlots(numberTiles(assigned({ A: 3, B: 7 }), candidates('B', 'A')).tiles)
+    assert.deepEqual(shape(without), { main: true, columns: 3, rows: 2 }, 'the main place stays, blank')
+    assert.deepEqual(places(without), [[3, 'grid 1-2'], [7, 'grid 2-3']])
   })
 
-  test('when tile 1 leaves there is no main tile until the next new tile takes number 1', () => {
-    const first = numberTiles(new Map(), candidates('A', 'B'))
-    const left = numberTiles(first.numbers, candidates('B'))
-    assert.deepEqual(places(tileSlots(left.tiles)), [[2, 'grid 1-1']])
-    const next = numberTiles(left.numbers, candidates('B', 'C'))
-    assert.deepEqual(places(tileSlots(next.tiles)), [[1, 'main'], [2, 'grid 1-1']])
+  test('when a tile leaves, the others stay in their places, and the next new tile takes the blank one', () => {
+    const first = numberTiles(new Map(), candidates('A', 'B', 'C', 'D'))
+    const before = places(tileSlots(first.tiles))
+    const left = numberTiles(first.remembered, candidates('A', 'C', 'D'))
+    assert.deepEqual(places(tileSlots(left.tiles)), before.filter(([number]) => number !== 2))
+    const next = numberTiles(left.remembered, candidates('E', 'A', 'C', 'D'))
+    assert.deepEqual(places(tileSlots(next.tiles)), before)
+    assert.equal(next.numbers.get('E'), 2)
+  })
+
+  test('when the highest tile leaves the board shrinks without moving the others out of order', () => {
+    const first = numberTiles(new Map(), candidates('A', 'B', 'C', 'D'))
+    const left = numberTiles(first.remembered, candidates('A', 'B', 'C'))
+    assert.deepEqual(places(tileSlots(left.tiles)), [[1, 'main'], [2, 'grid 1-1'], [3, 'grid 2-1']])
   })
 
   test('a board without tiles has no slots', () => {

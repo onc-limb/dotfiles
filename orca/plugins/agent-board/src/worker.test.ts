@@ -1,12 +1,12 @@
 import { setImmediate } from 'node:timers/promises'
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { createActivate } from './worker'
-import { LAST_SNAPSHOT, REFRESH_WORKSPACE, SNAPSHOT } from './requests.js'
+import { LAST_SNAPSHOT, REFRESH_WORKSPACE, RENAME_TILE, SAVE_TILE_NUMBERS, SNAPSHOT, TILE_MEMORY } from './requests.js'
 import { listSessions, listWorkspaces } from './adapters/host'
 import { listWorktrees } from './adapters/orca'
 import { SOURCE_TIMEOUT } from './adapters/exec'
 import { UnsafeTaktPathError } from './adapters/takt'
-import type { Agent, BoardSnapshot, PullRequest, TaktProject, TaskLedger, Workspace, Worktree } from './protocol'
+import type { Agent, BoardSnapshot, PullRequest, TaktProject, TaskLedger, TileMemory, TileNumberEntry, Workspace, Worktree } from './protocol'
 
 const HOME = '/home/example'
 const ROOT = `${HOME}/src/example-root`
@@ -43,7 +43,8 @@ function mountBoard(host: ReturnType<typeof mockHost>, overrides: Partial<Parame
       readTaktProject: async () => null, listGoals: async () => [],
       readGitHubRepository: async () => null, readGitStatus: async () => ({ dirty: false, unpushed: 0 }),
       listPullRequests: async () => [], listLedgers: async () => [], listLaunchers: async () => [],
-      readLastSnapshot: async () => null, writeLastSnapshot: async () => {}, ...overrides
+      readLastSnapshot: async () => null, writeLastSnapshot: async () => {},
+      readTileMemory: async () => ({ numbers: {}, names: {} }), writeTileMemory: async () => {}, ...overrides
     })
   }, { host })
 }
@@ -208,30 +209,75 @@ test('a failed TAKT read keeps its last runs, and a failed git read leaves git u
   }
 })
 
-test('reads PRs with the gh config folder of the root, and names the repository a gh failure came from', async () => {
+test('keeps tile numbers per view and names given on the board, writing the whole memory each time', async () => {
+  const host = mockHost({ settings: { roots: rootsSetting }, results: { 'workspace.list': () => ({ workspaces: [], truncated: false }) } })
+  const written: TileMemory[] = []
+  let reads = 0
+  const worker = await mountBoard(host, {
+    readTileMemory: async () => {
+      reads += 1
+      return { numbers: { old: [['pane-old', 2, 1]] }, names: {} }
+    },
+    writeTileMemory: async (_path, memory) => { written.push(memory) }
+  })
+  const invalid = (error: unknown) => (error as { code?: string }).code === 'invalid_params'
+  try {
+    assert.deepEqual(await worker.request(TILE_MEMORY, {}), { numbers: { old: [['pane-old', 2, 1]] }, names: {} })
+    const entries: TileNumberEntry[] = [['pane-a', 1, NOW], ['pane-b', 3, NOW]]
+    await worker.request(SAVE_TILE_NUMBERS, { view: 'all', numbers: entries })
+    assert.equal(await worker.request(RENAME_TILE, { key: 'pane-a', name: '  ログイン\n修正 ' }), 'ログイン 修正')
+    const memory = await worker.request(TILE_MEMORY, {})
+    assert.deepEqual(memory.numbers, { old: [['pane-old', 2, 1]], all: entries })
+    assert.deepEqual(memory.names, { 'pane-a': { name: 'ログイン 修正', savedAt: NOW } })
+    assert.deepEqual(written.at(-1), memory)
+    assert.equal(await worker.request(RENAME_TILE, { key: 'pane-a', name: '' }), null, 'an empty name takes it away')
+    assert.deepEqual(written.at(-1)?.names, {})
+    assert.equal(reads, 1, 'the file is read once')
+
+    await assert.rejects(worker.request(SAVE_TILE_NUMBERS, { view: 'all', numbers: [['pane-a', 'one', NOW]] as never }), invalid)
+    await assert.rejects(worker.request(RENAME_TILE, { key: '', name: 'x' }), invalid)
+    await assert.rejects(worker.request(RENAME_TILE, { key: 'pane-a', name: 3 as never }), invalid)
+    assert.equal(written.length, 3)
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('reads PRs with the root\'s gh config folder first, falls back to the other accounts, and names a repository none can read', async () => {
   const other = '/home/example/src/example-other'
+  const folder = `${HOME}/.config/gh-example`
   const host = mockHost({
     settings: { roots: `${rootsSetting}\nother | work | ${other} | ~/.config/gh-example` },
     results: { 'workspace.list': () => ({ workspaces: [], truncated: false }) }
   })
   const calls: [string, string | undefined][] = []
+  // Inside the work root: the root itself is a personal repository, a project is a work one, a third no account reads.
+  const repoOf = new Map([[other, 'example-org/personal-app'], [`${other}/work-app`, 'example-org/work-app'],
+    [`${other}/lost-app`, 'example-org/lost-app'], [MAIN, 'example-org/sample-app']])
+  const readable = new Map([['example-org/personal-app', undefined], ['example-org/work-app', folder], ['example-org/sample-app', undefined]])
   const worker = await mountBoard(host, {
-    listWorktrees: async () => [worktree(MAIN, 'working'), worktree(`${other}/sample-app`, 'working')],
-    readGitHubRepository: async (path) => path === MAIN ? 'example-org/sample-app' : 'example-org/other-app',
+    listWorktrees: async () => [...repoOf.keys()].map((path) => worktree(path, 'working')),
+    readGitHubRepository: async (path) => repoOf.get(path) ?? null,
     listPullRequests: async (repo, ghConfigDir) => {
       calls.push([repo, ghConfigDir])
-      if (repo === 'example-org/other-app') throw new Error('gh failed (1)')
+      if (!readable.has(repo) || readable.get(repo) !== ghConfigDir) throw new Error('gh failed (1)')
       return []
     }
   })
   try {
-    const snapshot = await worker.request(SNAPSHOT, { scope: 'all' })
-    assert.deepEqual(calls.sort(), [
-      ['example-org/other-app', `${HOME}/.config/gh-example`],
-      ['example-org/sample-app', undefined]
-    ])
-    assert.deepEqual(snapshot.errors.filter(({ source }) => source === 'github').map(({ message }) => message),
-      ['example-org/other-app: gh failed (1)'])
+    const first = await worker.request(SNAPSHOT, { scope: 'all' })
+    const byRepo = (repo: string) => calls.filter(([name]) => name === repo).map(([, dir]) => dir)
+    assert.deepEqual(byRepo('example-org/work-app'), [folder], 'the root\'s folder goes first')
+    assert.deepEqual(byRepo('example-org/personal-app'), [folder, undefined], 'then the usual gh')
+    assert.deepEqual(byRepo('example-org/sample-app'), [undefined])
+    assert.deepEqual(byRepo('example-org/lost-app'), [folder, undefined])
+    assert.deepEqual(first.errors.filter(({ source }) => source === 'github').map(({ message }) => message),
+      ['example-org/lost-app: gh failed (1)'])
+
+    calls.length = 0
+    await worker.request(SNAPSHOT, { scope: 'slow' })
+    assert.deepEqual(calls.filter(([name]) => name === 'example-org/personal-app').map(([, dir]) => dir), [undefined],
+      'the account that worked is tried first next time')
   } finally {
     await worker.deactivate()
   }

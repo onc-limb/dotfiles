@@ -166,7 +166,8 @@ test('the worker registers the command, which reads the settings', async () => {
       readTaktProject: async () => null, listGoals: async () => [],
       readGitHubRepository: async () => null, readGitStatus: async () => ({ dirty: false, unpushed: 0 }),
       listPullRequests: async () => [], listLedgers: async () => [], listLaunchers: async () => [],
-      readLastSnapshot: async () => null, writeLastSnapshot: async () => {}
+      readLastSnapshot: async () => null, writeLastSnapshot: async () => {},
+      readTileMemory: async () => ({ numbers: {}, names: {} }), writeTileMemory: async () => {}
     })
   }, { host })
   try {

@@ -88,7 +88,8 @@ function setup(options: {
     listGoals: async () => [],
     readGitHubRepository: async () => null, readGitStatus: async () => ({ dirty: false, unpushed: 0 }),
     listPullRequests: async () => [], listLedgers: async () => options.ledgers?.() ?? [], listLaunchers: async () => options.launchers ?? [],
-    readLastSnapshot: async () => null, writeLastSnapshot: async () => {}
+    readLastSnapshot: async () => null, writeLastSnapshot: async () => {},
+      readTileMemory: async () => ({ numbers: {}, names: {} }), writeTileMemory: async () => {}
   }, {
     sendToChat: async (id: string, text: string, now: boolean) => {
       calls.chat.push([id, text, now])
@@ -121,7 +122,7 @@ function setup(options: {
 
 const invalid = (error: unknown) => (error as { code?: string }).code === 'invalid_params'
 
-const numbered = (snapshot: BoardSnapshot) => numberTiles(new Map(), snapshot.tiles).tiles
+const numbered = (snapshot: BoardSnapshot) => numberTiles(new Map(), snapshot.tiles, NOW).tiles
 
 async function withWorker(context: ReturnType<typeof setup>, body: (worker: Awaited<ReturnType<typeof mountWorker>>) => Promise<void>) {
   const worker = await context.mount()

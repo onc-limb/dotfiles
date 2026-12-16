@@ -33,8 +33,8 @@ function row(name: string, lastActivityAt: number, overrides: Partial<TaskRow> =
   }
 }
 
-function numbered(rows: TaskRow[], previous = new Map<string, number>()) {
-  return numberTiles(previous, groupAndSort(rows, NOW, 7).tiles)
+function numbered(rows: TaskRow[], previous: Parameters<typeof numberTiles>[0] = new Map()) {
+  return numberTiles(previous, groupAndSort(rows, NOW, 7).tiles, NOW)
 }
 
 describe('send targets', () => {
@@ -98,21 +98,21 @@ describe('send targets', () => {
     assert.equal(initial.target?.kind, 'takt')
 
     const urgent = { ...first, agents: [{ ...terminal, state: 'permission' as const }] }
-    const next = numbered([urgent, task], before.numbers)
+    const next = numbered([urgent, task], before.remembered)
     const selection = resolveSelection(next.tiles, initial.key, initial.targetKey, ids)
     assert.equal(selection.key, task.key)
     assert.equal(selection.number, initial.number)
     assert.equal(selection.target?.kind, 'takt')
 
     const shownKey = targetKey(choice)
-    const remaining = numbered([urgent, { ...task, taktRuns: [] }], next.numbers).tiles
+    const remaining = numbered([urgent, { ...task, taktRuns: [] }], next.remembered).tiles
     const lost = resolveSelection(remaining, selection.key, selection.targetKey, ids, { key: shownKey })
     assert.equal(lost.target, null)
     assert.equal(lost.missingTargetKey, shownKey)
     assert.match(lost.targetError ?? '', /送り先を選び直してください/)
     assert.equal(resolveSelection(remaining, lost.key, targetKey(lost.candidates[0]), ids).target?.kind, 'chat')
     assert.equal(resolveSelection(remaining, lost.key, lost.targetKey, ids).target?.kind, 'chat')
-    const gone = resolveSelection(numbered([urgent], next.numbers).tiles, selection.key, selection.targetKey, ids)
+    const gone = resolveSelection(numbered([urgent], next.remembered).tiles, selection.key, selection.targetKey, ids)
     assert.equal(gone.key, undefined)
     assert.equal(gone.target, null)
   })

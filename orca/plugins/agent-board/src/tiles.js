@@ -19,16 +19,38 @@ const MISSING_RECIPIENT = '送り先が利用できなくなりました。送�
 
 /** @typedef {GroupedRow & {number: number}} NumberedTile */
 
-/** @param {ReadonlyMap<string, number>} previous @param {GroupedRow[]} candidates */
-export function numberTiles(previous, candidates) {
+/** How long the number of a tile that went away stays kept for it, so a tile that drops out of one refresh, or an
+ * agent that restarts in its pane, comes back to its place. A new tile takes a kept number only when no other is free. */
+export const KEEP_NUMBER_MS = 30_000
+
+/** @typedef {{number: number, seenAt: number}} RememberedNumber */
+
+/** Gives each tile a number from 1 to 7 that stays while it is shown: a tile keeps its number, and a new one takes
+ * the lowest free number. A number freed less than KEEP_NUMBER_MS ago is taken last, oldest first.
+ * @param {ReadonlyMap<string, RememberedNumber>} previous @param {GroupedRow[]} candidates @param {number} now */
+export function numberTiles(previous, candidates, now) {
   /** @type {Map<string, number>} */
   const numbers = new Map()
   for (const { row } of candidates) {
-    const number = previous.get(row.key)
-    if (number !== undefined && TILE_NUMBERS.includes(number)) numbers.set(row.key, number)
+    const number = previous.get(row.key)?.number
+    if (number !== undefined && TILE_NUMBERS.includes(number) && ![...numbers.values()].includes(number)) {
+      numbers.set(row.key, number)
+    }
   }
   const used = new Set(numbers.values())
-  const free = TILE_NUMBERS.filter((number) => !used.has(number))
+  /** @type {Map<string, RememberedNumber>} */
+  const kept = new Map()
+  for (const [key, entry] of previous) {
+    if (numbers.has(key) || used.has(entry.number) || !TILE_NUMBERS.includes(entry.number)) continue
+    if (now - entry.seenAt < KEEP_NUMBER_MS && ![...kept.values()].some(({ number }) => number === entry.number)) {
+      kept.set(key, entry)
+    }
+  }
+  const keptNumbers = new Set([...kept.values()].map(({ number }) => number))
+  const free = [
+    ...TILE_NUMBERS.filter((number) => !used.has(number) && !keptNumbers.has(number)),
+    ...[...kept.values()].sort((a, b) => a.seenAt - b.seenAt).map(({ number }) => number)
+  ]
   const tiles = []
   const overflow = []
   for (const entry of candidates) {
@@ -41,7 +63,11 @@ export function numberTiles(previous, candidates) {
     }
   }
   tiles.sort((a, b) => a.number - b.number)
-  return { numbers, tiles, overflow }
+  /** @type {Map<string, RememberedNumber>} */
+  const remembered = new Map([...numbers].map(([key, number]) => [key, { number, seenAt: now }]))
+  const taken = new Set(numbers.values())
+  for (const [key, entry] of kept) if (!taken.has(entry.number)) remembered.set(key, entry)
+  return { numbers, remembered, tiles, overflow }
 }
 
 /** @param {import('./protocol').BoardSnapshot} snapshot @param {ReadonlySet<string>} shownKeys */
@@ -80,28 +106,28 @@ export function placeChildren(snapshot, shownKeys) {
 /** @typedef {{number: number, area: 'main' | 'grid', row: number, column: number, span: number, tile: NumberedTile}} TileSlot */
 /** @typedef {{main: boolean, columns: number, rows: number, slots: TileSlot[]}} TileLayout */
 
-/** Only the tiles that exist take room. Tile 1 is the main tile on the left; the others fill a grid on its right
- * (or the whole board when there is no tile 1) in number order, at most 3 columns by 2 rows. A row that is not full
- * lets its last tile take the rest of the row, so no cell stays blank.
+/** Each number has its own place, so a tile stays where it is while others come and go. Tile 1 is the main tile
+ * on the left; numbers 2 up to the highest one shown fill a grid on its right, in order, at most 3 columns by
+ * 2 rows. A number that is not shown leaves its place blank until a new tile takes it; the board grows and shrinks
+ * only with the highest number. The place of the highest number takes the rest of its row.
  * @param {NumberedTile[]} tiles @returns {TileLayout} */
 export function tileSlots(tiles) {
   const sorted = [...tiles].sort((a, b) => a.number - b.number)
+  const highest = sorted.at(-1)?.number ?? 0
   const main = sorted[0]?.number === 1 ? sorted[0] : null
-  const others = main ? sorted.slice(1) : sorted
-  // Beside the main tile the grid is at most 2 rows high; without it, up to 3 tiles share one row first.
-  const columns = main
-    ? (others.length <= 1 ? others.length : Math.min(GRID_COLUMNS, Math.ceil(others.length / 2)))
-    : (others.length <= GRID_COLUMNS ? others.length : Math.ceil(others.length / 2))
-  const rows = others.length === 0 ? 1 : Math.ceil(others.length / columns)
+  const places = Math.max(0, highest - 1)
+  const columns = places <= 1 ? places : Math.min(GRID_COLUMNS, Math.ceil(places / 2))
+  const rows = places === 0 ? 1 : Math.ceil(places / columns)
   /** @type {TileSlot[]} */
   const slots = main ? [{ number: 1, area: 'main', row: 1, column: 0, span: 1, tile: main }] : []
-  others.forEach((tile, index) => {
+  for (const tile of sorted) {
+    if (tile.number === 1) continue
+    const index = tile.number - 2
     const row = Math.floor(index / columns) + 1
     const column = index % columns + 1
-    const last = index === others.length - 1
-    slots.push({ number: tile.number, area: 'grid', row, column, span: last ? columns - column + 1 : 1, tile })
-  })
-  return { main: main !== null, columns, rows, slots }
+    slots.push({ number: tile.number, area: 'grid', row, column, span: tile.number === highest ? columns - column + 1 : 1, tile })
+  }
+  return { main: highest > 0, columns, rows, slots }
 }
 
 /** @param {TaskRunSummary} entry */
