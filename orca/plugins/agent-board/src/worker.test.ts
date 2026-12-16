@@ -208,30 +208,41 @@ test('a failed TAKT read keeps its last runs, and a failed git read leaves git u
   }
 })
 
-test('reads PRs with the gh config folder of the root, and names the repository a gh failure came from', async () => {
+test('reads PRs with the root\'s gh config folder first, falls back to the other accounts, and names a repository none can read', async () => {
   const other = '/home/example/src/example-other'
+  const folder = `${HOME}/.config/gh-example`
   const host = mockHost({
     settings: { roots: `${rootsSetting}\nother | work | ${other} | ~/.config/gh-example` },
     results: { 'workspace.list': () => ({ workspaces: [], truncated: false }) }
   })
   const calls: [string, string | undefined][] = []
+  // Inside the work root: the root itself is a personal repository, a project is a work one, a third no account reads.
+  const repoOf = new Map([[other, 'example-org/personal-app'], [`${other}/work-app`, 'example-org/work-app'],
+    [`${other}/lost-app`, 'example-org/lost-app'], [MAIN, 'example-org/sample-app']])
+  const readable = new Map([['example-org/personal-app', undefined], ['example-org/work-app', folder], ['example-org/sample-app', undefined]])
   const worker = await mountBoard(host, {
-    listWorktrees: async () => [worktree(MAIN, 'working'), worktree(`${other}/sample-app`, 'working')],
-    readGitHubRepository: async (path) => path === MAIN ? 'example-org/sample-app' : 'example-org/other-app',
+    listWorktrees: async () => [...repoOf.keys()].map((path) => worktree(path, 'working')),
+    readGitHubRepository: async (path) => repoOf.get(path) ?? null,
     listPullRequests: async (repo, ghConfigDir) => {
       calls.push([repo, ghConfigDir])
-      if (repo === 'example-org/other-app') throw new Error('gh failed (1)')
+      if (!readable.has(repo) || readable.get(repo) !== ghConfigDir) throw new Error('gh failed (1)')
       return []
     }
   })
   try {
-    const snapshot = await worker.request(SNAPSHOT, { scope: 'all' })
-    assert.deepEqual(calls.sort(), [
-      ['example-org/other-app', `${HOME}/.config/gh-example`],
-      ['example-org/sample-app', undefined]
-    ])
-    assert.deepEqual(snapshot.errors.filter(({ source }) => source === 'github').map(({ message }) => message),
-      ['example-org/other-app: gh failed (1)'])
+    const first = await worker.request(SNAPSHOT, { scope: 'all' })
+    const byRepo = (repo: string) => calls.filter(([name]) => name === repo).map(([, dir]) => dir)
+    assert.deepEqual(byRepo('example-org/work-app'), [folder], 'the root\'s folder goes first')
+    assert.deepEqual(byRepo('example-org/personal-app'), [folder, undefined], 'then the usual gh')
+    assert.deepEqual(byRepo('example-org/sample-app'), [undefined])
+    assert.deepEqual(byRepo('example-org/lost-app'), [folder, undefined])
+    assert.deepEqual(first.errors.filter(({ source }) => source === 'github').map(({ message }) => message),
+      ['example-org/lost-app: gh failed (1)'])
+
+    calls.length = 0
+    await worker.request(SNAPSHOT, { scope: 'slow' })
+    assert.deepEqual(calls.filter(([name]) => name === 'example-org/personal-app').map(([, dir]) => dir), [undefined],
+      'the account that worked is tried first next time')
   } finally {
     await worker.deactivate()
   }

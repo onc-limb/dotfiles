@@ -147,6 +147,8 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
     let launchers: TaktLauncher[] = []
     let ledgerActivity = new Map<string, LedgerActivity>()
     let prsByPath = new Map<string, PullRequest[]>()
+    // The gh config folder (undefined = the usual gh) that last read each repository.
+    const ghAccounts = new Map<string, string | undefined>()
     let gitByPath = new Map<string, GitStatus>()
     let initialized = false
 
@@ -256,20 +258,36 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
     async function readGitHub(paths: string[]) {
       const found = await source('github', async () => {
         const repos = await collect(paths.map(async (path) => [path, await deps.readGitHubRepository(path)] as const))
-        // The same repository is read once per gh config folder, since each folder may be another account.
-        const lookup = (path: string, repo: string) => JSON.stringify([repo, rootForPath(roots, path)?.ghConfigDir ?? null])
-        const wanted = new Map(repos.values.flatMap(([path, repo]) => repo
-          ? [[lookup(path, repo), { repo, ghConfigDir: rootForPath(roots, path)?.ghConfigDir }] as const] : []))
-        const prs = await collect([...wanted].map(async ([key, { repo, ghConfigDir }]) =>
-          [key, await deps.listPullRequests(repo, ghConfigDir).catch((error: unknown) => {
-            // Name the repository, so a failure such as an account that cannot see it can be traced.
-            throw new Error(`${repo}: ${errorMessage(error)}`, { cause: error })
-          })] as const))
+        // A repository is read with one gh account. The root's gh config folder goes first; when that account cannot read
+        // it (a personal repository can sit inside a work root), the usual gh and the other roots' folders follow.
+        // The folder that worked is tried first next time, so a refresh normally makes only the two usual gh calls.
+        const preferred = new Map<string, (string | undefined)[]>()
+        for (const [path, repo] of repos.values) {
+          if (repo) preferred.set(repo, [...(preferred.get(repo) ?? []), rootForPath(roots, path)?.ghConfigDir])
+        }
+        const everyFolder = [undefined, ...roots.flatMap(({ ghConfigDir }) => ghConfigDir ? [ghConfigDir] : [])]
+        const prs = await collect([...preferred].map(async ([repo, folders]) => {
+          const order = [...new Set([...(ghAccounts.has(repo) ? [ghAccounts.get(repo)] : []), ...folders, ...everyFolder])]
+          let firstError: unknown
+          for (const ghConfigDir of order) {
+            try {
+              const found = await deps.listPullRequests(repo, ghConfigDir)
+              ghAccounts.set(repo, ghConfigDir)
+              return [repo, found] as const
+            } catch (error) {
+              firstError ??= error
+              // A timeout is not an account that cannot see the repository; another account would only wait again.
+              if (error instanceof AdapterTimeoutError) break
+            }
+          }
+          // Name the repository, so a failure such as no account seeing it can be traced.
+          throw new Error(`${repo}: ${errorMessage(firstError)}`, { cause: firstError })
+        }))
         const byRepo = new Map(prs.values)
         return {
           failure: [repos.failure, prs.failure].filter(Boolean).join(' / '),
           entries: repos.values.flatMap(([path, repo]) => {
-            const value = repo === null ? [] : byRepo.get(lookup(path, repo))
+            const value = repo === null ? [] : byRepo.get(repo)
             return value ? [[path, value] as const] : []
           })
         }
