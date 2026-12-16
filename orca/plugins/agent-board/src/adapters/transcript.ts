@@ -8,11 +8,12 @@ import { createHash } from 'node:crypto'
 import { open } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { readOptional } from './files'
-import type { Conversation, ConversationMessage, ToolStep } from '../protocol'
+import type { Activity, Conversation, ConversationMessage, ToolStep } from '../protocol'
 
 const FIRST_READ_BYTES = 512 * 1024
 const MAX_READ_BYTES = 16 * 1024 * 1024
 const DETAIL_LENGTH = 100
+const LABEL_LENGTH = 60
 
 export function transcriptLinkPath(home: string, paneKey: string) {
   return join(home, '.local/state/agent-board/transcripts', `${createHash('sha256').update(paneKey).digest('hex').slice(0, 32)}.json`)
@@ -69,6 +70,45 @@ export function toolDetail(name: string, input: unknown, cwd = ''): string | nul
   return typeof detail === 'string' ? oneLine(detail) || null : null
 }
 
+/** What a tool does, in the words Claude Code gave it: a command's description, an agent's task. */
+export function activityLabel(name: string, input: unknown, cwd = ''): string {
+  const values = record(input)
+  const words = (key: string) => {
+    const value = values[key]
+    return typeof value === 'string' && value.trim() ? oneLine(value, LABEL_LENGTH) || null : null
+  }
+  switch (name) {
+    case 'Bash': case 'Monitor': return words('description') ?? words('command') ?? name
+    case 'Agent': case 'Task': {
+      const task = words('description') ?? words('prompt')
+      const kind = words('subagent_type')
+      return kind && task ? `${kind}「${task}」` : task ?? kind ?? 'エージェント'
+    }
+    default: {
+      const detail = toolDetail(name, input, cwd)
+      return detail ? `${toolName(name)} ${oneLine(detail, LABEL_LENGTH)}` : toolName(name)
+    }
+  }
+}
+
+// How Claude Code answers a tool it left running: a command sent to the background (run_in_background or moved there
+// while it ran), an agent started in the background, a watch. The id is the task id its notices and TaskStop use.
+// Only the start of the result is Claude Code's own words; what follows may be any output.
+const BACKGROUND_STARTED = [
+  /^Command [^\n]*?background[^\n]*?ID: ([\w-]+)/,
+  /^Async agent launched[^\n]*\n(?:[^\n]*\n)?agentId: ([\w-]+)/,
+  /^Monitor started \(task ([\w-]+)/
+]
+const EXPIRES = /expires in (\d+)\s*(s|m|h)\b/
+const NOTIFICATION = /<task-notification>([\s\S]*?)<\/task-notification>/g
+const tag = (body: string, name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(body)?.[1].trim() ?? null
+
+/** The words of a user line as they are written, notices included. */
+function rawText(content: unknown) {
+  if (typeof content === 'string') return content
+  return Array.isArray(content) ? content.map((part) => text(record(part).text)).join('\n') : ''
+}
+
 /** mcp__server__tool → server:tool. */
 export function toolName(name: string) {
   const match = /^mcp__(.+?)__(.+)$/.exec(name)
@@ -121,11 +161,20 @@ const INTERRUPTED = /^\[Request interrupted by user/
 
 /** Turns transcript lines into messages: one per message of the model (Claude Code writes a line per content block),
  * with each tool's result attached to its step. state is working while the last turn has not ended. */
-export function parseTranscript(lines: string[]): { messages: ConversationMessage[]; state: 'working' | 'done' | null } {
+export function parseTranscript(lines: string[]): {
+  messages: ConversationMessage[]; state: 'working' | 'done' | null; activity: Activity
+} {
   const messages: ConversationMessage[] = []
   const steps = new Map<string, ToolStep>()
+  // Tools called whose result has not come back, and work left in the background, by the id of the call.
+  const calls = new Map<string, { name: string; input: unknown; label: string; since: number | null }>()
+  const background = new Map<string, { label: string; since: number | null; taskId: string; until: number | null }>()
+  let wakeup: Activity['wakeup'] = null
   let lastId: string | null = null
   let ended: boolean | null = null
+  const finish = (id: string | null, taskId: string | null) => {
+    for (const [key, item] of background) if (key === id || (taskId && item.taskId === taskId)) background.delete(key)
+  }
   for (const line of lines) {
     if (!line.startsWith('{')) continue
     let entry: Line
@@ -134,7 +183,16 @@ export function parseTranscript(lines: string[]): { messages: ConversationMessag
     } catch {
       continue
     }
-    if ((entry.type !== 'user' && entry.type !== 'assistant') || entry.isSidechain === true || entry.isMeta === true) continue
+    if (entry.isSidechain === true) continue
+    // A notice that work in the background ended (it has a status; a watch's events do not). Claude Code writes it
+    // as a prompt when it was idle, or as a queued one while it worked.
+    const notices = entry.type === 'user' ? rawText(record(entry.message).content)
+      : entry.type === 'queue-operation' ? text(entry.content)
+        : entry.type === 'attachment' ? text(record(entry.attachment).prompt) : ''
+    for (const [, body] of notices.matchAll(NOTIFICATION)) {
+      if (tag(body, 'status')) finish(tag(body, 'tool-use-id'), tag(body, 'task-id'))
+    }
+    if ((entry.type !== 'user' && entry.type !== 'assistant') || entry.isMeta === true) continue
     const message = record(entry.message)
     const at = Date.parse(text(entry.timestamp))
     const when = Number.isFinite(at) ? { at } : {}
@@ -156,10 +214,21 @@ export function parseTranscript(lines: string[]): { messages: ConversationMessag
           const step: ToolStep = { name: toolName(name), detail: toolDetail(name, block.input, text(entry.cwd)), result: null }
           ;(current.steps ??= []).push(step)
           ;(current.tools ??= []).push(step.name)
-          if (typeof block.id === 'string') steps.set(block.id, step)
+          if (typeof block.id === 'string') {
+            steps.set(block.id, step)
+            calls.set(block.id, { name, input: block.input, label: activityLabel(name, block.input, text(entry.cwd)),
+              since: Number.isFinite(at) ? at : null })
+          }
+          if (name === 'ScheduleWakeup') {
+            const input = record(block.input)
+            const delay = Number(input.delaySeconds)
+            wakeup = input.stop === true || input.stop === 'true' || !Number.isFinite(at) || !Number.isFinite(delay) ? null
+              : { at: at + delay * 1000, reason: typeof input.reason === 'string' && input.reason.trim() ? oneLine(input.reason, LABEL_LENGTH) : null }
+          }
         }
       }
       ended = message.stop_reason === 'end_turn' || message.stop_reason === 'stop_sequence' || message.stop_reason === 'max_tokens'
+      if (ended) calls.clear()
       continue
     }
     const blocks = Array.isArray(content) ? content.map(record) : []
@@ -172,12 +241,31 @@ export function parseTranscript(lines: string[]): { messages: ConversationMessag
         step.result = resultSummary(step.name, block.content, failed)
         step.done = true
         if (failed) step.failed = true
+        const call = calls.get(text(block.tool_use_id))
+        calls.delete(text(block.tool_use_id))
+        if (!call || failed) continue
+        const output = resultText(block.content).trimStart()
+        const taskId = BACKGROUND_STARTED.map((pattern) => pattern.exec(output)?.[1]).find(Boolean)
+        if (taskId) {
+          const expires = EXPIRES.exec(output)
+          const since = Number.isFinite(at) ? at : call.since
+          const unit = { s: 1_000, m: 60_000, h: 3_600_000 }[expires?.[2] ?? 'm'] ?? 60_000
+          background.set(text(block.tool_use_id), { label: call.label, since, taskId,
+            until: expires && since !== null ? since + Number(expires[1]) * unit : null })
+        }
+        if (call.name === 'TaskStop') {
+          const input = record(call.input)
+          finish(null, text(input.task_id) || text(input.shell_id) || null)
+        }
       }
       ended = false
       continue
     }
     const words = userText(content)
     if (words === null) continue
+    // A new prompt (or an interruption) means no tool of the turn before is still waiting for its result.
+    calls.clear()
+    if (wakeup && Number.isFinite(at) && at >= wakeup.at) wakeup = null
     if (INTERRUPTED.test(words)) {
       ended = true
       continue
@@ -188,7 +276,24 @@ export function parseTranscript(lines: string[]): { messages: ConversationMessag
   }
   // Drop messages of the model with nothing to show (only thinking).
   const shown = messages.filter((message) => message.role === 'user' || message.text.trim() || message.steps?.length)
-  return { messages: shown, state: ended === null ? null : ended ? 'done' : 'working' }
+  const last = lines.length ? lastTime(lines) : null
+  const activity: Activity = {
+    running: [...calls.values()].map(({ label, since }) => ({ label, since })),
+    background: [...background.values()].filter(({ until }) => until === null || last === null || until > last)
+      .map(({ label, since, until }) => ({ label, since, ...(until === null ? {} : { until }) })),
+    wakeup
+  }
+  return { messages: shown, state: ended === null ? null : ended ? 'done' : 'working', activity }
+}
+
+/** The time of the newest line of the transcript that has one. */
+function lastTime(lines: string[]) {
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const match = /"timestamp":"([^"]+)"/.exec(lines[index])
+    const at = match ? Date.parse(match[1]) : NaN
+    if (Number.isFinite(at)) return at
+  }
+  return null
 }
 
 /** The newest `limit` messages of the transcript, reading back from its end only as far as needed. */
@@ -209,10 +314,10 @@ export async function readTranscript(path: string, limit: number): Promise<Conve
       const lines = buffer.toString('utf8').split('\n')
       // A read from the middle starts inside a line.
       if (start > 0) lines.shift()
-      const { messages, state } = parseTranscript(lines)
+      const { messages, state, activity } = parseTranscript(lines)
       if (messages.length > limit || start === 0 || bytes >= MAX_READ_BYTES) {
         const entries = messages.slice(-limit)
-        return { entries, items: entries, state, limited: messages.length > limit || start > 0, source: 'transcript' }
+        return { entries, items: entries, state, limited: messages.length > limit || start > 0, source: 'transcript', activity }
       }
       bytes *= 4
     }

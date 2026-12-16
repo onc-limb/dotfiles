@@ -139,6 +139,14 @@ main { position: relative; flex: 1; min-height: 0; overflow: auto; }
 .tile-select { display: block; width: 100%; text-align: start; font-weight: 700; overflow-wrap: anywhere; }
 .tile-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; margin-block: 0.3rem; font-weight: 600; }
 .tile-meta, .tile-line { min-width: 0; overflow-wrap: anywhere; }
+/* What the agent does besides talking, under its status: one line each, cut with … (the whole line shows on hover). */
+.tile-activity { min-width: 0; font-size: 0.88em; color: var(--text-muted); }
+.activity-line { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.activity-title { font-weight: 600; }
+.activity-line[data-kind="running"] .activity-title { color: var(--tone-working-text); }
+.activity-item + .activity-item::before { content: '・'; }
+.activity-line[data-continued="true"] { padding-inline-start: 1.5em; }
+.activity-since { font-variant-numeric: tabular-nums; }
 .tile-line + .tile-line { margin-block-start: 0.2rem; }
 .slot-caption { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; margin-block-end: 0.32rem; }
 .status-badge, .cleanup-badge { border-radius: var(--control-radius); padding: 0.1rem 0.4rem; }
@@ -175,7 +183,7 @@ main { position: relative; flex: 1; min-height: 0; overflow: auto; }
 .history-list { list-style: none; margin: 0; padding: 0; }
 .history-list li + li { margin-top: 0.35rem; }
 .history-message p { margin: 0; white-space: pre-wrap; }
-/* The conversation as a chat: the user on the right, the agent's answer on the left, and its steps of work as
+/* The conversation as a chat: the user on the right, the agent's answer across the tile, and its steps of work as
    small muted notes on a dotted rail, so the three read apart by place, shape and colour. */
 .chat { display: flex; flex-direction: column; gap: 0.4em; }
 .chat li + li { margin-top: 0; }
@@ -186,7 +194,8 @@ main { position: relative; flex: 1; min-height: 0; overflow: auto; }
 .chat-user .chat-bubble { background: var(--tone-working-bg); color: var(--text); border-bottom-right-radius: 4px; }
 .chat-user .chat-label { color: var(--tone-working-text); text-align: end; }
 .chat-answer { display: flex; justify-content: flex-start; }
-.chat-answer .chat-bubble { background: var(--surface); border: 1px solid var(--edge); border-bottom-left-radius: 4px; box-shadow: 0 1px 2px var(--shadow); }
+/* The colour tells the answer from the person's words, so the answer takes the whole width of the tile. */
+.chat-answer .chat-bubble { flex: 1 1 auto; min-width: 0; max-width: none; background: var(--surface); border: 1px solid var(--edge); border-bottom-left-radius: 4px; box-shadow: 0 1px 2px var(--shadow); }
 .chat-answer .chat-label { color: var(--text-muted); }
 .chat-progress { margin-inline-start: 0.35rem; padding: 0.1em 0 0.1em 0.6em; border-inline-start: 2px dotted var(--tone-unknown); color: var(--text-muted); font-size: 0.9em; }
 .chat-progress-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 0.5rem; }

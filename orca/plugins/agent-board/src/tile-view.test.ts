@@ -1,6 +1,6 @@
 // Tile DOM building with a stand-in document: text from agents and TAKT goes in as text, never HTML.
 import { assert, test } from 'orca/testing'
-import { PENDING_SEND_MS, SHOWN_STEPS, chatBlocks, renderPendingSends, sentCount, stillPending, newestMessageKey, progressSummary, renderDialog, renderConversation, renderHistory, renderStepLog, selectedTargetLabel, shortTitle, targetLabels, thinkingLabel, tileName, toolSummary } from './tile-view.js'
+import { PENDING_SEND_MS, SHOWN_STEPS, activityLines, chatBlocks, renderActivity, renderPendingSends, sentCount, stillPending, newestMessageKey, progressSummary, renderDialog, renderConversation, renderHistory, renderStepLog, selectedTargetLabel, shortTitle, targetLabels, thinkingLabel, tileName, toolSummary } from './tile-view.js'
 import { sendAddress, targetKey, type Target } from './tiles.js'
 import { renderMarkdown } from './markdown.js'
 
@@ -324,4 +324,41 @@ test('a send stays drawn until the conversation shows one more message in its wo
   assert.equal(item.className, 'chat-user')
   assert.equal(item.dataset.pending, 'true')
   assert.equal(item.textContent, 'もう一度')
+})
+
+test('says what the agent runs only while it works, what it left in the background and when a /loop wakes it', () => {
+  const now = 1_000_000
+  const activity = {
+    running: [{ label: 'Run the unit tests', since: now - 120_000 }],
+    background: [
+      { label: 'Watch the CI checks', since: now - 480_000 },
+      { label: 'review「Review the change」', since: now - 180_000 },
+      { label: 'Watch the deploy log', since: null, until: now + 60_000 },
+      { label: 'Expired watch', since: now - 3_600_000, until: now - 1 }
+    ],
+    wakeup: { at: now + 1_200_000, reason: 'watching the CI run' }
+  }
+  assert.deepEqual(activityLines(undefined, true, now), [])
+  const lines = activityLines(activity, true, now)
+  assert.deepEqual(lines.map(({ kind, title, items, more }) => [kind, title, items.map(({ label }) => label), more]), [
+    ['running', '実行中', ['Run the unit tests'], 0],
+    ['background', '裏で 3 件', ['Watch the CI checks', 'review「Review the change」'], 1],
+    ['wakeup', lines[2].title, [], 0]
+  ])
+  assert.match(lines[2].title, /^次の確認 \d{2}:\d{2}$/)
+  assert.equal(lines[2].note, 'watching the CI run')
+  assert.deepEqual(activityLines(activity, false, now).map(({ kind }) => kind), ['background', 'wakeup'],
+    'a tool waiting while the agent asks for permission is not running')
+  assert.deepEqual(activityLines({ ...activity, wakeup: { at: now - 1, reason: null } }, false, now).map(({ kind }) => kind), ['background'])
+
+  const view = renderActivity(fakeDocument as unknown as Document, lines, now) as unknown as FakeElement
+  const rows = view.children as FakeElement[]
+  assert.equal(rows[0].textContent, '実行中：Run the unit tests（2 分）')
+  assert.equal(rows[1].textContent, '裏で 3 件：Watch the CI checks（8 分）')
+  assert.equal(rows[2].textContent, 'review「Review the change」（3 分）ほか 1 件')
+  assert.equal(rows[2].dataset.continued, 'true')
+  assert.match(rows[3].textContent, /^次の確認 \d{2}:\d{2}（watching the CI run）$/)
+  assert.equal(rows[1].title, '裏で 3 件\nWatch the CI checks\nreview「Review the change」\nほか 1 件')
+  const since = elements(view).filter((node) => node.className === 'activity-since')
+  assert.deepEqual(since.map((node) => node.dataset.since), [String(now - 120_000), String(now - 480_000), String(now - 180_000)])
 })

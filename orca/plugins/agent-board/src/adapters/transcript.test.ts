@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  parseTranscript, readPaneTranscript, readTranscript, readTranscriptLink, resultSummary, toolDetail, toolName, transcriptLinkPath
+  activityLabel, parseTranscript, readPaneTranscript, readTranscript, readTranscriptLink, resultSummary, toolDetail, toolName, transcriptLinkPath
 } from './transcript'
 
 const CWD = '/work/example-app'
@@ -50,6 +50,72 @@ test('a turn goes on until the model ends it; an interruption ends it', () => {
   assert.deepEqual(running.messages[1].steps, [{ name: 'Grep', detail: 'expiresAt', result: null }])
   assert.equal(parseTranscript([user('調べて'), user('[Request interrupted by user]')]).state, 'done')
   assert.equal(parseTranscript([]).state, null)
+})
+
+test('says what is still running: a tool waiting for its result, then work left in the background until its notice', () => {
+  const started = (id: string, second: number, content: string) =>
+    JSON.stringify({ type: 'user', timestamp: at(second), cwd: CWD, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] } })
+  const notice = (body: string, second: number) => user(`<task-notification>\n${body}\n</task-notification>`, second)
+  const lines = [
+    user('CI を見ながら直して'),
+    assistant('m1', { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'npm test', description: 'Run the unit tests' } }, 'tool_use', 2)
+  ]
+  const waiting = parseTranscript(lines).activity
+  assert.deepEqual(waiting.running, [{ label: 'Run the unit tests', since: Date.parse(at(2)) }])
+  assert.deepEqual(waiting.background, [])
+
+  lines.push(
+    started('t1', 3, 'ok'),
+    assistant('m2', { type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'gh pr checks 12 --watch', description: 'Watch the CI checks', run_in_background: true } }, 'tool_use', 4),
+    started('t2', 5, 'Command running in background with ID: bci1. Output is being written to: /tmp/example/bci1.output'),
+    assistant('m3', { type: 'tool_use', id: 't3', name: 'Agent', input: { subagent_type: 'review', description: 'Review the change', prompt: 'Read the diff', run_in_background: true } }, 'tool_use', 6),
+    started('t3', 7, 'Async agent launched successfully.\nagentId: a1b2c3 (internal ID)'),
+    assistant('m4', { type: 'tool_use', id: 't4', name: 'Monitor', input: { description: 'Watch the deploy log', command: 'tail -f example.log' } }, 'tool_use', 8),
+    started('t4', 9, 'Monitor started (task bmon1, expires in 30m unless the source ends first)'),
+    assistant('m4b', { type: 'tool_use', id: 't6', name: 'Bash', input: { command: 'grep -r background logs', description: 'Search the logs' } }, 'tool_use', 9),
+    started('t6', 9, 'logs/a.txt: Command running in background with ID: bfake1'),
+    assistant('m5', { type: 'text', text: '待ちます' }, 'end_turn', 10)
+  )
+  const left = parseTranscript(lines)
+  assert.equal(left.state, 'done')
+  assert.deepEqual(left.activity.running, [])
+  assert.deepEqual(left.activity.background, [
+    { label: 'Watch the CI checks', since: Date.parse(at(5)) },
+    { label: 'review「Review the change」', since: Date.parse(at(7)) },
+    { label: 'Watch the deploy log', since: Date.parse(at(9)), until: Date.parse(at(9)) + 30 * 60_000 }
+  ], 'output that only quotes Claude Code\'s words (Search the logs) leaves nothing in the background')
+
+  lines.push(
+    notice('<task-id>bmon1</task-id>\n<event>line 12: deployed</event>', 20),
+    JSON.stringify({ type: 'queue-operation', operation: 'enqueue', timestamp: at(21),
+      content: '<task-notification>\n<task-id>bci1</task-id>\n<tool-use-id>t2</tool-use-id>\n<status>completed</status>\n</task-notification>' }),
+    assistant('m6', { type: 'tool_use', id: 't5', name: 'TaskStop', input: { task_id: 'a1b2c3' } }, 'tool_use', 22),
+    started('t5', 23, '{"message":"Successfully stopped task: a1b2c3"}')
+  )
+  assert.deepEqual(parseTranscript(lines).activity.background.map(({ label }) => label), ['Watch the deploy log'],
+    'an event of a watch does not end it; a notice with a status (here one queued while it worked) or a stop does')
+  const attached = JSON.stringify({ type: 'attachment', timestamp: at(30), attachment: { type: 'queued_command',
+    prompt: '<task-notification>\n<task-id>bmon1</task-id>\n<status>completed</status>\n</task-notification>' } })
+  assert.deepEqual(parseTranscript([...lines, attached]).activity.background, [])
+})
+
+test('a new prompt or an interruption leaves no tool waiting, and a /loop wake-up shows until it comes', () => {
+  const call = assistant('m1', { type: 'tool_use', id: 't1', name: 'Grep', input: { pattern: 'expiresAt' } })
+  assert.deepEqual(parseTranscript([user('調べて'), call, user('[Request interrupted by user]')]).activity.running, [])
+  assert.deepEqual(parseTranscript([user('調べて'), call, user('やっぱり止めて', 5)]).activity.running, [])
+  const wake = assistant('m2', { type: 'tool_use', id: 't2', name: 'ScheduleWakeup', input: { delaySeconds: 1200, reason: 'watching the CI run', prompt: '/loop' } }, 'tool_use', 2)
+  assert.deepEqual(parseTranscript([user('見ていて'), wake]).activity.wakeup, { at: Date.parse(at(2)) + 1_200_000, reason: 'watching the CI run' })
+  const stop = assistant('m3', { type: 'tool_use', id: 't3', name: 'ScheduleWakeup', input: { stop: true } }, 'tool_use', 3)
+  assert.equal(parseTranscript([user('見ていて'), wake, stop]).activity.wakeup, null)
+})
+
+test('names a tool by the words it was given', () => {
+  assert.equal(activityLabel('Bash', { command: 'npm test -- --watch=false\nmore', description: 'Run the tests' }), 'Run the tests')
+  assert.equal(activityLabel('Bash', { command: 'npm test\nmore' }), 'npm test')
+  assert.equal(activityLabel('Agent', { description: 'Find the callers', subagent_type: 'research' }), 'research「Find the callers」')
+  assert.equal(activityLabel('Agent', { description: 'Find the callers' }), 'Find the callers')
+  assert.equal(activityLabel('Read', { file_path: `${CWD}/src/a.ts` }, CWD), 'Read src/a.ts')
+  assert.equal(activityLabel('mcp__example__fetch', {}), 'example:fetch')
 })
 
 test('shows what the user typed and leaves out what Claude Code adds', () => {
