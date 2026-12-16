@@ -2,6 +2,7 @@
 import { assert, test } from 'orca/testing'
 import { chatBlocks, renderConversation, renderHistory, renderStepLog, selectedTargetLabel, shortTitle, targetLabels, tileName, toolSummary } from './tile-view.js'
 import { sendAddress, targetKey, type Target } from './tiles.js'
+import { renderMarkdown } from './markdown.js'
 
 class FakeText {
   constructor(public textContent: string) {}
@@ -111,6 +112,52 @@ test('draws the user, the answer and the steps of work as different chat parts',
   assert.ok(classes.includes('chat-user') && classes.includes('chat-answer') && classes.includes('chat-progress'))
   assert.ok(view.textContent.includes('Grep'))
   assert.ok(view.textContent.includes('作業の途中'))
+})
+
+const md = (text: string) => renderMarkdown(fakeDocument as unknown as Document, text) as unknown as FakeElement
+const tags = (node: FakeElement) => elements(node).slice(1).map(({ tagName }) => tagName)
+
+test('reads Markdown in an answer into elements: emphasis, code, headings, lists, quotes, code blocks and tables', () => {
+  const inline = md('これは **太字** と *斜体* と `code` と [リンク](https://example.invalid/a) です')
+  assert.deepEqual(tags(inline), ['P', 'STRONG', 'EM', 'CODE', 'SPAN'])
+  assert.equal(inline.textContent, 'これは 太字 と 斜体 と code と リンク です')
+  assert.equal(elements(inline).find(({ className }) => className === 'md-link')?.title, 'https://example.invalid/a')
+
+  assert.deepEqual(tags(md('## 結果\n\n- 一つ目\n  - 入れ子\n- 二つ目\n\n1. 手順\n2. 次')),
+    ['H5', 'UL', 'LI', 'UL', 'LI', 'LI', 'OL', 'LI', 'LI'])
+  const fenced = md('```ts\nconst a = 1 < 2\n**not bold**\n```')
+  assert.deepEqual(tags(fenced), ['PRE', 'CODE'])
+  assert.equal(fenced.textContent, 'const a = 1 < 2\n**not bold**', 'a code block keeps its text as is')
+  assert.deepEqual(tags(md('> 引用の **中**')), ['BLOCKQUOTE', 'P', 'STRONG'])
+
+  const table = md('| 名前 | 件数 |\n|---|---:|\n| テスト | **374** |\n| 失敗 | 0 |')
+  assert.deepEqual(tags(table).filter((tag) => tag === 'TH' || tag === 'TD').length, 6)
+  assert.equal(elements(table).filter(({ tagName }) => tagName === 'TD')[1].dataset.align, 'end')
+  assert.equal(table.textContent, '名前件数テスト374失敗0')
+
+  assert.deepEqual(tags(md('- [x] 済み\n- [ ] まだ')), ['UL', 'LI', 'LI'])
+  assert.deepEqual(tags(md('一行目\n二行目')), ['P', 'BR'], 'a line break inside a paragraph stays')
+  assert.deepEqual(tags(md('2 * 3 * 4 と a_b_c はそのまま')), ['P'])
+})
+
+test('Markdown never turns markup into HTML', () => {
+  const markup = '<img src=x onerror="alert(1)"> **<b>x</b>** `<script>`'
+  const view = md(markup)
+  assert.ok(elements(view).every(({ tagName }) => !['IMG', 'B', 'SCRIPT'].includes(tagName)))
+  assert.equal(view.textContent, '<img src=x onerror="alert(1)"> <b>x</b> <script>')
+})
+
+test('a working conversation ends with the thinking mark, and a finished one does not', () => {
+  const messages = [{ role: 'user' as const, text: '調べて' }, { role: 'assistant' as const, text: '', tools: ['Read'] }]
+  const working = renderConversation(fakeDocument as unknown as Document, messages, 'working') as unknown as FakeElement
+  const last = working.children.at(-1) as FakeElement
+  assert.equal(last.className, 'chat-thinking')
+  assert.ok(last.textContent.includes('考え中'))
+  const permission = renderConversation(fakeDocument as unknown as Document, messages, 'working', false) as unknown as FakeElement
+  assert.ok(!elements(permission).some(({ className }) => className === 'chat-thinking'), 'an open turn waiting for permission is not thinking')
+  const done = renderConversation(fakeDocument as unknown as Document, [...messages, { role: 'assistant', text: '**済み**' }], 'done') as unknown as FakeElement
+  assert.ok(!elements(done).some(({ className }) => className === 'chat-thinking'))
+  assert.ok(elements(done).some(({ tagName }) => tagName === 'STRONG'), 'the answer is read as Markdown')
 })
 
 test('puts TAKT step names in as text in time order', () => {

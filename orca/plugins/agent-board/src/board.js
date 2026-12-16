@@ -368,6 +368,8 @@ function createHistoryView(key) {
 
   let scrollTop = 0
   let followEnd = true
+  // Whether the drawn conversation took the agent as working; a change of state alone draws it again.
+  let drawnWorking = true
   function remember() {
     if (!scroll.clientHeight) return
     scrollTop = scroll.scrollTop
@@ -383,6 +385,7 @@ function createHistoryView(key) {
   }
   return {
     node, remember, restore, restoreFocus,
+    get drawnWorking() { return drawnWorking },
     /** @param {Element | null} active */
     focusedControl(active) {
       if (active === olderButton) return 'older'
@@ -394,7 +397,8 @@ function createHistoryView(key) {
       const olderFocused = document.activeElement === olderButton
       const before = scroll.scrollHeight
       remember()
-      scroll.replaceChildren(renderHistory(document, history))
+      drawnWorking = agentWorking(key)
+      scroll.replaceChildren(renderHistory(document, history, drawnWorking))
       olderButton.hidden = history?.kind !== 'conversation' || !history.feed.current().canLoadOlder
       if (older && scroll.clientHeight && scroll.scrollHeight > before) {
         scrollTop += scroll.scrollHeight - before
@@ -404,6 +408,13 @@ function createHistoryView(key) {
       if (olderFocused && olderButton.hidden) restoreFocus('older')
     }
   }
+}
+
+/** Whether Orca reports the agent of a tile at work; true when the board does not know it.
+ * @param {string} key */
+function agentWorking(key) {
+  const agent = (tiled.find(({ row }) => row.key === key) ?? snapshot?.tiles.find(({ row }) => row.key === key))?.row.agents[0]
+  return agent ? agent.state === 'working' : true
 }
 
 /** @param {string} key */
@@ -445,6 +456,7 @@ function renderTile({ row, group, number }, now, caption) {
   const meta = element('div', undefined, 'tile-meta')
   const status = renderMark(document, agentMark(row.agents[0].state))
   status.classList.add('status-badge')
+  if (row.agents[0].state === 'working') status.dataset.working = 'true'
   meta.append(
     status,
     element('span', row.path === row.tileRoot ? prLabel(row.pr) : `${prLabel(row.pr)} · ${gitLabel(row.git)}`)
@@ -725,7 +737,7 @@ function render(refreshFeeds = false) {
     detailHistory.replaceChildren()
   }
   for (const [key, view] of historyViews) {
-    if (existing.has(key)) view.restore()
+    if (existing.has(key) && view.drawnWorking === agentWorking(key)) view.restore()
     else view.update()
   }
   renderComposer()

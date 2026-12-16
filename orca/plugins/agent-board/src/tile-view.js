@@ -1,5 +1,6 @@
 import { targetKey } from './tiles.js'
 import { mainlinePosition } from './run-state.js'
+import { renderMarkdown } from './markdown.js'
 
 /** @typedef {import('./protocol').ConversationMessage} ConversationMessage */
 /** @typedef {import('./protocol').StepLogEntry} StepLogEntry */
@@ -176,8 +177,10 @@ export function toolSummary(tools) {
   return [...counts].map(([name, count]) => count > 1 ? `${name} ×${count}` : name).join(' · ')
 }
 
-/** @param {Document} doc @param {ConversationMessage[]} messages @param {string | null} [state] */
-export function renderConversation(doc, messages, state = null) {
+/** agentWorking: Orca reports the agent at work. A turn also stays open while the agent waits for permission or an
+ * answer, so the thinking mark needs both.
+ * @param {Document} doc @param {ConversationMessage[]} messages @param {string | null} [state] @param {boolean} [agentWorking] */
+export function renderConversation(doc, messages, state = null, agentWorking = true) {
   const list = element(doc, 'ol', undefined, 'history-list chat')
   for (const block of chatBlocks(messages, state)) {
     if (block.kind === 'progress') {
@@ -194,11 +197,25 @@ export function renderConversation(doc, messages, state = null) {
     }
     const item = element(doc, 'li', undefined, block.kind === 'user' ? 'chat-user' : 'chat-answer')
     const bubble = element(doc, 'div', undefined, 'chat-bubble')
-    bubble.append(element(doc, 'span', block.kind === 'user' ? 'あなた' : 'エージェント', 'chat-label'), element(doc, 'p', block.text))
+    bubble.append(element(doc, 'span', block.kind === 'user' ? 'あなた' : 'エージェント', 'chat-label'),
+      block.kind === 'user' ? element(doc, 'p', block.text) : renderMarkdown(doc, block.text))
     item.append(bubble)
     list.append(item)
   }
+  // While the agent works on its turn, a moving mark at the end shows that it is not waiting for you.
+  if (state === 'working' && agentWorking) list.append(thinkingMark(doc))
   return list
+}
+
+/** The mark of an agent at work: a turning star and 考え中…, as Claude Code shows it.
+ * @param {Document} doc */
+export function thinkingMark(doc) {
+  const item = element(doc, 'li', undefined, 'chat-thinking')
+  item.setAttribute('role', 'status')
+  const spinner = element(doc, 'span', '✻', 'spinner')
+  spinner.setAttribute('aria-hidden', 'true')
+  item.append(spinner, element(doc, 'span', '考え中…', 'chat-thinking-label'))
+  return item
 }
 
 /** @param {Document} doc @param {StepLogEntry[]} entries */
@@ -212,7 +229,7 @@ export function renderStepLog(doc, entries) {
 }
 
 /** @param {Document} doc @param {ReturnType<ReturnType<typeof import('./feeds.js').createTileFeeds>['get']>} history */
-export function renderHistory(doc, history) {
+export function renderHistory(doc, history, agentWorking = true) {
   if (!history || history.kind === 'unavailable') {
     return element(doc, 'p', history?.terminal ? 'ターミナルのやり取りを取得できません' : '表示できるやり取りはありません', 'empty')
   }
@@ -225,7 +242,7 @@ export function renderHistory(doc, history) {
   if (!loaded && !error) result.append(element(doc, 'p', '読み込み中…', 'empty'))
   if (history.kind === 'conversation') {
     const { entries, state } = history.feed.current()
-    if (entries.length) result.append(renderConversation(doc, entries, state ?? null))
+    if (entries.length) result.append(renderConversation(doc, entries, state ?? null, agentWorking))
     else if (loaded) result.append(element(doc, 'p', '発言はありません', 'empty'))
   } else {
     const { entries } = history.feed.current()
