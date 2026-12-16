@@ -336,3 +336,7 @@ summary { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   .chat-step[data-status="running"] .chat-step-mark { animation: none; }
 }
+
+/* Folded progress lines of a tile: one line, opened and closed with a click. */
+.progress-toggle { display: block; width: 100%; padding: 0.1em 0.3em; border: 0; border-radius: var(--control-radius); background: none; color: var(--text-muted); font: inherit; text-align: start; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.progress-toggle:hover, .progress-toggle:focus-visible { background: var(--mark-bg, rgba(127, 127, 127, 0.14)); color: var(--text); }

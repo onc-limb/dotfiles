@@ -11,7 +11,7 @@ import {
   boardShortcut, cycleTarget, numberTiles, placeChildren, resolveSelection, sendAddress, sendModes, targetKey, tileNumberForKey, tileSlots
 } from './tiles.js'
 import { AGENT_LABELS, RUN_LABELS, boardTime, childAgentLine, duration, element as createElement,
-  gitLabel, linkedRunLine, prLabel, renderHistory, runSegments, selectedTargetLabel, targetLabels, thinkingLabel, tileName } from './tile-view.js'
+  FOLD_PROGRESS_LINES, gitLabel, linkedRunLine, prLabel, progressSummary, renderHistory, runSegments, selectedTargetLabel, targetLabels, thinkingLabel, tileName } from './tile-view.js'
 
 /** @typedef {import('./protocol').BoardScope} BoardScope */
 /** @typedef {import('./protocol').BoardSnapshot} BoardSnapshot */
@@ -85,6 +85,9 @@ const rememberedByView = new Map()
 const savedByView = new Map()
 /** @type {Map<string, string>} */
 const tileNames = new Map()
+// Tiles whose folded progress lines the user opened (progress-toggle); kept while the board is open.
+/** @type {Set<string>} */
+const openProgress = new Set()
 // The board waits for the memory before it numbers tiles, and saves only a memory it could read.
 let memoryReady = false
 let memoryLoaded = false
@@ -457,10 +460,12 @@ function renderTile({ row, group, number }, now, caption) {
     element('span', row.path === row.tileRoot ? prLabel(row.pr) : `${prLabel(row.pr)} · ${gitLabel(row.git)}`)
   )
   heading.append(meta)
+  /** @type {HTMLElement[]} */
+  const lines = []
   for (const child of row.children) {
     const node = element('div', undefined, 'tile-line')
     node.append(renderMark(document, agentMark(child.state), { label: childAgentLine(child) }))
-    heading.append(node)
+    lines.push(node)
   }
   for (const run of row.taktRuns) {
     const node = element('div', undefined, 'tile-line')
@@ -476,7 +481,25 @@ function renderTile({ row, group, number }, now, caption) {
       }))
       node.append(progress)
     }
-    heading.append(node)
+    lines.push(node)
+  }
+  // Many lines would push the conversation down: from FOLD_PROGRESS_LINES they fold into one line that opens on a click.
+  if (lines.length >= FOLD_PROGRESS_LINES) {
+    const open = openProgress.has(row.key)
+    const toggle = element('button', `${open ? '▾' : '▸'} ${progressSummary(row.children, row.taktRuns)}`, 'tile-line progress-toggle')
+    toggle.type = 'button'
+    toggle.setAttribute('aria-expanded', String(open))
+    toggle.addEventListener('click', (event) => {
+      event.stopPropagation()
+      if (openProgress.has(row.key)) openProgress.delete(row.key)
+      else openProgress.add(row.key)
+      render()
+    })
+    toggle.addEventListener('dblclick', (event) => event.stopPropagation())
+    heading.append(toggle)
+    if (open) heading.append(...lines)
+  } else {
+    heading.append(...lines)
   }
   if (detailKey !== row.key) tile.append(historyNode(row.key))
   tile.addEventListener('dblclick', () => openDetail(row.key))

@@ -1,6 +1,6 @@
 // Tile DOM building with a stand-in document: text from agents and TAKT goes in as text, never HTML.
 import { assert, test } from 'orca/testing'
-import { SHOWN_STEPS, chatBlocks, renderConversation, renderHistory, renderStepLog, selectedTargetLabel, shortTitle, targetLabels, thinkingLabel, tileName, toolSummary } from './tile-view.js'
+import { SHOWN_STEPS, chatBlocks, progressSummary, renderConversation, renderHistory, renderStepLog, selectedTargetLabel, shortTitle, targetLabels, thinkingLabel, tileName, toolSummary } from './tile-view.js'
 import { sendAddress, targetKey, type Target } from './tiles.js'
 import { renderMarkdown } from './markdown.js'
 
@@ -64,7 +64,7 @@ test('puts each message in as text with who said it, so markup in a message stay
     { role: 'assistant', text: markup }
   ]) as unknown as FakeElement
   const text = view.textContent
-  assert.ok(text.includes('あなた'))
+  assert.ok(!text.includes('あなた'), 'the user\'s own bubble carries no name')
   assert.ok(text.includes('エージェント'))
   assert.ok(text.includes('テストを先に直して'))
   assert.ok(text.includes(markup), 'the markup is shown character for character')
@@ -273,4 +273,10 @@ test('counts the time of a turn as Claude Code does', () => {
   assert.equal(thinkingLabel(start, start + 185_000), '考え中… (3m 5s)')
   assert.equal(thinkingLabel(start, start + 3_725_000), '考え中… (1h 2m)')
   assert.equal(thinkingLabel(start, start - 5_000), '考え中… (0s)')
+})
+
+test('folded progress says how many lines and how many in each state', () => {
+  assert.equal(progressSummary([{ state: 'working' }], [{ kind: 'running' }, { kind: 'failed' }, { kind: 'running' }]),
+    '進捗 4 件 · 作業中 1 · 実行中 2 · 失敗 1')
+  assert.equal(progressSummary([], [{ kind: 'unheard-of' }]), '進捗 1 件 · unheard-of 1')
 })

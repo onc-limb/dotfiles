@@ -71,6 +71,20 @@ export function selectedTargetLabel({ target, row, number, targetError, candidat
 /** @type {Record<string, string>} */
 export const RUN_LABELS = { running: '実行中', pending: '待ち', completed: '完了', failed: '失敗', exceeded: '上限', pr_failed: 'PR 作成失敗', aborted: '中断' }
 
+// From this many lines of child agents and TAKT runs, a tile's heading folds them into one line.
+export const FOLD_PROGRESS_LINES = 3
+
+/** The one line of folded progress: how many, and how many in each state, in the order first seen.
+ * @param {{state: keyof typeof AGENT_LABELS}[]} children @param {{kind: string}[]} runs */
+export function progressSummary(children, runs) {
+  const counts = new Map()
+  for (const label of [...children.map(({ state }) => AGENT_LABELS[state] ?? state),
+    ...runs.map(({ kind }) => RUN_LABELS[/** @type {keyof typeof RUN_LABELS} */ (kind)] ?? kind)]) {
+    counts.set(label, (counts.get(label) ?? 0) + 1)
+  }
+  return [`進捗 ${children.length + runs.length} 件`, ...[...counts].map(([label, count]) => `${label} ${count}`)].join(' · ')
+}
+
 /** @param {import('./protocol').PullRequest | null} pr @param {string | null} [url] */
 export function prLabel(pr, url) {
   if (!pr) return url ? 'PR 状態不明' : 'PR —'
@@ -202,8 +216,9 @@ export function renderConversation(doc, messages, state = null, agentWorking = t
     }
     const item = element(doc, 'li', undefined, block.kind === 'user' ? 'chat-user' : 'chat-answer')
     const bubble = element(doc, 'div', undefined, 'chat-bubble')
-    bubble.append(element(doc, 'span', block.kind === 'user' ? 'あなた' : 'エージェント', 'chat-label'),
-      block.kind === 'user' ? element(doc, 'p', block.text) : renderMarkdown(doc, block.text))
+    // The user's own words need no name: the blue bubble on the right is theirs.
+    if (block.kind === 'user') bubble.append(element(doc, 'p', block.text))
+    else bubble.append(element(doc, 'span', 'エージェント', 'chat-label'), renderMarkdown(doc, block.text))
     item.append(bubble)
     list.append(item)
   }
