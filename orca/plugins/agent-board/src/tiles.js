@@ -229,7 +229,13 @@ export function tileNumberForKey({ key, target }, numbers) {
   return number !== undefined && numbers.has(number) ? number : null
 }
 
-/** @typedef {{action: 'send'} | {action: 'drawer'} | {action: 'tile', number: number} | {action: 'target', direction: -1 | 1}} Shortcut */
+/** @typedef {'left' | 'right' | 'up' | 'down'} Direction */
+/** @typedef {{action: 'send'} | {action: 'drawer'} | {action: 'message'} | {action: 'tile', number: number}
+ *   | {action: 'move', direction: Direction} | {action: 'scroll', direction: -1 | 1}
+ *   | {action: 'target', direction: -1 | 1}} Shortcut */
+
+/** @type {ReadonlyMap<string, Direction>} */
+const ARROW_DIRECTIONS = new Map([['ArrowLeft', 'left'], ['ArrowRight', 'right'], ['ArrowUp', 'up'], ['ArrowDown', 'down']])
 
 /** Keys that work everywhere on the board, the message field included.
  * Cmd+1..9 and Ctrl+1..9 belong to Orca and Alt+1..9 to window managers such as AeroSpace, so tiles are
@@ -240,6 +246,11 @@ export function boardShortcut({ key, code, altKey, ctrlKey, metaKey, shiftKey, i
   if (isComposing) return null
   if (ctrlKey && shiftKey && !altKey && !metaKey) {
     if (code === 'KeyB') return { action: 'drawer' }
+    if (code === 'KeyM') return { action: 'message' }
+    if (code === 'KeyJ') return { action: 'scroll', direction: 1 }
+    if (code === 'KeyK') return { action: 'scroll', direction: -1 }
+    const direction = ARROW_DIRECTIONS.get(code)
+    if (direction) return { action: 'move', direction }
     const number = code.startsWith('Digit') ? DIGIT_KEYS.get(code.slice('Digit'.length)) : undefined
     return number !== undefined && numbers.has(number) ? { action: 'tile', number } : null
   }
@@ -248,6 +259,29 @@ export function boardShortcut({ key, code, altKey, ctrlKey, metaKey, shiftKey, i
   if (code === 'ArrowUp') return { action: 'target', direction: -1 }
   if (code === 'ArrowDown') return { action: 'target', direction: 1 }
   return null
+}
+
+/** The tile next to the selected one in a direction, by where the tiles are drawn: the nearest tile lying wholly past
+ * that edge of it, a tile in line counting before one off to the side. With nothing selected, the first tile.
+ * @param {{key: string, left: number, top: number, right: number, bottom: number}[]} boxes
+ * @param {string | undefined} key @param {Direction} direction @returns {string | undefined} */
+export function neighborTile(boxes, key, direction) {
+  const from = boxes.find((box) => box.key === key)
+  if (!from) return boxes[0]?.key
+  const horizontal = direction === 'left' || direction === 'right'
+  const middle = (/** @type {typeof from} */ box) => horizontal ? (box.top + box.bottom) / 2 : (box.left + box.right) / 2
+  let best
+  let bestScore = Infinity
+  for (const box of boxes) {
+    if (box.key === key) continue
+    const gap = direction === 'left' ? from.left - box.right : direction === 'right' ? box.left - from.right
+      : direction === 'up' ? from.top - box.bottom : box.top - from.bottom
+    if (gap < -1) continue
+    const overlaps = horizontal ? box.top < from.bottom && box.bottom > from.top : box.left < from.right && box.right > from.left
+    const score = (overlaps ? 0 : 1e6) + Math.max(0, gap) + Math.abs(middle(box) - middle(from)) * 2
+    if (score < bestScore) { best = box.key; bestScore = score }
+  }
+  return best
 }
 
 /** The recipient next to the current one among the selected tile's candidates, wrapping around.

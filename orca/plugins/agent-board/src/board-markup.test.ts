@@ -66,7 +66,7 @@ test('the drawer sits in the main area over the tiles, starts closed and is not 
 
 test('the message field names every board key in its placeholder', () => {
   assert.match(openingTag(html, 'message'),
-    /\splaceholder="指示（⌘Enter で送信・⌃⇧1〜7 でタイル・⌥↑↓ で送り先・⌃⇧B でタスクの一覧）"/)
+    /\splaceholder="指示（⌘Enter で送信・⌃⇧1〜7 \/ ⌃⇧←→ でタイル・⌃⇧J\/K でスクロール・⌃⇧M でここへ・⌥↑↓ で送り先・⌃⇧B でタスクの一覧）"/)
 })
 
 test('every element the board script requires is in the page, so the board starts', () => {
