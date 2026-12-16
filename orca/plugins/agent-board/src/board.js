@@ -11,7 +11,7 @@ import {
   boardShortcut, cycleTarget, numberTiles, placeChildren, resolveSelection, sendAddress, sendModes, targetKey, tileNumberForKey, tileSlots
 } from './tiles.js'
 import { AGENT_LABELS, RUN_LABELS, boardTime, childAgentLine, duration, element as createElement,
-  FOLD_PROGRESS_LINES, gitLabel, linkedRunLine, prLabel, progressSummary, renderDialog, renderHistory, runSegments, selectedTargetLabel, targetLabels, thinkingLabel, tileName } from './tile-view.js'
+  FOLD_PROGRESS_LINES, gitLabel, linkedRunLine, newestMessageKey, prLabel, progressSummary, renderDialog, renderHistory, runSegments, selectedTargetLabel, targetLabels, thinkingLabel, tileName } from './tile-view.js'
 
 /** @typedef {import('./protocol').BoardScope} BoardScope */
 /** @typedef {import('./protocol').BoardSnapshot} BoardSnapshot */
@@ -376,6 +376,9 @@ function createHistoryView(key) {
   let followEnd = true
   // Whether the drawn conversation took the agent as working; a change of state alone draws it again.
   let drawnWorking = true
+  // The newest message drawn (newestMessageKey); a new one scrolls to the end even when the person scrolled up.
+  /** @type {string | null} */
+  let drawnNewest = null
   function remember() {
     if (!scroll.clientHeight) return
     scrollTop = scroll.scrollTop
@@ -401,6 +404,9 @@ function createHistoryView(key) {
       const before = scroll.scrollHeight
       remember()
       drawnWorking = agentWorking(key)
+      const newest = newestMessageKey(history?.kind === 'conversation' ? history.feed.current().entries : [])
+      if (!older && newest !== drawnNewest && newest !== null) followEnd = true
+      drawnNewest = newest
       scroll.replaceChildren(renderHistory(document, history, drawnWorking))
       if (older && scroll.clientHeight && scroll.scrollHeight > before) {
         scrollTop += scroll.scrollHeight - before

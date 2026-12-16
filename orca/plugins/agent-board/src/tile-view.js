@@ -374,3 +374,12 @@ export function renderDialog(doc, dialog, { busy, message, onAnswer }) {
   node.append(controls)
   return node
 }
+
+/** Names the newest message of a conversation: a new message of the person or the agent, or the agent's words
+ * appearing in its newest message, gives a new key; a tool's result arriving in the same message does not.
+ * @param {ConversationMessage[]} entries */
+export function newestMessageKey(entries) {
+  const last = entries.at(-1)
+  if (!last) return null
+  return JSON.stringify([entries.length, last.role, last.at ?? null, last.text.slice(0, 80), last.steps?.length ?? last.tools?.length ?? 0])
+}
