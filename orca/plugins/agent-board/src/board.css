@@ -276,3 +276,43 @@ summary { cursor: pointer; }
 @media (max-width: 38rem) {
   .detail-columns { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(10rem, 1fr) minmax(10rem, 1fr); }
 }
+
+/* An agent at work moves: its status dot pulses, and its conversation ends with a turning star and 考え中…,
+   so a working agent and one waiting for you read apart at a glance. Still for those who ask for less motion. */
+.status-badge[data-working="true"] [data-shape="dot"]::after {
+  content: ""; inset: 0.12em; border-radius: 50%; border: 2px solid var(--mark); animation: working-ring 1.6s ease-out infinite;
+}
+@keyframes working-ring { from { transform: scale(1); opacity: 0.8; } to { transform: scale(2.3); opacity: 0; } }
+.chat-thinking { display: flex; align-items: center; gap: 0.45rem; padding-inline-start: 0.35rem; color: var(--tone-working-text); font-size: 0.82rem; font-weight: 600; }
+.chat-thinking .spinner { display: inline-block; width: 1em; text-align: center; animation: thinking-turn 2.4s linear infinite; }
+.chat-thinking-label { animation: thinking-fade 1.8s ease-in-out infinite; }
+@keyframes thinking-turn { to { transform: rotate(360deg); } }
+@keyframes thinking-fade { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) {
+  .status-badge[data-working="true"] [data-shape="dot"]::after, .chat-thinking .spinner, .chat-thinking-label { animation: none; }
+}
+
+/* Markdown in an answer: modest headings, lists, quotes, code and tables that fit the bubble. */
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p, .md ul, .md ol, .md pre, .md blockquote, .md .md-table { margin: 0 0 0.45rem; }
+.md p { white-space: normal; }
+.md .md-heading { margin: 0.55rem 0 0.3rem; font-size: 0.92rem; font-weight: 700; line-height: 1.35; }
+.md ul, .md ol { padding-inline-start: 1.3rem; }
+.md li + li { margin-top: 0.12rem; }
+.md li > ul, .md li > ol { margin: 0.12rem 0 0; }
+.md .md-task { list-style: none; margin-inline-start: -1.1rem; }
+.md .md-task[data-done="true"] { color: var(--text-muted); }
+.md strong { font-weight: 700; }
+.md code { font: 0.85em ui-monospace, monospace; padding: 0.05em 0.3em; border-radius: 4px; background: var(--mark-bg, rgba(127, 127, 127, 0.14)); }
+.md pre { padding: 0.45rem 0.55rem; border-radius: 6px; background: var(--mark-bg, rgba(127, 127, 127, 0.14)); overflow-x: auto; }
+.md pre code { padding: 0; background: none; font-size: 0.8rem; white-space: pre; }
+.md blockquote { margin-inline: 0; padding-inline-start: 0.6rem; border-inline-start: 3px solid var(--edge); color: var(--text-muted); }
+.md hr { border: 0; border-top: 1px solid var(--edge); margin: 0.5rem 0; }
+.md .md-link { text-decoration: underline; text-decoration-style: dotted; color: var(--tone-working-text); }
+.md .md-table { overflow-x: auto; }
+.md table { border-collapse: collapse; font-size: 0.82rem; }
+.md th, .md td { padding: 0.2rem 0.5rem; border: 1px solid var(--edge); vertical-align: top; text-align: start; }
+.md th { background: var(--mark-bg, rgba(127, 127, 127, 0.1)); font-weight: 700; }
+.md [data-align="center"] { text-align: center; }
+.md [data-align="end"] { text-align: end; }
