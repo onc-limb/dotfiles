@@ -491,3 +491,32 @@ test('follows a turn that goes on: a transcript at each tick, Orca at most every
   await setImmediate()
   assert.equal(calls.length, ended, 'a finished turn waits for Orca to report the agent again')
 })
+
+test('after a send the conversation is read at once and at each tick for a while, even when the turn had ended', async () => {
+  const calls: string[] = []
+  const feeds = createTileFeeds({
+    conversation: async (id) => {
+      calls.push(id)
+      const entries: ConversationMessage[] = [{ role: 'assistant', text: 'done' }]
+      return { entries, items: entries, state: 'done', limited: false, source: 'orca' as const }
+    },
+    steps: async () => []
+  }, () => undefined)
+  feeds.sync([historyEntry({ key: 'tile', agents: [chatAgent], taktRuns: [] })], false)
+  await setImmediate()
+  feeds.refreshLive(1_000)
+  await setImmediate()
+  assert.equal(calls.length, 1, 'an ended turn is not followed')
+
+  feeds.expect(chatAgent.paneKey ?? '', 10_000)
+  await setImmediate()
+  assert.equal(calls.length, 2, 'the send reads it at once')
+  feeds.refreshLive(2_000)
+  await setImmediate()
+  feeds.refreshLive(3_500)
+  await setImmediate()
+  assert.equal(calls.length, 4, 'and at each tick, Orca too, while it waits for the answer')
+  feeds.refreshLive(10_500)
+  await setImmediate()
+  assert.equal(calls.length, 4, 'then no longer')
+})

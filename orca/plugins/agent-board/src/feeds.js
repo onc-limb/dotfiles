@@ -136,7 +136,7 @@ function historySource(entry) {
  * steps: (address: TaktRunAddress) => Promise<StepLogEntry[]>}} readers
  * @param {(rowKey: string, older: boolean) => void} changed */
 export function createTileFeeds(readers, changed) {
-  /** @type {Map<string, {identity: string, history: ReturnType<typeof createHistory>, liveAt?: number}>} */
+  /** @type {Map<string, {identity: string, history: ReturnType<typeof createHistory>, liveAt?: number, expectUntil?: number}>} */
   const histories = new Map()
 
   /** @param {ReturnType<typeof historySource>} source @param {(older: boolean) => void} notify */
@@ -168,6 +168,16 @@ export function createTileFeeds(readers, changed) {
         if (history.kind !== 'unavailable') void history.feed.start()
       }
     },
+    /** After a send, reads the agent's conversation now and at each refreshLive until `until`, whatever its state, so
+     * the message and the answer show without waiting for Orca to report the agent at work.
+     * @param {string} paneKey @param {number} until */
+    expect(paneKey, until) {
+      for (const entry of histories.values()) {
+        if (entry.history.kind !== 'conversation' || entry.history.paneKey !== paneKey) continue
+        entry.expectUntil = until
+        void entry.history.feed.refresh()
+      }
+    },
     /** @param {string} paneKey */
     refreshAgent(paneKey) {
       for (const { history } of histories.values()) {
@@ -182,8 +192,9 @@ export function createTileFeeds(readers, changed) {
         const { history } = entry
         if (history.kind !== 'conversation') continue
         const current = history.feed.current()
-        if (!current.loaded || current.state !== 'working') continue
-        if (current.source !== 'transcript' && now - (entry.liveAt ?? 0) < ORCA_LIVE_MS) continue
+        const expecting = (entry.expectUntil ?? 0) > now
+        if (!current.loaded || (current.state !== 'working' && !expecting)) continue
+        if (!expecting && ('source' in current ? current.source : undefined) !== 'transcript' && now - (entry.liveAt ?? 0) < ORCA_LIVE_MS) continue
         entry.liveAt = now
         void history.feed.refresh()
       }

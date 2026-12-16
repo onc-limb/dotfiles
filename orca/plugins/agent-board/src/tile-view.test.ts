@@ -1,6 +1,6 @@
 // Tile DOM building with a stand-in document: text from agents and TAKT goes in as text, never HTML.
 import { assert, test } from 'orca/testing'
-import { SHOWN_STEPS, chatBlocks, newestMessageKey, progressSummary, renderDialog, renderConversation, renderHistory, renderStepLog, selectedTargetLabel, shortTitle, targetLabels, thinkingLabel, tileName, toolSummary } from './tile-view.js'
+import { PENDING_SEND_MS, SHOWN_STEPS, chatBlocks, renderPendingSends, sentCount, stillPending, newestMessageKey, progressSummary, renderDialog, renderConversation, renderHistory, renderStepLog, selectedTargetLabel, shortTitle, targetLabels, thinkingLabel, tileName, toolSummary } from './tile-view.js'
 import { sendAddress, targetKey, type Target } from './tiles.js'
 import { renderMarkdown } from './markdown.js'
 
@@ -309,4 +309,19 @@ test('a new message, new words or a new tool give a new newest-message key; a to
   assert.notEqual(newestMessageKey([user, { ...working, text: '直します' }]), base)
   assert.notEqual(newestMessageKey([user, { ...working, tools: ['Bash', 'Edit'], steps: [...working.steps, { name: 'Edit', detail: 'a.ts', result: null }] }]), base)
   assert.notEqual(newestMessageKey([user, working, { role: 'user', text: 'PR にして' }]), base)
+})
+
+test('a send stays drawn until the conversation shows one more message in its words, or for 30 s at most', () => {
+  const before = [{ role: 'user' as const, text: 'もう一度' }, { role: 'assistant' as const, text: 'はい' }]
+  const pending = [{ text: 'もう一度', at: 1_000, baseline: sentCount(before, 'もう一度') }]
+  assert.equal(pending[0].baseline, 1, 'the same words sent before count')
+  assert.deepEqual(stillPending(pending, before, 2_000), pending)
+  assert.deepEqual(stillPending(pending, [...before, { role: 'user', text: ' もう一度\n' }], 2_000), [], 'spaces aside, it is shown')
+  assert.deepEqual(stillPending(pending, before, 1_000 + PENDING_SEND_MS), [])
+
+  const list = renderPendingSends(fakeDocument as unknown as Document, pending) as unknown as FakeElement
+  const item = list.children[0] as FakeElement
+  assert.equal(item.className, 'chat-user')
+  assert.equal(item.dataset.pending, 'true')
+  assert.equal(item.textContent, 'もう一度')
 })

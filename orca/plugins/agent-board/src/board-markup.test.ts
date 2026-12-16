@@ -242,8 +242,7 @@ test('the same frame keeps the drawer open across refreshes, updates its badge, 
     assert.equal(scopes[0].getAttribute('aria-pressed'), 'true')
     // Only the one root agent takes room: no empty slots are drawn.
     assert.equal(tiles.children.length, 1)
-    assert.equal(tiles.children[0].dataset.area, 'main')
-    assert.equal(tiles.dataset.main, 'true')
+    assert.equal(tiles.children[0].textContent?.includes('メイン'), false, 'tile 1 is a tile like any other')
     assert.equal(badge.textContent, '1', 'a waiting tile must not add to the drawer count')
     assert.equal(badge.hidden, false)
     assert.equal(drawer.hidden, true)

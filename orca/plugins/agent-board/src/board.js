@@ -11,7 +11,7 @@ import {
   boardShortcut, cycleTarget, neighborTile, numberTiles, placeChildren, resolveSelection, sendAddress, sendModes, targetKey, tileNumberForKey, tileSlots
 } from './tiles.js'
 import { AGENT_LABELS, RUN_LABELS, boardTime, childAgentLine, duration, element as createElement,
-  FOLD_PROGRESS_LINES, gitLabel, linkedRunLine, newestMessageKey, prLabel, progressSummary, renderDialog, renderHistory, runSegments, selectedTargetLabel, targetLabels, thinkingLabel, tileName } from './tile-view.js'
+  FOLD_PROGRESS_LINES, gitLabel, renderPendingSends, sentCount, stillPending, linkedRunLine, newestMessageKey, prLabel, progressSummary, renderDialog, renderHistory, runSegments, selectedTargetLabel, targetLabels, thinkingLabel, tileName } from './tile-view.js'
 
 /** @typedef {import('./protocol').BoardScope} BoardScope */
 /** @typedef {import('./protocol').BoardSnapshot} BoardSnapshot */
@@ -127,6 +127,11 @@ const selectionButtons = new Map()
 const sender = createSender((input) => orca.plugin.request(SEND, input, { timeoutMs: 90_000 }))
 /** @type {Map<string, ReturnType<typeof createHistoryView>>} */
 const historyViews = new Map()
+/** Messages sent from the board, by tile, drawn at the end of its conversation until the conversation shows them.
+ * @type {Map<string, import('./tile-view.js').PendingSend[]>} */
+const pendingSends = new Map()
+// After a send, the agent's conversation is read at each live refresh for this long, so the answer shows soon.
+const EXPECT_ANSWER_MS = 15_000
 const feeds = createTileFeeds({
   conversation: (orcaSessionId, limit) => orca.plugin.request(CONVERSATION, { orcaSessionId, limit }, { timeoutMs: 15_000 }),
   steps: (address) => orca.plugin.request(TAKT_STEPS, address)
@@ -408,16 +413,24 @@ function createHistoryView(key) {
     focusedControl(active) {
       if (active === scroll) return 'scroll'
     },
-    /** @param {boolean} [older] */
-    update(older) {
+    /** @param {boolean} [older] @param {{remembered?: boolean, toEnd?: boolean}} [options] `remembered` when render()
+     * already read the place before drawing the tiles again (a node put back in the page starts at the top, so reading
+     * it then would keep the top); `toEnd` to show the end whatever the place. */
+    update(older, { remembered = false, toEnd = false } = {}) {
       const history = feeds.get(key)
       const before = scroll.scrollHeight
-      remember()
+      if (!remembered) remember()
       drawnWorking = agentWorking(key)
-      const newest = newestMessageKey(history?.kind === 'conversation' ? history.feed.current().entries : [])
-      if (!older && newest !== drawnNewest && newest !== null) followEnd = true
+      const entries = history?.kind === 'conversation' ? history.feed.current().entries : []
+      const waiting = stillPending(pendingSends.get(key) ?? [], entries, Date.now())
+      if (waiting.length) pendingSends.set(key, waiting)
+      else pendingSends.delete(key)
+      const newest = newestMessageKey(entries)
+      if (toEnd || (!older && newest !== drawnNewest && newest !== null)) followEnd = true
       drawnNewest = newest
-      scroll.replaceChildren(renderHistory(document, history, drawnWorking))
+      const drawn = renderHistory(document, history, drawnWorking)
+      if (waiting.length) drawn.append(renderPendingSends(document, waiting))
+      scroll.replaceChildren(drawn)
       if (older && scroll.clientHeight && scroll.scrollHeight > before) {
         scrollTop += scroll.scrollHeight - before
         followEnd = false
@@ -536,25 +549,18 @@ function renderTile({ row, group, number }, now, caption) {
 function renderSlots() {
   const updatedAt = snapshot?.updatedAt
   const layout = tileSlots(tiled)
-  tiles.dataset.main = String(layout.main)
   tiles.dataset.zoomed = String(zoomKey !== undefined)
   tiles.style.setProperty('--grid-columns', String(Math.max(layout.columns, 1)))
   if (!layout.slots.length || updatedAt === undefined) {
     tiles.replaceChildren(element('p', 'ルートで動いているエージェントはいません', 'empty tiles-empty'))
     return
   }
-  tiles.replaceChildren(...layout.slots.map(({ area, number, column, row, span, tile }) => {
+  tiles.replaceChildren(...layout.slots.map(({ number, column, tile }) => {
     const caption = element('div', undefined, 'slot-caption')
     caption.append(element('kbd', `⌃⇧${number}`))
-    if (area === 'main') caption.append(element('span', 'メイン', 'main-badge'))
     const card = renderTile(tile, updatedAt, caption)
-    card.dataset.area = area
     card.dataset.zoomed = String(tile.row.key === zoomKey)
-    if (area === 'grid') {
-      card.style.setProperty('--slot-column', String(column + (layout.main ? 1 : 0)))
-      card.style.setProperty('--slot-span', String(span))
-      card.style.setProperty('--slot-row', String(row))
-    }
+    card.style.setProperty('--slot-column', String(column))
     return card
   }))
 }
@@ -600,7 +606,7 @@ function renderSendState() {
   submit.disabled = !selection.target || sender.busy || !sender.text.trim()
   submit.textContent = sender.busy ? '送信中…' : '送信'
   sendResult.textContent = sender.result
-    ? (sender.result.status === 'accepted' ? sender.result.message
+    ? (sender.result.status === 'accepted' ? ''
       : sender.result.status === 'unknown'
         ? `届いたか確認できませんでした（${sender.result.message}）。会話を確かめてから送り直してください`
         : `送信できませんでした（${sender.result.message}）`) : ''
@@ -810,7 +816,7 @@ function render(refreshFeeds = false) {
   }
   for (const [key, view] of historyViews) {
     if (existing.has(key) && view.drawnWorking === agentWorking(key)) view.restore()
-    else view.update()
+    else view.update(false, { remembered: existing.has(key) })
   }
   renderComposer()
   if (focusedHistory && historyControl) historyViews.get(focusedHistory[0])?.restoreFocus(historyControl)
@@ -992,9 +998,34 @@ composer.addEventListener('submit', async (event) => {
   event.preventDefault()
   const target = selection.target
   if (!target || sender.busy) return
+  const text = sender.text
   const result = sender.submit(sendAddress(target), mode.value === 'now' ? 'now' : 'queue')
+  // The message shows at once at the end of the tile's conversation, and the field empties; a failed send gives the
+  // text back to the field and takes the message away.
+  const tileKey = selection.key
+  const history = tileKey === undefined ? undefined : feeds.get(tileKey)
+  const paneKey = target.kind === 'takt' ? undefined : target.paneKey
+  const shown = tileKey !== undefined && history?.kind === 'conversation' && paneKey !== undefined && history.paneKey === paneKey
+  /** @type {import('./tile-view.js').PendingSend | undefined} */
+  let pending
+  if (shown && text.trim()) {
+    pending = { text: text.trim(), at: Date.now(), baseline: sentCount(history.feed.current().entries, text) }
+    pendingSends.set(tileKey, [...(pendingSends.get(tileKey) ?? []), pending])
+    historyViews.get(tileKey)?.update(false, { toEnd: true })
+  }
+  message.value = ''
   renderComposer()
-  await result
+  const outcome = await result
+  if (pending && tileKey !== undefined) {
+    if (outcome?.status !== 'accepted') {
+      const left = (pendingSends.get(tileKey) ?? []).filter((entry) => entry !== pending)
+      if (left.length) pendingSends.set(tileKey, left)
+      else pendingSends.delete(tileKey)
+      historyViews.get(tileKey)?.update()
+    } else if (paneKey !== undefined) {
+      feeds.expect(paneKey, Date.now() + EXPECT_ANSWER_MS)
+    }
+  }
   if (message.value !== sender.text) message.value = sender.text
   if (!sender.text && selection.missingTargetKey) selection = resolveRecipient(selection.key)
   renderComposer()

@@ -383,3 +383,37 @@ export function newestMessageKey(entries) {
   if (!last) return null
   return JSON.stringify([entries.length, last.role, last.at ?? null, last.text.slice(0, 80), last.steps?.length ?? last.tools?.length ?? 0])
 }
+
+/** How long a message sent from the board stays drawn at the end of its conversation while the conversation does not
+ * show it yet; past that the conversation alone is shown. */
+export const PENDING_SEND_MS = 30_000
+
+/** @typedef {{text: string, at: number, baseline: number}} PendingSend */
+
+/** How many of the person's messages in a conversation read as this text, so a send counts as shown once one more does.
+ * @param {import('./protocol').ConversationMessage[]} entries @param {string} text */
+export function sentCount(entries, text) {
+  const words = text.replace(/\s+/g, ' ').trim()
+  return entries.filter(({ role, text }) => role === 'user' && text.replace(/\s+/g, ' ').trim() === words).length
+}
+
+/** The sends still to draw: not yet in the conversation and not too old.
+ * @param {PendingSend[]} pending @param {import('./protocol').ConversationMessage[]} entries @param {number} now */
+export function stillPending(pending, entries, now) {
+  return pending.filter(({ text, at, baseline }) => now - at < PENDING_SEND_MS && sentCount(entries, text) <= baseline)
+}
+
+/** Messages sent from the board that the conversation does not show yet, drawn at its end as the person's bubbles.
+ * @param {Document} doc @param {PendingSend[]} pending */
+export function renderPendingSends(doc, pending) {
+  const list = element(doc, 'ul', undefined, 'chat chat-pending')
+  for (const { text } of pending) {
+    const item = element(doc, 'li', undefined, 'chat-user')
+    item.dataset.pending = 'true'
+    const bubble = element(doc, 'div', undefined, 'chat-bubble')
+    bubble.append(element(doc, 'p', text))
+    item.append(bubble)
+    list.append(item)
+  }
+  return list
+}
