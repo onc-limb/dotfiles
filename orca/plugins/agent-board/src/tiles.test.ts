@@ -221,6 +221,8 @@ describe('panel keys', () => {
   test('Ctrl+Shift with an arrow moves the selection, J and K scroll, and M goes to the message field', () => {
     assert.deepEqual(boardShortcut({ ...keys, key: 'ArrowLeft', code: 'ArrowLeft' }, assigned(3)), { action: 'move', direction: 'left' })
     assert.deepEqual(boardShortcut({ ...keys, key: 'ArrowDown', code: 'ArrowDown' }, assigned(3)), { action: 'move', direction: 'down' })
+    assert.deepEqual(boardShortcut({ ...keys, key: 'H', code: 'KeyH' }, assigned(3)), { action: 'move', direction: 'left' })
+    assert.deepEqual(boardShortcut({ ...keys, key: 'L', code: 'KeyL' }, assigned(3)), { action: 'move', direction: 'right' })
     assert.deepEqual(boardShortcut({ ...keys, key: 'J', code: 'KeyJ' }, assigned(3)), { action: 'scroll', direction: 1 })
     assert.deepEqual(boardShortcut({ ...keys, key: 'K', code: 'KeyK' }, assigned(3)), { action: 'scroll', direction: -1 })
     assert.deepEqual(boardShortcut({ ...keys, key: 'M', code: 'KeyM' }, assigned(3)), { action: 'message' })
