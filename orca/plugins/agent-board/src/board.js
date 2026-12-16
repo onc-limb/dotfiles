@@ -10,8 +10,8 @@ import { createSender } from './sender.js'
 import {
   boardShortcut, cycleTarget, neighborTile, numberTiles, placeChildren, resolveSelection, sendAddress, sendModes, targetKey, tileNumberForKey, tileSlots
 } from './tiles.js'
-import { AGENT_LABELS, RUN_LABELS, boardTime, childAgentLine, duration, element as createElement,
-  FOLD_PROGRESS_LINES, gitLabel, renderPendingSends, sentCount, stillPending, linkedRunLine, newestMessageKey, prLabel, progressSummary, renderDialog, renderHistory, runSegments, selectedTargetLabel, targetLabels, thinkingLabel, tileName } from './tile-view.js'
+import { AGENT_LABELS, RUN_LABELS, activityLines, boardTime, childAgentLine, duration, elapsedLabel, element as createElement,
+  FOLD_PROGRESS_LINES, gitLabel, renderPendingSends, sentCount, stillPending, linkedRunLine, newestMessageKey, prLabel, progressSummary, renderActivity, renderDialog, renderHistory, runSegments, selectedTargetLabel, targetLabels, thinkingLabel, tileName } from './tile-view.js'
 
 /** @typedef {import('./protocol').BoardScope} BoardScope */
 /** @typedef {import('./protocol').BoardSnapshot} BoardSnapshot */
@@ -129,7 +129,7 @@ const sender = createSender((input) => orca.plugin.request(SEND, input, { timeou
 const historyViews = new Map()
 /** The tiles drawn (renderTile), by key, with the heading and dialog in each and what those show.
  * @type {Map<string, {article: HTMLElement, column?: number, heading?: HTMLElement, button?: HTMLButtonElement,
- *   headingSig?: string, dialog?: HTMLElement, dialogSig?: string}>} */
+ *   headingSig?: string, activitySig?: string, dialog?: HTMLElement, dialogSig?: string}>} */
 const tileNodes = new Map()
 /** Messages sent from the board, by tile, drawn at the end of its conversation until the conversation shows them.
  * @type {Map<string, import('./tile-view.js').PendingSend[]>} */
@@ -139,7 +139,12 @@ const EXPECT_ANSWER_MS = 15_000
 const feeds = createTileFeeds({
   conversation: (orcaSessionId, limit) => orca.plugin.request(CONVERSATION, { orcaSessionId, limit }, { timeoutMs: 15_000 }),
   steps: (address) => orca.plugin.request(TAKT_STEPS, address)
-}, (key, older) => historyViews.get(key)?.update(older))
+}, (key, older) => {
+  historyViews.get(key)?.update(older)
+  // What the agent does in the background is in its heading: draw the heading again when that changed.
+  const node = tileNodes.get(key)
+  if (node && node.activitySig !== JSON.stringify(tileActivity(key))) render()
+})
 
 /** @param {import('./protocol').Agent} agent */
 function agentLabel(agent) {
@@ -463,19 +468,28 @@ function historyNode(key) {
   return view.node
 }
 
+/** The activity lines of a tile (activityLines), from the conversation it reads.
+ * @param {string} key */
+function tileActivity(key) {
+  const history = feeds.get(key)
+  const current = history?.kind === 'conversation' ? history.feed.current() : undefined
+  return activityLines(current && 'activity' in current ? current.activity : undefined, agentWorking(key), Date.now())
+}
+
 /** What a tile's heading shows: it is drawn again only when this changes.
- * @param {TaskRow} row @param {number} number @param {number} now */
-function headingSignature(row, number, now) {
+ * @param {TaskRow} row @param {number} number @param {number} now @param {string} activitySig */
+function headingSignature(row, number, now, activitySig) {
   return JSON.stringify([
-    number, tileName(row, tileNames), row.name, row.path, row.branch, row.tileRoot, selection.key === row.key,
+    activitySig, number, tileName(row, tileNames), row.name, row.path, row.branch, row.tileRoot, selection.key === row.key,
     renaming?.key === row.key, openProgress.has(row.key), row.agents[0].state, prLabel(row.pr), gitLabel(row.git),
     row.children.map((child) => [child.state, childAgentLine(child)]),
     row.taktRuns.map((run) => [runMark(run), linkedRunLine(run, row.goals, now), runSegments(run)])
   ])
 }
 
-/** @param {TaskRow} row @param {number} number @param {number} now */
-function renderHeading(row, number, now) {
+/** @param {TaskRow} row @param {number} number @param {number} now
+ * @param {import('./tile-view.js').ActivityLine[]} activity */
+function renderHeading(row, number, now, activity) {
   const heading = element('div', undefined, 'tile-heading')
   const caption = element('div', undefined, 'slot-caption')
   caption.append(element('kbd', `⌃⇧${number}`))
@@ -505,6 +519,7 @@ function renderHeading(row, number, now) {
     element('span', row.path === row.tileRoot ? prLabel(row.pr) : `${prLabel(row.pr)} · ${gitLabel(row.git)}`)
   )
   heading.append(meta)
+  if (activity.length) heading.append(renderActivity(document, activity, Date.now()))
   /** @type {HTMLElement[]} */
   const lines = []
   for (const child of row.children) {
@@ -581,9 +596,11 @@ function renderTile({ row, group, number }, now, column) {
     node.column = column
     article.style.setProperty('--slot-column', String(column))
   }
-  const headingSig = headingSignature(row, number, now)
+  const activity = tileActivity(row.key)
+  node.activitySig = JSON.stringify(activity)
+  const headingSig = headingSignature(row, number, now, node.activitySig)
   if (!node.heading || !node.button || node.headingSig !== headingSig) {
-    Object.assign(node, renderHeading(row, number, now), { headingSig })
+    Object.assign(node, renderHeading(row, number, now, activity), { headingSig })
   }
   if (node.button) selectionButtons.set(row.key, node.button)
   /** @type {HTMLElement[]} */
@@ -1034,6 +1051,9 @@ window.setInterval(() => {
   const now = Date.now()
   for (const label of tiles.querySelectorAll('.chat-thinking-label[data-since]')) {
     if (label instanceof HTMLElement) label.textContent = thinkingLabel(Number(label.dataset.since), now)
+  }
+  for (const label of tiles.querySelectorAll('.activity-since[data-since]')) {
+    if (label instanceof HTMLElement) label.textContent = elapsedLabel(Number(label.dataset.since), now)
   }
 }, 1_000)
 for (const button of scopeButtons) {

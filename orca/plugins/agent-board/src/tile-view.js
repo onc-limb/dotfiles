@@ -417,3 +417,71 @@ export function renderPendingSends(doc, pending) {
   }
   return list
 }
+
+// How many things one line under a tile's status names before it counts the rest.
+export const ACTIVITY_SHOWN = 2
+const wakeTime = new Intl.DateTimeFormat('ja', { hour: '2-digit', minute: '2-digit' })
+
+/** @typedef {{kind: 'running' | 'background' | 'wakeup', title: string, items: import('./protocol').ActivityItem[],
+ * more: number, note?: string}} ActivityLine */
+
+/** The lines under a tile's status that say what its agent does besides talking: the tools it waits on (only while it
+ * works; waiting for permission is not running), the work it left in the background, and when a /loop wakes it next.
+ * @param {import('./protocol').Activity | undefined} activity @param {boolean} working @param {number} now
+ * @returns {ActivityLine[]} */
+export function activityLines(activity, working, now) {
+  if (!activity) return []
+  /** @type {ActivityLine[]} */
+  const lines = []
+  if (working && activity.running.length) {
+    lines.push({ kind: 'running', title: '実行中', items: activity.running.slice(0, ACTIVITY_SHOWN),
+      more: Math.max(0, activity.running.length - ACTIVITY_SHOWN) })
+  }
+  const background = activity.background.filter(({ until }) => until === undefined || until > now)
+  if (background.length) {
+    lines.push({ kind: 'background', title: `裏で ${background.length} 件`, items: background.slice(0, ACTIVITY_SHOWN),
+      more: Math.max(0, background.length - ACTIVITY_SHOWN) })
+  }
+  if (activity.wakeup && activity.wakeup.at > now) {
+    lines.push({ kind: 'wakeup', title: `次の確認 ${wakeTime.format(activity.wakeup.at)}`, items: [], more: 0,
+      ...(activity.wakeup.reason ? { note: activity.wakeup.reason } : {}) })
+  }
+  return lines
+}
+
+/** @param {number} since @param {number} now */
+export function elapsedLabel(since, now) {
+  return `（${duration(Math.max(0, now - since))}）`
+}
+
+/** The activity lines of a tile; each time since a start is in a span with data-since, for the board to count up.
+ * Work in the background takes a line for each thing it names, so none is cut off by the next.
+ * @param {Document} doc @param {ActivityLine[]} lines @param {number} now */
+export function renderActivity(doc, lines, now) {
+  const box = element(doc, 'div', undefined, 'tile-activity')
+  for (const line of lines) {
+    const words = [...line.items.map(({ label }) => label), ...(line.more ? [`ほか ${line.more} 件`] : []), ...(line.note ? [line.note] : [])]
+    const groups = line.kind === 'background' ? line.items.map((item) => [item]) : [line.items]
+    groups.forEach((items, index) => {
+      const row = element(doc, 'div', undefined, 'activity-line')
+      row.dataset.kind = line.kind
+      row.title = [line.title, ...words].join('\n')
+      if (index === 0) row.append(element(doc, 'span', line.items.length || line.more ? `${line.title}：` : line.title, 'activity-title'))
+      else row.dataset.continued = 'true'
+      for (const item of items) {
+        const part = element(doc, 'span', undefined, 'activity-item')
+        part.append(element(doc, 'span', item.label))
+        if (item.since !== null) {
+          const since = element(doc, 'span', elapsedLabel(item.since, now), 'activity-since')
+          since.dataset.since = String(item.since)
+          part.append(since)
+        }
+        row.append(part)
+      }
+      if (line.more && index === groups.length - 1) row.append(element(doc, 'span', `ほか ${line.more} 件`, 'activity-item'))
+      if (line.note) row.append(element(doc, 'span', `（${line.note}）`, 'activity-note'))
+      box.append(row)
+    })
+  }
+  return box
+}

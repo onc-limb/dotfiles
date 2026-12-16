@@ -160,6 +160,17 @@ export type ToolStep = { name: string; detail: string | null; result: string | n
 // at: when the message was written (ms), from a transcript.
 export type ConversationMessage = { role: 'user' | 'assistant'; text: string; tools?: string[]; steps?: ToolStep[]; at?: number }
 export type ConversationItem = ConversationMessage | { kind: string; name: string | null }
+// What a Claude Code agent is doing besides talking, from its transcript (adapters/transcript.ts). since: when it
+// started (ms), null when the transcript has no time for it; until: when a watch ends by itself.
+export type ActivityItem = { label: string; since: number | null; until?: number }
+export type Activity = {
+  // Tools it called whose result has not come back yet.
+  running: ActivityItem[]
+  // Commands, agents and watches it left running in the background, with no notice yet that they ended.
+  background: ActivityItem[]
+  // When a /loop wakes it up next (ScheduleWakeup), with the reason it gave.
+  wakeup: { at: number; reason: string | null } | null
+}
 export type Conversation = {
   entries: ConversationMessage[]
   items: ConversationItem[]
@@ -167,6 +178,8 @@ export type Conversation = {
   limited: boolean
   // transcript: read from the Claude Code transcript (as it is written); otherwise read through Orca.
   source?: 'transcript' | 'orca'
+  // Only a conversation read from a transcript says what the agent does in the background.
+  activity?: Activity
 }
 // A permission prompt or a question with choices Claude Code shows in its terminal (terminal-dialog.ts).
 // current: the option the cursor is on; checked: a multi-select option's box. canMove: → moves to the next page.
