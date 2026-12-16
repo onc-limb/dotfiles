@@ -223,7 +223,7 @@ test('the same frame keeps the drawer open across refreshes, updates its badge, 
     document: {
       documentElement: root, activeElement: null, getElementById: (id: string) => nodes.get(id) ?? null,
       createElement: (tag: string) => createFrameElement(tag.toUpperCase()), querySelectorAll: () => scopes,
-      querySelector: () => new FrameElement('FIELDSET')
+      querySelector: () => new FrameElement('FIELDSET'), hidden: false, addEventListener: () => {}
     },
     orca: {
       on: () => ({ dispose() {} }),
@@ -351,30 +351,31 @@ test('the same frame keeps the drawer open across refreshes, updates its badge, 
     assert.deepEqual(tile.scrollRequests, [nearest, nearest, nearest])
     assert.equal(document.activeElement, select)
 
+    // Enter on a tile shows it alone across the board, laid out as in the row; the drawer stays as it was.
     menu.dispatchEvent(new Event('click'))
     assert.equal(drawer.hidden, false)
     select.focus()
     keydown(select, { key: 'Enter' })
-    assert.equal(detail.hidden, false)
-    assert.equal(drawer.hidden, true)
-    assert.equal(menu.getAttribute('aria-expanded'), 'false')
+    assert.equal(detail.hidden, true, 'a tile does not open the split detail')
+    assert.equal(tiles.dataset.zoomed, 'true')
+    assert.equal(tiles.children[0].dataset.zoomed, 'true')
+    assert.equal(document.activeElement, mainTileButton())
+    // Esc closes the drawer first, then brings back the row.
     escape()
-    assert.equal(drawer.hidden, false)
+    assert.equal(drawer.hidden, true)
+    assert.equal(tiles.dataset.zoomed, 'true')
+    escape()
+    assert.equal(tiles.dataset.zoomed, 'false')
+    assert.equal(tiles.children[0].dataset.zoomed, 'false')
     assert.equal(document.activeElement, mainTileButton())
 
-    escape()
+    // A double click shows the tile alone too, and Enter brings back the row.
     tiles.children[0].dispatchEvent(new Event('dblclick'))
-    assert.equal(detail.hidden, false)
-    node('back').dispatchEvent(new Event('click'))
+    assert.equal(tiles.dataset.zoomed, 'true')
     assert.equal(detail.hidden, true)
-    assert.equal(drawer.hidden, true)
+    keydown(mainTileButton(), { key: 'Enter' })
+    assert.equal(tiles.dataset.zoomed, 'false')
     assert.equal(document.activeElement, mainTileButton())
-
-    tiles.children[0].dispatchEvent(new Event('dblclick'))
-    menu.dispatchEvent(new Event('click'))
-    assert.equal(detail.hidden, true, 'the menu button in a tile detail returns to the board with the drawer open')
-    assert.equal(drawer.hidden, false)
-    assert.equal(menu.getAttribute('aria-expanded'), 'true')
   } finally {
     frame.dispatchEvent(new Event('pagehide'))
     for (const [key, descriptor] of saved) {
