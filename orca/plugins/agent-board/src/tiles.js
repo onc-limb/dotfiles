@@ -12,7 +12,6 @@ import { classifyRow, newestRowFirst, rowSummary } from './row-state.js'
  * (Extract<SendTarget, {kind: 'takt'}> & {run: TaktRun})} Target */
 
 const MAX_TILES = 7
-const GRID_COLUMNS = 3
 const TILE_NUMBERS = Array.from({ length: MAX_TILES }, (_, index) => index + 1)
 const DIGIT_KEYS = new Map(TILE_NUMBERS.map((number) => [String(number), number]))
 const MISSING_RECIPIENT = '送り先が利用できなくなりました。送り先を選び直してください'
@@ -106,26 +105,22 @@ export function placeChildren(snapshot, shownKeys) {
 /** @typedef {{number: number, area: 'main' | 'grid', row: number, column: number, span: number, tile: NumberedTile}} TileSlot */
 /** @typedef {{main: boolean, columns: number, rows: number, slots: TileSlot[]}} TileLayout */
 
-/** Each number has its own place, so a tile stays where it is while others come and go. Tile 1 is the main tile
- * on the left; numbers 2 up to the highest one shown fill a grid on its right, in order, at most 3 columns by
- * 2 rows. A number that is not shown leaves its place blank until a new tile takes it; the board grows and shrinks
- * only with the highest number. The place of the highest number takes the rest of its row.
+/** Each number has its own place, so a tile stays where it is while others come and go. All tiles stand in one row,
+ * which scrolls sideways when it is wider than the board, as tiles stacked in rows grow too short to read: tile 1 is
+ * the main tile on the left and numbers 2 up to the highest one shown follow it to the right, in order. A number that
+ * is not shown leaves its place blank until a new tile takes it; the row grows and shrinks only with the highest number.
  * @param {NumberedTile[]} tiles @returns {TileLayout} */
 export function tileSlots(tiles) {
   const sorted = [...tiles].sort((a, b) => a.number - b.number)
   const highest = sorted.at(-1)?.number ?? 0
   const main = sorted[0]?.number === 1 ? sorted[0] : null
-  const places = Math.max(0, highest - 1)
-  const columns = places <= 1 ? places : Math.min(GRID_COLUMNS, Math.ceil(places / 2))
-  const rows = places === 0 ? 1 : Math.ceil(places / columns)
+  const columns = Math.max(0, highest - 1)
+  const rows = 1
   /** @type {TileSlot[]} */
   const slots = main ? [{ number: 1, area: 'main', row: 1, column: 0, span: 1, tile: main }] : []
   for (const tile of sorted) {
     if (tile.number === 1) continue
-    const index = tile.number - 2
-    const row = Math.floor(index / columns) + 1
-    const column = index % columns + 1
-    slots.push({ number: tile.number, area: 'grid', row, column, span: tile.number === highest ? columns - column + 1 : 1, tile })
+    slots.push({ number: tile.number, area: 'grid', row: 1, column: tile.number - 1, span: 1, tile })
   }
   return { main: highest > 0, columns, rows, slots }
 }

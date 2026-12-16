@@ -534,7 +534,6 @@ function renderSlots() {
   const layout = tileSlots(tiled)
   tiles.dataset.main = String(layout.main)
   tiles.style.setProperty('--grid-columns', String(Math.max(layout.columns, 1)))
-  tiles.style.setProperty('--grid-rows', String(layout.rows))
   if (!layout.slots.length || updatedAt === undefined) {
     tiles.replaceChildren(element('p', 'ルートで動いているエージェントはいません', 'empty tiles-empty'))
     return
