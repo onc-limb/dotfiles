@@ -40,7 +40,7 @@ function mountBoard(host: ReturnType<typeof mockHost>, overrides: Partial<Parame
     default: createActivate({
       home: () => HOME, now: () => NOW, sourceTimeoutMs: SOURCE_TIMEOUT, githubTimeoutMs: SOURCE_TIMEOUT,
       listWorktrees: async () => [], listSessions, listWorkspaces,
-      readTaktProject: async () => null, listGoals: async () => [], readQuota: async () => null,
+      readTaktProject: async () => null, listGoals: async () => [],
       readGitHubRepository: async () => null, readGitStatus: async () => ({ dirty: false, unpushed: 0 }),
       listPullRequests: async () => [], listLedgers: async () => [], listLaunchers: async () => [],
       readLastSnapshot: async () => null, writeLastSnapshot: async () => {}, ...overrides
@@ -119,7 +119,7 @@ test('a restarted worker hands over the snapshot the previous one left, and leav
     settings: { roots: rootsSetting },
     results: { 'workspace.list': () => ({ workspaces: [], truncated: false }) }
   })
-  const stored = { tiles: [], roots: [], pinned: [], groups: [], appearance: 'app', quota: null, updatedAt: NOW - 600_000, errors: [] } as BoardSnapshot
+  const stored = { tiles: [], roots: [], pinned: [], groups: [], appearance: 'app', updatedAt: NOW - 600_000, errors: [] } as BoardSnapshot
   const written: BoardSnapshot[] = []
   let reads = 0
   const worker = await mountBoard(host, {
@@ -235,7 +235,6 @@ test('keeps other sources, caches slow data, and updates the same worker through
     listWorktrees: async () => worktrees,
     readTaktProject: async (path) => { taktCalls.push(path); return null },
     sourceTimeoutMs: 20, listGoals: () => new Promise<never>(() => {}),
-    readQuota: async () => ({ updatedAt: 1, windows: { '5h': { pct: 73, resetsAt: null } } }),
     readGitHubRepository: async () => repository,
     readGitStatus: async (path) => { gitCalls.push(path); return { dirty, unpushed: 0 } },
     listPullRequests: async (repo) => { ghCalls.push(repo); return pullRequests }
@@ -246,7 +245,8 @@ test('keeps other sources, caches slow data, and updates the same worker through
     assert.equal('defaultScope' in initial, false)
     assert.equal(initial.appearance, 'light')
     assert.equal(initial.pinned[0].row.path, ROOT)
-    assert.equal(initial.quota?.windows['5h']?.pct, 73)
+    // The quota files are no longer read.
+    assert.equal('quota' in initial, false)
     assert.deepEqual(initial.errors, [{ source: 'ols', message: 'ols timed out' }])
     assert.deepEqual(host.callsOf('workspace.list'), [{ includeStatus: true }])
     assert.deepEqual(host.callsOf('agent.listSessions'), [{ workspaceId: 'list-main', limit: 200 }])

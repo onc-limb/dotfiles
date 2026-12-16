@@ -163,7 +163,7 @@ test('the worker registers the command, which reads the settings', async () => {
     default: createActivate({
       home: () => HOME, now: () => 0, sourceTimeoutMs: SOURCE_TIMEOUT, githubTimeoutMs: SOURCE_TIMEOUT,
       listWorktrees: async () => [], listSessions, listWorkspaces,
-      readTaktProject: async () => null, listGoals: async () => [], readQuota: async () => null,
+      readTaktProject: async () => null, listGoals: async () => [],
       readGitHubRepository: async () => null, readGitStatus: async () => ({ dirty: false, unpushed: 0 }),
       listPullRequests: async () => [], listLedgers: async () => [], listLaunchers: async () => [],
       readLastSnapshot: async () => null, writeLastSnapshot: async () => {}
