@@ -95,7 +95,7 @@ main { position: relative; flex: 1; min-height: 0; overflow: auto; }
   flex: 1;
   min-height: 0;
   display: grid;
-  /* All tiles stand in one row (tileSlots), the main tile first; each keeps a readable width, and the row scrolls
+  /* All tiles stand in one row (tileSlots), in number order and alike in width; each keeps a readable width, and the row scrolls
      sideways when it is wider than the board. */
   --tile-min: 26rem;
   grid-template-columns: repeat(var(--grid-columns, 1), minmax(var(--tile-min), 1fr));
@@ -105,10 +105,6 @@ main { position: relative; flex: 1; min-height: 0; overflow: auto; }
   overflow-y: hidden;
   scroll-padding-inline: 2px;
 }
-#tiles[data-main="true"] {
-  grid-template-columns: minmax(calc(var(--tile-min) * 1.25), 1.25fr) repeat(var(--grid-columns, 1), minmax(var(--tile-min), 1fr));
-}
-#tiles[data-main="true"]:has(> .tile:only-child) { grid-template-columns: minmax(0, 1fr); }
 /* One tile shown alone (Enter on a tile, Esc back): the same tile, status on top and conversation below, over the whole board. */
 #tiles[data-zoomed="true"] { grid-template-columns: minmax(0, 1fr); overflow: hidden; }
 #tiles[data-zoomed="true"] > .tile:not([data-zoomed="true"]) { display: none; }
@@ -123,8 +119,7 @@ main { position: relative; flex: 1; min-height: 0; overflow: auto; }
   border: 1px solid var(--edge);
   border-radius: var(--card-radius);
 }
-.tile[data-area="main"] { grid-area: 1 / 1 / -1; }
-.tile[data-area="grid"] { grid-area: var(--slot-row) / var(--slot-column) / auto / span var(--slot-span, 1); }
+#tiles > .tile { grid-area: 1 / var(--slot-column); }
 .tile[data-group="attention"] { border-color: var(--tone-attention); }
 .tile[data-selected="true"] { outline: 2px solid var(--tone-working); }
 /* Tiles read smaller than the rest of the board (11px against 12px), so a screen holds more; sizes inside a tile are
@@ -146,8 +141,7 @@ main { position: relative; flex: 1; min-height: 0; overflow: auto; }
 .tile-meta, .tile-line { min-width: 0; overflow-wrap: anywhere; }
 .tile-line + .tile-line { margin-block-start: 0.2rem; }
 .slot-caption { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; margin-block-end: 0.32rem; }
-.main-badge, .status-badge, .cleanup-badge { border-radius: var(--control-radius); padding: 0.1rem 0.4rem; }
-.main-badge { background: var(--tone-working-bg); color: var(--tone-working-text); font-weight: 600; }
+.status-badge, .cleanup-badge { border-radius: var(--control-radius); padding: 0.1rem 0.4rem; }
 .mark { display: inline-flex; align-items: baseline; gap: 0.4em; color: var(--mark-text); max-width: 100%; }
 .mark > :last-child { min-width: 0; overflow-wrap: anywhere; }
 .status-badge { background: var(--mark-bg); }

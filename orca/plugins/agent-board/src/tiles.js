@@ -102,27 +102,17 @@ export function placeChildren(snapshot, shownKeys) {
   return { ...snapshot, tiles, pinned, groups }
 }
 
-/** @typedef {{number: number, area: 'main' | 'grid', row: number, column: number, span: number, tile: NumberedTile}} TileSlot */
-/** @typedef {{main: boolean, columns: number, rows: number, slots: TileSlot[]}} TileLayout */
+/** @typedef {{number: number, column: number, tile: NumberedTile}} TileSlot */
+/** @typedef {{columns: number, slots: TileSlot[]}} TileLayout */
 
-/** Each number has its own place, so a tile stays where it is while others come and go. All tiles stand in one row,
- * which scrolls sideways when it is wider than the board, as tiles stacked in rows grow too short to read: tile 1 is
- * the main tile on the left and numbers 2 up to the highest one shown follow it to the right, in order. A number that
- * is not shown leaves its place blank until a new tile takes it; the row grows and shrinks only with the highest number.
+/** Each number has its own place, so a tile stays where it is while others come and go. All tiles stand in one row
+ * in number order, alike in width, and the row scrolls sideways when it is wider than the board, as tiles stacked in
+ * rows grow too short to read. A number that is not shown leaves its place blank until a new tile takes it; the row
+ * grows and shrinks only with the highest number.
  * @param {NumberedTile[]} tiles @returns {TileLayout} */
 export function tileSlots(tiles) {
   const sorted = [...tiles].sort((a, b) => a.number - b.number)
-  const highest = sorted.at(-1)?.number ?? 0
-  const main = sorted[0]?.number === 1 ? sorted[0] : null
-  const columns = Math.max(0, highest - 1)
-  const rows = 1
-  /** @type {TileSlot[]} */
-  const slots = main ? [{ number: 1, area: 'main', row: 1, column: 0, span: 1, tile: main }] : []
-  for (const tile of sorted) {
-    if (tile.number === 1) continue
-    slots.push({ number: tile.number, area: 'grid', row: 1, column: tile.number - 1, span: 1, tile })
-  }
-  return { main: highest > 0, columns, rows, slots }
+  return { columns: sorted.at(-1)?.number ?? 0, slots: sorted.map((tile) => ({ number: tile.number, column: tile.number, tile })) }
 }
 
 /** @param {TaskRunSummary} entry */
