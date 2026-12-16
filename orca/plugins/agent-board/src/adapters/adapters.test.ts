@@ -9,6 +9,7 @@ import { listGoals } from './ols'
 import { listPullRequests } from './github'
 import { readGitHubRepository, readGitStatus } from './git'
 import { readLastSnapshot, SNAPSHOT_FORMAT, writeLastSnapshot } from './snapshot-store'
+import { cleanTileName, readTileMemory, TILE_MEMORY_FORMAT, trimTileMemory, writeTileMemory } from './tile-memory'
 import { fakeExec, fixtureFiles } from './test-fixtures'
 
 const PROJECT = '/home/example/src/example-root/projects/sample-app'
@@ -405,6 +406,44 @@ test('keeps the last snapshot in a file only its owner can read, and ignores a b
     await write(relative, { format: SNAPSHOT_FORMAT, snapshot: { ...snapshot, groups: 'none' } })
     assert.equal(await readLastSnapshot(path), null)
   })
+})
+
+test('keeps tile numbers and names in a file only its owner can read, and drops what is broken', async () => {
+  await fixtureFiles(async (base, write) => {
+    const path = join(base, 'state', 'agent-board', 'tile-memory.json')
+    assert.deepEqual(await readTileMemory(path), { numbers: {}, names: {} })
+    const memory = {
+      numbers: { '["all",null]': [['pane-a', 1, 10], ['pane-b', 3, 20]] as [string, number, number][] },
+      names: { 'pane-a': { name: 'ログイン修正', savedAt: 5 } }
+    }
+    await writeTileMemory(path, memory)
+    assert.deepEqual(await readTileMemory(path), memory)
+    assert.equal((await stat(path)).mode & 0o777, 0o600)
+
+    const relative = 'state/agent-board/tile-memory.json'
+    await write(relative, '{"format": 1, ')
+    assert.deepEqual(await readTileMemory(path), { numbers: {}, names: {} })
+    await write(relative, { format: TILE_MEMORY_FORMAT + 1, ...memory })
+    assert.deepEqual(await readTileMemory(path), { numbers: {}, names: {} })
+    await write(relative, { format: TILE_MEMORY_FORMAT, numbers: { good: [['k', 2, 1]], bad: [['k', 'two', 1]] },
+      names: { a: { name: '  ok  ', savedAt: 1 }, b: { name: 3, savedAt: 1 }, c: 'text' } })
+    assert.deepEqual(await readTileMemory(path), { numbers: { good: [['k', 2, 1]] }, names: { a: { name: 'ok', savedAt: 1 } } })
+  })
+})
+
+test('a tile name is one trimmed line of at most 40 characters, and the memory keeps only the newest names and views', () => {
+  assert.equal(cleanTileName('  ログイン\n  修正  '), 'ログイン 修正')
+  assert.equal(cleanTileName('   '), null)
+  assert.equal(cleanTileName(3), null)
+  assert.equal(Array.from(cleanTileName('あ'.repeat(50)) ?? '').length, 40)
+  const names = Object.fromEntries(Array.from({ length: 305 }, (_, index) => [`k${index}`, { name: 'n', savedAt: index }]))
+  const numbers = Object.fromEntries(Array.from({ length: 25 }, (_, index) =>
+    [`v${index}`, [[`k${index}`, 1, index]] as [string, number, number][]]))
+  const trimmed = trimTileMemory({ names, numbers }, 'v0')
+  assert.equal(Object.keys(trimmed.names).length, 300)
+  assert.ok(!('k0' in trimmed.names) && 'k304' in trimmed.names, 'the oldest names go')
+  assert.equal(Object.keys(trimmed.numbers).length, 20)
+  assert.ok('v0' in trimmed.numbers && 'v24' in trimmed.numbers && !('v1' in trimmed.numbers), 'the view just saved stays')
 })
 
 test('a last snapshot from the board before agent tiles is ignored', async () => {

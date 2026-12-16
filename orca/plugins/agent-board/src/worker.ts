@@ -5,10 +5,11 @@ import { pathKey } from './paths.js'
 import type {
   AdapterErrorEntry, Agent, BoardAppearance, BoardSnapshot, GitStatus, PullRequest, Root,
   SendInput, SendResult, SendTarget, Session, SnapshotScope, TaktLauncher, TaktProject, TaktRunAddress, TaskLedger, Workspace,
-  WorkspaceRefresh, Worktree
+  TileMemory, WorkspaceRefresh, Worktree
 } from './protocol'
 import {
-  CONVERSATION, LAST_SNAPSHOT, MAX_CONVERSATION_MESSAGES, REFRESH_WORKSPACE, SEND, SNAPSHOT, TAKT_STEPS
+  CONVERSATION, LAST_SNAPSHOT, MAX_CONVERSATION_MESSAGES, REFRESH_WORKSPACE, RENAME_TILE, SAVE_TILE_NUMBERS, SEND, SNAPSHOT,
+  TAKT_STEPS, TILE_MEMORY
 } from './requests.js'
 import { listWorktrees, readConversation, sendToChat, sendToTerminal } from './adapters/orca'
 import { listSessions, listWorkspaces } from './adapters/host'
@@ -19,6 +20,7 @@ import { listLaunchers } from './adapters/takt-launchers'
 import { listPullRequests } from './adapters/github'
 import { readGitHubRepository, readGitStatus } from './adapters/git'
 import { lastSnapshotPath, readLastSnapshot, writeLastSnapshot } from './adapters/snapshot-store'
+import { cleanNumberEntries, cleanTileName, readTileMemory, tileMemoryPath, trimTileMemory, writeTileMemory } from './adapters/tile-memory'
 import { OPEN_BOARD_COMMAND, openBoard } from './open-board'
 import { GITHUB_SOURCE_TIMEOUT, SOURCE_TIMEOUT, withTimeout, AdapterTimeoutError, SendOutcomeUnknownError } from './adapters/exec'
 
@@ -26,7 +28,7 @@ const realDeps = {
   home: homedir, now: Date.now, sourceTimeoutMs: SOURCE_TIMEOUT, githubTimeoutMs: GITHUB_SOURCE_TIMEOUT,
   listWorktrees, listSessions, listWorkspaces, readTaktProject,
   listGoals, listLedgers, listLaunchers, listPullRequests, readGitHubRepository, readGitStatus, readLastSnapshot,
-  writeLastSnapshot
+  writeLastSnapshot, readTileMemory, writeTileMemory
 }
 
 type Dependencies = typeof realDeps
@@ -487,6 +489,42 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
       return io.readStepLog(path)
     })
     orca.panels.handle(SEND, (input, { signal }) => send(input, signal))
+
+    // Tile places and names, shared by every board tab. Writes go one after another, each with the whole memory.
+    const memoryPath = tileMemoryPath(home)
+    let memory: Promise<TileMemory> | undefined
+    let memoryWrite: Promise<unknown> = Promise.resolve()
+    const loadMemory = () => memory ??= deps.readTileMemory(memoryPath).catch((): TileMemory => ({ numbers: {}, names: {} }))
+    async function changeMemory(change: (current: TileMemory) => TileMemory) {
+      const next = change(await loadMemory())
+      memory = Promise.resolve(next)
+      const write = memoryWrite.then(() => deps.writeTileMemory(memoryPath, next))
+      memoryWrite = write.catch((error: unknown) => orca.log(`tile memory: ${errorMessage(error)}`))
+      await memoryWrite
+      return next
+    }
+    orca.panels.handle(TILE_MEMORY, () => loadMemory())
+    orca.panels.handle(SAVE_TILE_NUMBERS, async (input) => {
+      const view = input?.view
+      const entries = cleanNumberEntries(input?.numbers)
+      if (typeof view !== 'string' || view.length > 2000 || !entries) throw invalidParams('タイルの番号が無効です')
+      await changeMemory((current) => trimTileMemory({ ...current, numbers: { ...current.numbers, [view]: entries } }, view))
+      return null
+    })
+    orca.panels.handle(RENAME_TILE, async (input) => {
+      const key = input?.key
+      if (!nonBlank(key) || key.length > 500 || (input?.name !== null && typeof input?.name !== 'string')) {
+        throw invalidParams('タイルの名前が無効です')
+      }
+      const name = cleanTileName(input.name)
+      const next = await changeMemory((current) => {
+        const names = { ...current.names }
+        if (name) names[key] = { name, savedAt: deps.now() }
+        else delete names[key]
+        return trimTileMemory({ ...current, names })
+      })
+      return next.names[key]?.name ?? null
+    })
     orca.commands.register(OPEN_BOARD_COMMAND, async () => {
       orca.log('open-board: run')
       const message = await openBoard(orca.host, await orca.settings.get(), home)

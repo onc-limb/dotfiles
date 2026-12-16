@@ -5,13 +5,13 @@ import {
 import { parseBoardScope } from './board-scope.js'
 import { createTileFeeds } from './feeds.js'
 import { agentMark, GROUP_LABELS, groupMark, renderMark, runMark } from './marks.js'
-import { CONVERSATION, SEND, TAKT_STEPS } from './requests.js'
+import { CONVERSATION, RENAME_TILE, SAVE_TILE_NUMBERS, SEND, TAKT_STEPS, TILE_MEMORY } from './requests.js'
 import { createSender } from './sender.js'
 import {
   boardShortcut, cycleTarget, numberTiles, placeChildren, resolveSelection, sendAddress, sendModes, targetKey, tileNumberForKey, tileSlots
 } from './tiles.js'
 import { AGENT_LABELS, RUN_LABELS, boardTime, childAgentLine, duration, element as createElement,
-  gitLabel, linkedRunLine, prLabel, renderHistory, runSegments, selectedTargetLabel, targetLabels } from './tile-view.js'
+  gitLabel, linkedRunLine, prLabel, renderHistory, runSegments, selectedTargetLabel, targetLabels, tileName } from './tile-view.js'
 
 /** @typedef {import('./protocol').BoardScope} BoardScope */
 /** @typedef {import('./protocol').BoardSnapshot} BoardSnapshot */
@@ -77,6 +77,19 @@ let documentText
 let unmatchedBoard = null
 /** @type {Map<string, number>} */
 let numbers = new Map()
+// Tile numbers per view (scope and root), with when each tile was last shown, and names given on the board.
+// Both come from the worker's file, so a board that opens again keeps every tile in its place.
+/** @type {Map<string, Map<string, import('./tiles.js').RememberedNumber>>} */
+const rememberedByView = new Map()
+/** @type {Map<string, string>} */
+const savedByView = new Map()
+/** @type {Map<string, string>} */
+const tileNames = new Map()
+// The board waits for the memory before it numbers tiles, and saves only a memory it could read.
+let memoryReady = false
+let memoryLoaded = false
+/** @type {{key: string, value: string, start: number | null, end: number | null} | null} */
+let renaming = null
 /** @type {Map<number, string>} */
 let keysByNumber = new Map()
 /** @type {ReadonlySet<number>} */
@@ -242,7 +255,85 @@ function renderTask({ row, group, summary, cleanupCandidate }) {
 
 /** @param {TaskRow} row */
 function rowTitle(row) {
-  return row.branch ? `${row.name}（${row.branch}）` : row.name
+  const name = tileName(row, tileNames)
+  return row.branch ? `${name}（${row.branch}）` : name
+}
+
+/** @param {string} view @param {Map<string, import('./tiles.js').RememberedNumber>} remembered */
+function saveNumbers(view, remembered) {
+  rememberedByView.set(view, remembered)
+  /** @type {import('./protocol').TileNumberEntry[]} */
+  const entries = [...remembered].map(([key, { number, seenAt }]) => [key, number, seenAt])
+  const signature = JSON.stringify(entries.map(([key, number]) => [key, number]).sort())
+  if (!memoryLoaded || savedByView.get(view) === signature) return
+  savedByView.set(view, signature)
+  orca.plugin.request(SAVE_TILE_NUMBERS, { view, numbers: entries }).catch(() => savedByView.delete(view))
+}
+
+/** @param {string} key */
+function startRename(key) {
+  const row = tiled.find((entry) => entry.row.key === key)?.row
+  if (!row) return
+  renaming = { key, value: tileName(row, tileNames), start: 0, end: null }
+  render()
+}
+
+/** @param {boolean} keep @param {boolean} [refocus] */
+function finishRename(keep, refocus = false) {
+  const current = renaming
+  if (!current) return
+  renaming = null
+  const name = current.value.replace(/\s+/g, ' ').trim()
+  const before = tileNames.get(current.key)
+  const row = tiled.find((entry) => entry.row.key === current.key)?.row
+  // Leaving the automatic name as it was gives no name; an empty field takes the given name away.
+  const unchanged = row && !before && name === tileName(row, new Map())
+  if (keep && !unchanged && name !== before) {
+    if (name) tileNames.set(current.key, name)
+    else tileNames.delete(current.key)
+    orca.plugin.request(RENAME_TILE, { key: current.key, name: name || null }).then((saved) => {
+      if (typeof saved === 'string') tileNames.set(current.key, saved)
+      else tileNames.delete(current.key)
+      render()
+    }, () => {
+      if (before) tileNames.set(current.key, before)
+      else tileNames.delete(current.key)
+      render()
+    })
+  }
+  render()
+  if (refocus) selectionButtons.get(current.key)?.focus({ preventScroll: true })
+}
+
+/** @param {TaskRow} row */
+function renameField(row) {
+  const input = element('input', undefined, 'tile-name-input')
+  input.type = 'text'
+  input.value = renaming?.value ?? ''
+  input.maxLength = 40
+  input.dataset.key = row.key
+  input.setAttribute('aria-label', '名前（空にすると元の名前に戻る）')
+  input.placeholder = '名前'
+  const remember = () => {
+    if (renaming?.key !== row.key) return
+    renaming.value = input.value
+    renaming.start = input.selectionStart
+    renaming.end = input.selectionEnd
+  }
+  for (const type of ['input', 'keyup', 'mouseup', 'select']) input.addEventListener(type, remember)
+  input.addEventListener('keydown', (event) => {
+    if (event.isComposing) return
+    if (event.key === 'Enter' || event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      finishRename(event.key === 'Enter', true)
+    }
+  })
+  input.addEventListener('blur', () => {
+    if (input.isConnected && renaming?.key === row.key) finishRename(true)
+  })
+  for (const type of ['click', 'dblclick']) input.addEventListener(type, (event) => event.stopPropagation())
+  return input
 }
 
 /** @param {GroupedRow} entry */
@@ -330,15 +421,24 @@ function renderTile({ row, group, number }, now, caption) {
   const tile = element('article', undefined, 'tile')
   tile.dataset.group = group
   const heading = element('div', undefined, 'tile-heading')
-  const title = rowTitle(row)
+  const title = tileName(row, tileNames)
   const button = element('button', title, 'tile-select')
   button.type = 'button'
   button.dataset.key = row.key
-  button.title = `${title}\n${row.path}`
+  button.title = [row.name, row.branch ? `${row.path}（${row.branch}）` : row.path].join('\n')
   button.setAttribute('aria-label', `${number} ${title}`)
   button.setAttribute('aria-pressed', String(selection.key === row.key))
   selectionButtons.set(row.key, button)
-  heading.append(caption, button)
+  const rename = element('button', '✎', 'tile-rename')
+  rename.type = 'button'
+  rename.title = '名前を付ける'
+  rename.setAttribute('aria-label', `${title} に名前を付ける`)
+  rename.addEventListener('click', (event) => {
+    event.stopPropagation()
+    startRename(row.key)
+  })
+  rename.addEventListener('dblclick', (event) => event.stopPropagation())
+  heading.append(caption, renaming?.key === row.key ? renameField(row) : button, rename)
   tile.append(heading)
   tile.dataset.selected = String(selection.key === row.key)
   tile.addEventListener('click', () => selectRow(row.key))
@@ -413,7 +513,7 @@ function renderComposer() {
   const labels = targetLabels(candidates)
   if (identity !== modeTarget) mode.value = 'queue'
   modeTarget = identity
-  targetLabel.textContent = selectedTargetLabel(selection, labels)
+  targetLabel.textContent = selectedTargetLabel(selection, labels, tileNames)
   taktNote.hidden = target?.kind !== 'takt'
   chooseTarget.hidden = candidates.length === 0 || (candidates.length === 1 && target !== null)
   if (chooseTarget.hidden) targets.hidden = true
@@ -561,13 +661,16 @@ function renderDrawer({ overflow, pinned, groups, keys, attention, cleanupCount 
 
 /** @param {boolean} [refreshFeeds] */
 function render(refreshFeeds = false) {
-  if (!snapshot) return
+  if (!snapshot || !memoryReady) return
   document.documentElement.dataset.appearance = snapshot.appearance ?? 'app'
   const spec = parseBoardScope(documentText ?? '', snapshot.roots)
   unmatchedBoard = spec.unmatched
   scopeSwitch.hidden = spec.scope !== undefined
   const filter = spec.scope ?? scope ?? 'all'
-  const layout = numberTiles(numbers, visibleTiles(snapshot.tiles, filter, spec.root))
+  const view = JSON.stringify([filter, spec.root?.path ?? null])
+  const layout = numberTiles(rememberedByView.get(view) ?? new Map(), visibleTiles(snapshot.tiles, filter, spec.root), Date.now())
+  saveNumbers(view, layout.remembered)
+  if (renaming && !layout.numbers.has(renaming.key)) renaming = null
   const projected = placeChildren(snapshot, new Set(layout.numbers.keys()))
   const visible = visibleRows(projected, filter, false)
   const drawerEntries = [...visible.pinned, ...visible.groups.flatMap(({ rows }) => rows)]
@@ -627,6 +730,21 @@ function render(refreshFeeds = false) {
   }
   renderComposer()
   if (focusedHistory && historyControl) historyViews.get(focusedHistory[0])?.restoreFocus(historyControl)
+  // A refresh draws the name field again: give it back the focus and the caret.
+  const field = renaming && tiles.querySelector('input.tile-name-input')
+  if (renaming && field instanceof HTMLInputElement) {
+    const wasFocused = active instanceof HTMLInputElement && active.classList.contains('tile-name-input')
+    if (wasFocused || renaming.end === null) {
+      field.focus({ preventScroll: true })
+      if (renaming.end === null) {
+        field.select()
+        renaming.start = 0
+        renaming.end = field.value.length
+      } else {
+        field.setSelectionRange(renaming.start, renaming.end)
+      }
+    }
+  }
   if (focusedKey !== undefined && (drawerFocused ? !drawer.hidden : !row)) {
     const key = drawerFocused ? focusTarget(drawerKeys, focusedKey, undefined) :
       focusTarget([...selectionButtons.keys()], focusedKey, selection.key)
@@ -637,6 +755,17 @@ function render(refreshFeeds = false) {
 
 renderSlots()
 tasks.append(element('p', loading.textContent ?? undefined, 'empty'))
+orca.plugin.request(TILE_MEMORY, {}, { timeoutMs: 5_000 }).then((memory) => {
+  for (const [view, entries] of Object.entries(memory?.numbers ?? {})) {
+    rememberedByView.set(view, new Map(entries.map(([key, number, seenAt]) => [key, { number, seenAt }])))
+    savedByView.set(view, JSON.stringify(entries.map(([key, number]) => [key, number]).sort()))
+  }
+  for (const [key, { name }] of Object.entries(memory?.names ?? {})) tileNames.set(key, name)
+  memoryLoaded = true
+}, () => undefined).finally(() => {
+  memoryReady = true
+  render()
+})
 const connection = connectBoard(orca, (value, refreshFeeds) => {
   snapshot = value
   render(refreshFeeds)

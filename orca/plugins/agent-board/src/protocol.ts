@@ -1,4 +1,4 @@
-import { CONVERSATION, LAST_SNAPSHOT, REFRESH_WORKSPACE, SEND, SNAPSHOT, TAKT_STEPS } from './requests.js'
+import { CONVERSATION, LAST_SNAPSHOT, REFRESH_WORKSPACE, RENAME_TILE, SAVE_TILE_NUMBERS, SEND, SNAPSHOT, TAKT_STEPS, TILE_MEMORY } from './requests.js'
 
 type RootKind = 'work' | 'private'
 export type BoardScope = 'all' | RootKind
@@ -163,6 +163,13 @@ export type Conversation = {
   state: string | null
   limited: boolean
 }
+// A tile's number in one view: [row key, number, last time the board showed it].
+export type TileNumberEntry = [string, number, number]
+// numbers: per view (the scope and root the board shows); names: given on the board, per row key.
+export type TileMemory = {
+  numbers: Record<string, TileNumberEntry[]>
+  names: Record<string, { name: string; savedAt: number }>
+}
 export type StepLogEntry = { at: number; step: string; kind: 'start' | 'complete'; status: string | null }
 export type TaktRunAddress = { projectPath: string; runSlug: string }
 export type SendTarget =
@@ -181,5 +188,8 @@ declare module 'orca' {
     [CONVERSATION]: { input: { orcaSessionId: string; limit: number }; output: Conversation }
     [TAKT_STEPS]: { input: TaktRunAddress; output: StepLogEntry[] }
     [SEND]: { input: SendInput; output: SendResult }
+    [TILE_MEMORY]: { input: Record<string, never>; output: TileMemory }
+    [SAVE_TILE_NUMBERS]: { input: { view: string; numbers: TileNumberEntry[] }; output: null }
+    [RENAME_TILE]: { input: { key: string; name: string | null }; output: string | null }
   }
 }

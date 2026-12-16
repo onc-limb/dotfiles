@@ -1,6 +1,6 @@
 // Tile DOM building with a stand-in document: text from agents and TAKT goes in as text, never HTML.
 import { assert, test } from 'orca/testing'
-import { chatBlocks, renderConversation, renderHistory, renderStepLog, targetLabels, toolSummary } from './tile-view.js'
+import { chatBlocks, renderConversation, renderHistory, renderStepLog, selectedTargetLabel, shortTitle, targetLabels, tileName, toolSummary } from './tile-view.js'
 import { sendAddress, targetKey, type Target } from './tiles.js'
 
 class FakeText {
@@ -127,6 +127,32 @@ test('puts TAKT step names in as text in time order', () => {
 test('shows an unreadable terminal conversation within its history', () => {
   const view = renderHistory(fakeDocument as unknown as Document, { kind: 'unavailable', terminal: true })
   assert.equal(view.textContent, 'ターミナルのやり取りを取得できません')
+})
+
+test('a long conversation title becomes its first sentence of at most 20 characters, and a given name comes first', () => {
+  assert.equal(shortTitle('ClimbInsight の続き。動画は develop で完成していて、残りは'), 'ClimbInsight の続き')
+  assert.equal(shortTitle('\n  こちらではダッシュボード全体のレイアウトを考えたい。 今の'), 'こちらではダッシュボード全体のレイアウ…')
+  assert.equal(Array.from(shortTitle('x'.repeat(50))).length, 20)
+  assert.equal(shortTitle('今日のタスク整理'), '今日のタスク整理')
+  assert.equal(shortTitle(null), '')
+  const row = { key: 'pane-a', name: 'ClimbInsight の続き。動画は' }
+  assert.equal(tileName(row, new Map()), 'ClimbInsight の続き')
+  assert.equal(tileName(row, new Map([['pane-a', '動画']])), '動画')
+  assert.equal(tileName({ key: 'pane-b', name: '' }), 'エージェント')
+})
+
+test('the recipient line names the tile, and the agent only when the tile has more than one', () => {
+  const agent = (title: string) => ({ agent: 'claude', state: 'working' as const, title, updatedAt: null, message: null })
+  const long = 'ClimbInsight の続き。動画は develop で完成していて、残りは'
+  const one: Target = { kind: 'chat', paneKey: 'pane-a', orcaSessionId: 'sess-a', agent: agent(long) }
+  const two: Target = { kind: 'chat', paneKey: 'pane-b', orcaSessionId: 'sess-b', agent: agent('レビュー役') }
+  const row = { key: 'pane-a', name: long } as Parameters<typeof selectedTargetLabel>[0]['row']
+  const single = { target: one, row, number: 1, targetError: null, candidates: [one] }
+  assert.equal(selectedTargetLabel(single, targetLabels([one])), '送り先 ［1］ ClimbInsight の続き')
+  assert.equal(selectedTargetLabel(single, targetLabels([one]), new Map([['pane-a', '動画']])), '送り先 ［1］ 動画')
+  const label = selectedTargetLabel({ ...single, target: two, candidates: [one, two] }, targetLabels([one, two]))
+  assert.equal(label, '送り先 ［1］ ClimbInsight の続き → claude · チャット · 作業中 · レビュー役')
+  assert.ok(![...targetLabels([one]).values()][0].includes('動画は'), 'a target label shortens the title too')
 })
 
 test('labels equal-state chats by conversation name and adds identifiers for missing or duplicate names', () => {
