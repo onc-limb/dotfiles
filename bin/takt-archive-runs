@@ -22,8 +22,11 @@ bin/takt calls it after every takt command. It can also be run by hand:
     takt-archive-runs            # every root
     takt-archive-runs --quiet    # no summary line unless something was copied
 
-Roots (source projects dir -> archive dir). Work records stay inside ~/work.
-Override with TAKT_ARCHIVE_ROOTS="<projects>=<archive>:<projects>=<archive>".
+Roots (source projects dir -> archive dir): the one below, plus one per line of
+~/.config/takt-archive/roots (`<projects> = <archive>`, `~` allowed, `#` starts a
+comment). That file stays on this machine, so folders of work projects are not
+written into this repository; keep work records inside the work folder.
+Override all of them with TAKT_ARCHIVE_ROOTS="<projects>=<archive>:<projects>=<archive>".
 """
 from __future__ import annotations
 
@@ -36,22 +39,45 @@ import time
 from pathlib import Path
 
 HOME = Path.home()
-DEFAULT_ROOTS = [
+BUILTIN_ROOTS = [
     (HOME / "Documents/onclimb-industries/projects", HOME / "Documents/onclimb-industries/data/takt-runs"),
-    (HOME / "work/example-client/projects", HOME / "work/example-client/data/takt-runs"),
 ]
-# Worktrees and TAKT clones live next to each projects dir, in <root>/worktrees/<project>/<worktree>
-# (bin/takt sets TAKT_WORKTREE_DIR); their records go to the same archive.
-DEFAULT_ROOTS += [(src.parent / "worktrees", dst) for src, dst in DEFAULT_ROOTS]
+LOCAL_ROOTS_FILE = Path(os.environ.get("TAKT_ARCHIVE_ROOTS_FILE", HOME / ".config/takt-archive/roots"))
 # How deep below a root a `.takt` may sit (projects/worktrees/<p>/<w>/.takt = 4; worktrees/<p>/<w>/.takt = 2).
 MAX_DEPTH = 5
 SKIP_DIRS = {"node_modules", ".git", "target", "dist", ".next", ".venv"}
 
 
+def local_roots(path: Path) -> list[tuple[Path, Path]]:
+    """The `<projects> = <archive>` lines of this machine's roots file (none when it is missing)."""
+    try:
+        lines = path.read_text().splitlines()
+    except FileNotFoundError:
+        return []
+    pairs = []
+    for number, line in enumerate(lines, 1):
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        src, sep, dst = (part.strip() for part in line.partition("="))
+        if not sep or not src or not dst:
+            print(f"takt-archive-runs: {path}:{number}: expected '<projects> = <archive>', skipped", file=sys.stderr)
+            continue
+        pairs.append((Path(src).expanduser(), Path(dst).expanduser()))
+    return pairs
+
+
+def default_roots() -> list[tuple[Path, Path]]:
+    pairs = BUILTIN_ROOTS + local_roots(LOCAL_ROOTS_FILE)
+    # Worktrees and TAKT clones live next to each projects dir, in <root>/worktrees/<project>/<worktree>
+    # (bin/takt sets TAKT_WORKTREE_DIR); their records go to the same archive.
+    return pairs + [(src.parent / "worktrees", dst) for src, dst in pairs]
+
+
 def roots() -> list[tuple[Path, Path]]:
     raw = os.environ.get("TAKT_ARCHIVE_ROOTS")
     if not raw:
-        return DEFAULT_ROOTS
+        return default_roots()
     pairs = []
     for item in raw.split(":"):
         if item:
