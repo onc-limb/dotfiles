@@ -114,13 +114,67 @@ export function element(doc, tag, text, className) {
 
 export const boardTime = new Intl.DateTimeFormat('ja', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 
-/** @param {Document} doc @param {ConversationMessage[]} messages */
-export function renderConversation(doc, messages) {
-  const list = element(doc, 'ol', undefined, 'history-list')
-  for (const { role, text } of messages) {
-    const item = element(doc, 'li', undefined, 'history-message')
-    item.append(element(doc, 'strong', role === 'user' ? 'あなた' : 'エージェント'),
-      element(doc, 'p', text))
+/** @typedef {{kind: 'user' | 'answer', text: string} | {kind: 'progress', steps: {text: string, tools: string[]}[], working: boolean}} ChatBlock */
+
+/** Turns the messages into chat blocks. A turn starts at a message of the user. In each turn the last message of the
+ * agent is its answer when it has text and used no tool; the agent's other messages (tool use and the notes between)
+ * are steps of work, merged into one block per run. The last turn has no answer yet while the agent is working.
+ * @param {ConversationMessage[]} messages @param {string | null} [state] @returns {ChatBlock[]} */
+export function chatBlocks(messages, state = null) {
+  /** @type {ChatBlock[]} */
+  const blocks = []
+  const userIndexes = messages.flatMap(({ role }, index) => role === 'user' ? [index] : [])
+  const lastUser = userIndexes.at(-1) ?? -1
+  messages.forEach((message, index) => {
+    if (message.role === 'user') {
+      blocks.push({ kind: 'user', text: message.text })
+      return
+    }
+    const next = messages.slice(index + 1)
+    const endsTurn = next.length === 0 ? state !== 'working' : next[0].role === 'user'
+    const lastOfTurn = next.length === 0 || next[0].role === 'user'
+    if (lastOfTurn && endsTurn && message.text.trim() && !message.tools?.length) {
+      blocks.push({ kind: 'answer', text: message.text })
+      return
+    }
+    const previous = blocks.at(-1)
+    const step = { text: message.text.trim(), tools: message.tools ?? [] }
+    if (previous?.kind === 'progress') previous.steps.push(step)
+    else blocks.push({ kind: 'progress', steps: [step], working: false })
+  })
+  const last = blocks.at(-1)
+  if (state === 'working' && last?.kind === 'progress' && messages.length - 1 > lastUser) last.working = true
+  return blocks
+}
+
+/** "Bash ×3 · Read" for the tools of a run of steps, in the order first used.
+ * @param {string[]} tools */
+export function toolSummary(tools) {
+  const counts = new Map()
+  for (const name of tools) counts.set(name, (counts.get(name) ?? 0) + 1)
+  return [...counts].map(([name, count]) => count > 1 ? `${name} ×${count}` : name).join(' · ')
+}
+
+/** @param {Document} doc @param {ConversationMessage[]} messages @param {string | null} [state] */
+export function renderConversation(doc, messages, state = null) {
+  const list = element(doc, 'ol', undefined, 'history-list chat')
+  for (const block of chatBlocks(messages, state)) {
+    if (block.kind === 'progress') {
+      const item = element(doc, 'li', undefined, 'chat-progress')
+      const head = element(doc, 'div', undefined, 'chat-progress-head')
+      head.append(element(doc, 'span', block.working ? '作業中' : '作業の途中', 'chat-label'))
+      const tools = toolSummary(block.steps.flatMap(({ tools }) => tools))
+      if (tools) head.append(element(doc, 'span', tools, 'chat-tools'))
+      item.append(head)
+      for (const { text } of block.steps) if (text) item.append(element(doc, 'p', text, 'chat-note'))
+      if (block.working) item.dataset.working = 'true'
+      list.append(item)
+      continue
+    }
+    const item = element(doc, 'li', undefined, block.kind === 'user' ? 'chat-user' : 'chat-answer')
+    const bubble = element(doc, 'div', undefined, 'chat-bubble')
+    bubble.append(element(doc, 'span', block.kind === 'user' ? 'あなた' : 'エージェント', 'chat-label'), element(doc, 'p', block.text))
+    item.append(bubble)
     list.append(item)
   }
   return list
@@ -149,8 +203,8 @@ export function renderHistory(doc, history) {
   }
   if (!loaded && !error) result.append(element(doc, 'p', '読み込み中…', 'empty'))
   if (history.kind === 'conversation') {
-    const { entries } = history.feed.current()
-    if (entries.length) result.append(renderConversation(doc, entries))
+    const { entries, state } = history.feed.current()
+    if (entries.length) result.append(renderConversation(doc, entries, state ?? null))
     else if (loaded) result.append(element(doc, 'p', '発言はありません', 'empty'))
   } else {
     const { entries } = history.feed.current()

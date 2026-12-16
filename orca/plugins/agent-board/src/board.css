@@ -163,6 +163,26 @@ main { position: relative; flex: 1; min-height: 0; overflow: auto; }
 .history-list { list-style: none; margin: 0; padding: 0; }
 .history-list li + li { margin-top: 0.35rem; }
 .history-message p { margin: 0; white-space: pre-wrap; }
+/* The conversation as a chat: the user on the right, the agent's answer on the left, and its steps of work as
+   small muted notes on a dotted rail, so the three read apart by place, shape and colour. */
+.chat { display: flex; flex-direction: column; gap: 0.45rem; }
+.chat li + li { margin-top: 0; }
+.chat p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-label { display: block; font-size: 0.75rem; font-weight: 600; margin-block-end: 0.15rem; }
+.chat-bubble { max-width: 88%; padding: 0.4rem 0.6rem; border-radius: 12px; }
+.chat-user { display: flex; justify-content: flex-end; }
+.chat-user .chat-bubble { background: var(--tone-working-bg); color: var(--text); border-bottom-right-radius: 4px; }
+.chat-user .chat-label { color: var(--tone-working-text); text-align: end; }
+.chat-answer { display: flex; justify-content: flex-start; }
+.chat-answer .chat-bubble { background: var(--surface); border: 1px solid var(--edge); border-bottom-left-radius: 4px; box-shadow: 0 1px 2px var(--shadow); }
+.chat-answer .chat-label { color: var(--text-muted); }
+.chat-progress { margin-inline-start: 0.35rem; padding: 0.1rem 0 0.1rem 0.6rem; border-inline-start: 2px dotted var(--tone-unknown); color: var(--text-muted); font-size: 0.8rem; }
+.chat-progress-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 0.5rem; }
+.chat-progress .chat-label { display: inline; margin: 0; font-size: 0.72rem; }
+.chat-tools { font: 0.72rem ui-monospace, monospace; }
+.chat-note { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-style: italic; }
+.chat-progress[data-working="true"] { border-inline-start-color: var(--tone-working); }
+.chat-progress[data-working="true"] .chat-label { color: var(--tone-working-text); }
 #drawer {
   position: absolute;
   z-index: 1;
