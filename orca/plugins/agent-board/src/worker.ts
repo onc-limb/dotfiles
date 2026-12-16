@@ -14,7 +14,7 @@ import {
 import { listWorktrees, readConversation, readTerminalScreen, sendTerminalKeys, sendToChat, sendToTerminal } from './adapters/orca'
 import { dialogKeys, parseTerminalDialog } from './terminal-dialog'
 import { listSessions, listWorkspaces } from './adapters/host'
-import { createTaskListCache, readStepLog, readTaktProject, tellRun } from './adapters/takt'
+import { createTaskListCache, readPipelineRuns, readStepLog, readTaktProject, tellRun } from './adapters/takt'
 import { listGoals } from './adapters/ols'
 import { listLedgers } from './adapters/ledger'
 import { listLaunchers } from './adapters/takt-launchers'
@@ -28,7 +28,7 @@ import { GITHUB_SOURCE_TIMEOUT, SOURCE_TIMEOUT, withTimeout, AdapterTimeoutError
 
 const realDeps = {
   home: homedir, now: Date.now, sourceTimeoutMs: SOURCE_TIMEOUT, githubTimeoutMs: GITHUB_SOURCE_TIMEOUT,
-  listWorktrees, listSessions, listWorkspaces, readTaktProject,
+  listWorktrees, listSessions, listWorkspaces, readTaktProject, readPipelineRuns,
   listGoals, listLedgers, listLaunchers, listPullRequests, readGitHubRepository, readGitStatus, readLastSnapshot,
   writeLastSnapshot, readTileMemory, writeTileMemory
 }
@@ -247,7 +247,9 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
     // When a source fails or times out, keep what it last returned, per path, instead of blanking it.
     async function readProjects(paths: string[], now: number) {
       const previous = new Map(taktProjects.map((project) => [pathKey(project.projectPath), project]))
-      const found = await source('takt', () => collectByKey(paths, (path) => deps.readTaktProject(path, now, undefined, taskLists)))
+      // A worktree with no tasks.yaml may hold the runs takt-wt started in it with `takt --pipeline`.
+      const found = await source('takt', () => collectByKey(paths, async (path) =>
+        await deps.readTaktProject(path, now, undefined, taskLists) ?? await deps.readPipelineRuns(path, now)))
       if (!found) return paths.flatMap((path) => previous.get(path) ?? [])
       recordError('takt', found.failure)
       return paths.flatMap((path) => found.values.has(path) ? found.values.get(path) ?? [] : previous.get(path) ?? [])
@@ -410,6 +412,9 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
       if (!isSendInput(input)) throw invalidParams('送信先・本文・送信方法を確認してください')
       const { target, text, mode } = input
       const previousRun = target.kind === 'takt' ? cachedRun(target) : undefined
+      if (target.kind === 'takt' && taktProjects.find(({ projectPath }) => projectPath === target.projectPath)?.pipeline) {
+        return { status: 'failed', message: 'takt-wt で動かしている実行には、ボードから指示を送れません' }
+      }
       const previousTree = target.kind !== 'takt'
         ? worktrees.find(({ agents }) => agents.some((agent) => matchesAgent(agent, target))) : undefined
       if (!previousRun && !previousTree) throw invalidParams('ボードにない送り先です')

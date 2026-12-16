@@ -183,10 +183,19 @@ function attachLedgers(rows: Map<string, TaskRow>, ledgers: TaskLedger[], input:
   }
 }
 
-function launcherFor(records: TaktLauncher[], projectPath: string, startedAt: number | null) {
+/** The launcher record of a run: of the records of its place, the newest that started before the run and had not
+ * ended. A pipeline run (takt-wt) belongs to the record of the worktree takt ran in, or, in a record written before
+ * bin/takt noted the worktree, to its main checkout. Any other run belongs to the project whose tasks.yaml lists it,
+ * leaving out the records of pipeline worktrees. */
+function launcherFor(records: TaktLauncher[], project: TaktProject, startedAt: number | null, pipelineWorktrees: Set<string>) {
   if (startedAt === null) return undefined
+  const path = pathKey(project.projectPath)
+  const checkout = project.pipeline?.checkoutPath ? pathKey(project.pipeline.checkoutPath) : null
+  const belongs = (record: TaktLauncher) => project.pipeline
+    ? record.worktreePath ? pathKey(record.worktreePath) === path : checkout !== null && pathKey(record.projectPath) === checkout
+    : pathKey(record.projectPath) === path && !(record.worktreePath && pipelineWorktrees.has(pathKey(record.worktreePath)))
   return records.reduce<{ record: TaktLauncher; start: number } | undefined>((best, record) => {
-    if (pathKey(record.projectPath) !== projectPath) return best
+    if (!belongs(record)) return best
     const start = Date.parse(record.startedAt)
     if (start <= startedAt && (record.endedAt === null || startedAt <= Date.parse(record.endedAt)) &&
         (!best || start > best.start)) return { record, start }
@@ -207,12 +216,14 @@ function attachTaktRuns(rows: Map<string, TaskRow>, tiles: Map<string, TaskRow>,
   const runWorkspaces = new Map<TaktRun, TaskRow | undefined>()
   const hiddenRunNames = new Set<string>()
   const { launchers } = input
-  for (const { projectPath, tasks } of input.taktProjects) {
+  const pipelineWorktrees = new Set(input.taktProjects.filter(({ pipeline }) => pipeline).map(({ projectPath }) => pathKey(projectPath)))
+  for (const taktProject of input.taktProjects) {
+    const { projectPath, tasks } = taktProject
     const path = pathKey(projectPath)
     const project = rows.get(path)
     const prs = input.prsByPath?.get(path)
     for (const task of tasks) {
-      const launcher = launchers && launcherFor(launchers.records, path, task.startedAt)
+      const launcher = launchers && launcherFor(launchers.records, taktProject, task.startedAt, pipelineWorktrees)
       const tile = launcher && tiles.get(launcher.paneKey)
       const formerRow = (task.worktreePath ? rows.get(pathKey(task.worktreePath)) : undefined) ?? project
       const row = tile ?? (launcher ? project : formerRow)

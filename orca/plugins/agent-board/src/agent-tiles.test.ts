@@ -371,6 +371,36 @@ describe('TAKT runs tied to the agent that started them', () => {
     }
   })
 
+  test('a takt-wt pipeline run of a worktree is tied by the worktree the record names, or by its main checkout in an older record', () => {
+    const pipeline: TaktProject = {
+      projectPath: LOGIN, tasks: [task('20260115-login-fix', 'running', { worktreePath: LOGIN, branch: 'login-fix' })],
+      pipeline: { checkoutPath: PROJECT }
+    }
+    const worktrees = [...base().worktrees, gitTree(LOGIN)]
+    const cases: [string, TaktLauncher, string | null][] = [
+      ['same worktree', launcher('tab-1:leaf-2', at(10), null, { worktreePath: LOGIN }), 'tab-1:leaf-2'],
+      ['older record of the main checkout', launcher('tab-1:leaf-2', at(10), null), 'tab-1:leaf-2'],
+      ['another worktree', launcher('tab-1:leaf-2', at(10), null, { worktreePath: `${LOGIN}-other` }), null]
+    ]
+    for (const [label, record, tile] of cases) {
+      const result = board({ worktrees, taktProjects: [pipeline], launchers: { records: [record], now: NOW } })
+      assert.deepEqual(runNames(tileFor(result.tiles, 'tab-1:leaf-2')?.row), tile ? ['20260115-login-fix'] : [], label)
+      assert.deepEqual(runNames(bandRow(result, LOGIN)?.row), tile ? [] : ['20260115-login-fix'], label)
+    }
+  })
+
+  test('the record of a pipeline worktree does not take a run of the project tasks.yaml', () => {
+    const pipeline: TaktProject = {
+      projectPath: LOGIN, tasks: [task('20260115-login-fix', 'running', { worktreePath: LOGIN })], pipeline: { checkoutPath: PROJECT }
+    }
+    const result = board({
+      worktrees: [...base().worktrees, gitTree(LOGIN)], taktProjects: [project(task('ols-g001-e1', 'running')), pipeline],
+      launchers: { records: [launcher('tab-1:leaf-2', at(10), null, { worktreePath: LOGIN })], now: NOW }
+    })
+    assert.deepEqual(runNames(tileFor(result.tiles, 'tab-1:leaf-2')?.row), ['20260115-login-fix'])
+    assert.deepEqual(runNames(bandRow(result, PROJECT)?.row), ['ols-g001-e1'])
+  })
+
   test('a run whose caller is not on the board goes back to the project row', () => {
     const result = board({
       ...base(), taktProjects: [project(task('ols-g001-e1', 'running'))],

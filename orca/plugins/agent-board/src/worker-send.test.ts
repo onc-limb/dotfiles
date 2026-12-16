@@ -66,6 +66,7 @@ function setup(options: {
   terminal?: (params: { terminalId: string; text: string; enter?: boolean }) => unknown
   ledgers?: () => TaskLedger[]
   launchers?: TaktLauncher[]
+  pipeline?: boolean
 } = {}) {
   const calls: Calls = { chat: [], tell: [], read: [], transcript: [], screens: [], keys: [], steps: [], terminal: [], trees: 0, takt: 0 }
   const host = mockHost({
@@ -83,8 +84,11 @@ function setup(options: {
       return options.listWorktrees?.() ?? [worktree(options.agents?.() ?? [CHAT_AGENT, TERMINAL_AGENT])]
     },
     listSessions, listWorkspaces,
+    readPipelineRuns: async (path: string) => options.pipeline && path === MAIN
+      ? { ...project('running', true), pipeline: { checkoutPath: null } } : null,
     readTaktProject: async (path: string) => {
       calls.takt += 1
+      if (options.pipeline) return null
       return path === MAIN ? project(options.taktKind?.() ?? 'running', options.taktClone?.() ?? true) : null
     },
     listGoals: async () => [],
@@ -402,6 +406,16 @@ test('TAKT: a running task without a clone on the fresh read fails without calli
     const result = await worker.request(SEND, { target: TAKT, text: 'hello', mode: 'queue' })
     assert.equal(result.status, 'failed')
     assert.match(result.message, /ワークツリークローンがありません/)
+    assert.deepEqual(context.calls.tell, [])
+  })
+})
+
+test('TAKT: a takt-wt pipeline run is not sent to, since it is in no tasks.yaml that takt-mcp reads', async () => {
+  const context = setup({ pipeline: true })
+  await withWorker(context, async (worker) => {
+    const result = await worker.request(SEND, { target: TAKT, text: 'hello', mode: 'queue' }) as { status: string; message: string }
+    assert.equal(result.status, 'failed')
+    assert.match(result.message, /takt-wt/)
     assert.deepEqual(context.calls.tell, [])
   })
 })

@@ -40,7 +40,7 @@ function mountBoard(host: ReturnType<typeof mockHost>, overrides: Partial<Parame
     default: createActivate({
       home: () => HOME, now: () => NOW, sourceTimeoutMs: SOURCE_TIMEOUT, githubTimeoutMs: SOURCE_TIMEOUT,
       listWorktrees: async () => [], listSessions, listWorkspaces,
-      readTaktProject: async () => null, listGoals: async () => [],
+      readTaktProject: async () => null, readPipelineRuns: async () => null, listGoals: async () => [],
       readGitHubRepository: async () => null, readGitStatus: async () => ({ dirty: false, unpushed: 0 }),
       listPullRequests: async () => [], listLedgers: async () => [], listLaunchers: async () => [],
       readLastSnapshot: async () => null, writeLastSnapshot: async () => {},

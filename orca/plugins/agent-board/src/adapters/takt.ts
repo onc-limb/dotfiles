@@ -1,5 +1,5 @@
 import { open } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import type { Step, StepLogEntry, TaktProject, TaktTask } from '../protocol'
 import { buildRunProgress, countInterventions, parseStepLogLine } from '../model'
 import {
@@ -161,6 +161,63 @@ export async function readTaktProject(
       return { ...task, instructions: countInterventions(null) }
     }))
   }
+}
+
+// How many of a worktree's pipeline runs are read, newest first.
+export const PIPELINE_RUNS = 5
+const TASK_DIRECTORY = /^Implement using only the files in `([^`\r\n]+)`/
+
+/** The branch a worktree has checked out and the main checkout it belongs to, from its .git file
+ * (gitdir: <main>/.git/worktrees/<name>) and that folder's HEAD. */
+async function worktreeGit(worktreePath: string) {
+  const link = /^gitdir: (.+)$/m.exec(await readOptional(join(worktreePath, '.git')) ?? '')?.[1].trim()
+  if (!link) return { branch: null, checkoutPath: null }
+  const gitDirectory = isAbsolute(link) ? link : resolve(worktreePath, link)
+  const head = await readOptional(join(gitDirectory, 'HEAD'))
+  const branch = /^ref: refs\/heads\/(.+)$/m.exec(head ?? '')?.[1].trim() ?? null
+  const worktrees = dirname(gitDirectory)
+  const checkoutPath = basename(worktrees) === 'worktrees' && basename(dirname(worktrees)) === '.git'
+    ? dirname(dirname(worktrees)) : null
+  return { branch, checkoutPath }
+}
+
+/** The runs takt-wt started in a linked worktree with `takt --pipeline`: they are in no tasks.yaml, so they are read
+ * from the worktree's .takt/runs (the newest PIPELINE_RUNS). null when the worktree has no such runs, or has a
+ * tasks.yaml (readTaktProject reads it then). */
+export async function readPipelineRuns(worktreePath: string, now: number): Promise<TaktProject | null> {
+  const directory = join(worktreePath, '.takt')
+  const runs = join(directory, 'runs')
+  for (const path of [directory, runs]) {
+    if ((await lstatOptional(path))?.isSymbolicLink()) throw new UnsafeTaktPathError(path)
+  }
+  if ((await statOptional(join(directory, 'tasks.yaml')))?.isFile()) return null
+  const slugs = (await readDirectory(runs)).filter((entry) => entry.isDirectory()).map(({ name }) => name).sort().reverse()
+  const tasks: TaktTask[] = []
+  let git: Awaited<ReturnType<typeof worktreeGit>> | undefined
+  for (const slug of slugs) {
+    if (tasks.length === PIPELINE_RUNS) break
+    const runPath = join(runs, slug)
+    const text = await readOptional(join(runPath, 'meta.json'))
+    if (text === null) continue
+    let meta: Record<string, unknown>
+    let progress: ReturnType<typeof parseRunMeta>
+    try {
+      meta = record(parseJson(text, 'TAKT run metadata'))
+      progress = parseRunMeta(meta, now)
+    } catch {
+      // A run TAKT is still writing, or one this reader does not know: the others still show.
+      continue
+    }
+    git ??= await worktreeGit(worktreePath)
+    const taskDirectory = TASK_DIRECTORY.exec(typeof meta.task === 'string' ? meta.task : '')?.[1]
+    tasks.push({
+      name: taskDirectory ? basename(taskDirectory) : slug, kind: typeof meta.status === 'string' ? meta.status : 'unknown',
+      branch: git.branch, worktreePath, prUrl: null, startedAt: timestamp(meta.startTime), completedAt: timestamp(meta.endTime),
+      runSlug: slug, runPath, progress,
+      instructions: countInterventions(await readOptional(join(runPath, 'interventions.jsonl')))
+    })
+  }
+  return tasks.length ? { projectPath: worktreePath, tasks, pipeline: { checkoutPath: git?.checkoutPath ?? null } } : null
 }
 
 export async function readStepLog(runPath: string): Promise<StepLogEntry[]> {
