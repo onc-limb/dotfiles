@@ -1,6 +1,6 @@
 // Tile DOM building with a stand-in document: text from agents and TAKT goes in as text, never HTML.
 import { assert, test } from 'orca/testing'
-import { SHOWN_STEPS, chatBlocks, progressSummary, renderDialog, renderConversation, renderHistory, renderStepLog, selectedTargetLabel, shortTitle, targetLabels, thinkingLabel, tileName, toolSummary } from './tile-view.js'
+import { SHOWN_STEPS, chatBlocks, newestMessageKey, progressSummary, renderDialog, renderConversation, renderHistory, renderStepLog, selectedTargetLabel, shortTitle, targetLabels, thinkingLabel, tileName, toolSummary } from './tile-view.js'
 import { sendAddress, targetKey, type Target } from './tiles.js'
 import { renderMarkdown } from './markdown.js'
 
@@ -297,4 +297,16 @@ test('shows a dialog with a button per choice, 次へ for a multi-select, and ha
   assert.ok(busyButtons.every((button) => (button as unknown as { disabled?: boolean }).disabled), 'no second answer while one is sent')
   assert.ok(!busyButtons.some(({ textContent }) => textContent === '次へ →'))
   assert.ok(busy.textContent.includes('許可の確認') && busy.textContent.includes('npm test') && busy.textContent.includes('送っています…'))
+})
+
+test('a new message, new words or a new tool give a new newest-message key; a tool result does not', () => {
+  const user = { role: 'user' as const, text: 'テストを直して' }
+  const working = { role: 'assistant' as const, text: '', tools: ['Bash'], steps: [{ name: 'Bash', detail: 'npm test', result: null }] }
+  const base = newestMessageKey([user, working])
+  assert.equal(newestMessageKey([]), null)
+  assert.notEqual(newestMessageKey([user]), base)
+  assert.equal(newestMessageKey([user, { ...working, steps: [{ name: 'Bash', detail: 'npm test', result: '2 failed', done: true }] }]), base)
+  assert.notEqual(newestMessageKey([user, { ...working, text: '直します' }]), base)
+  assert.notEqual(newestMessageKey([user, { ...working, tools: ['Bash', 'Edit'], steps: [...working.steps, { name: 'Edit', detail: 'a.ts', result: null }] }]), base)
+  assert.notEqual(newestMessageKey([user, working, { role: 'user', text: 'PR にして' }]), base)
 })
