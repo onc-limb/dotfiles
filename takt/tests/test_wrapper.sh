@@ -287,7 +287,7 @@ names = sorted(os.listdir(directory))
 if len(names) != 1 or names[0].startswith(".") or not names[0].endswith(".json"):
     sys.exit(f"want one visible .json file, got {names}")
 record = json.load(open(os.path.join(directory, names[0]), encoding="utf-8"))
-keys = {"paneKey", "terminalHandle", "projectPath", "pid", "startedAt", "endedAt"}
+keys = {"paneKey", "terminalHandle", "projectPath", "worktreePath", "pid", "startedAt", "endedAt"}
 if set(record) != keys:
     sys.exit(f"keys {sorted(record)}")
 def utc(value):
@@ -295,7 +295,8 @@ def utc(value):
     if moment.utcoffset() != timedelta(0):
         raise ValueError(f"not UTC: {value}")
     return moment
-want = {"paneKey": pane, "terminalHandle": None if handle == "null" else handle, "projectPath": project}
+want = {"paneKey": pane, "terminalHandle": None if handle == "null" else handle, "projectPath": project,
+        "worktreePath": os.environ.get("WANT_WORKTREE") or project}
 for key, value in want.items():
     if record[key] != value:
         sys.exit(f"{key}: {record[key]!r} != {value!r}")
@@ -316,7 +317,7 @@ PY
 expect_record() {
   local want_code="${7:-0}" got pid
   pid="$(sed -n 's/^PPID=//p' <<< "$out" | head -n 1)"
-  got="$(check_record "$2" "$3" "$4" "$5" "$pid" "$6" 2>&1)" || true
+  got="$(WANT_WORKTREE="${want_worktree:-}" check_record "$2" "$3" "$4" "$5" "$pid" "$6" 2>&1)" || true
   if [[ $code -eq $want_code && "$got" == ok ]]; then ok; else ng "$1 (exit $code, want $want_code): $got" "$out"; fi
 }
 expect_no_record() { # NAME DIR
@@ -381,7 +382,9 @@ git -C "$launch_project" -c user.email=t@example.invalid -c user.name=t commit -
 git -C "$launch_project" worktree add -q "$HOME/elsewhere/launch-wt" -b login-fix
 rm -rf "$launchers"
 run "$HOME/elsewhere/launch-wt" ORCA_AGENT_PANE="$pane" AGENT_BOARD_TAKT_LAUNCHER_DIR="$launchers" -- run
-expect_record "launcher: projectPath is the main checkout" "$launchers" "$pane" null "$launch_project" ended
+want_worktree="$HOME/elsewhere/launch-wt"
+expect_record "launcher: projectPath is the main checkout, worktreePath where takt runs" "$launchers" "$pane" null "$launch_project" ended
+want_worktree=""
 
 # A directory that cannot be written: takt still starts, with its exit status.
 printf 'not a directory\n' > "$tmp/blocked"
