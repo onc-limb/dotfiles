@@ -164,7 +164,6 @@ push していないコミットが無い、動いているエージェントが
 | ols | ゴールのタイトル・状態・実行ごとの判定 | `~/.ol-soldiers/goals/` の `goal.json`、`state.json`、`executions/<eid>/evaluation/evaluation.json` |
 | GitHub | PR の状態・CI・レビュー | Git の `origin` から GitHub リポジトリを判定し、リポジトリごとに `gh pr list` を 2 回呼ぶ: open の PR を CI の結果付きで、全部の状態を CI の結果無しで（どちらも 200 件まで。CI の結果付きで全部を取ると、PR の多いリポジトリで時間切れになる） |
 | ワークツリーの汚れ | 未コミット・未 push | `git status --porcelain=v2 --branch` を 1 回。upstream が無いブランチの未 push は不明として扱う |
-| 利用制限 | 5 時間・週 | `~/.local/state/agents/quota-claude-<profile>.json` のうち更新が最も新しいファイル |
 
 更新の仕方:
 
@@ -234,7 +233,7 @@ push していないコミットが無い、動いているエージェントが
 orca/plugins/agent-board/
 ├─ orca-plugin.json        execution: trusted-worker、custom editor `.agentboard`、権限 workspace:read / history:read / agent:read / settings:own
 ├─ src/worker.ts           スナップショットの取得、会話と歩みの取得、送り先の再確認と送信
-├─ src/adapters/           orca / host / takt / mcp / ols / github / git / quota
+├─ src/adapters/           orca / host / takt / mcp / ols / github / git
 ├─ src/model.ts            タスクのモデルと状態の決め方（純粋な関数。テストを書く）
 ├─ src/protocol.ts         画面と裏のコードの取り決め
 ├─ src/tiles.js            タイルと送り先の選定
@@ -290,7 +289,7 @@ orca/plugins/agent-board/
 - 一覧・詳細の実装では `agora-development-core` の本筋を 5 ステップに固定した。ほかのワークフローではステップの初出順を使う。`plan-revise` と `plan-review-2` はワークフローの定義に従い、常に `plan-review` に付ける。`replan` は記録上で直前の本筋に付ける。記録は初出順なので、実際の遷移元と異なる場合がある。再投入で先行する本筋の記録がないときは、詳細に `replan` を表示し、一覧の現在位置と進捗バーの「いま」は省く。子ワークフローの記録は、そのワークフローが最初に現れた本筋に付ける。定義から本筋と入れ子の親子関係を取得する方法は未決定。
 - `takt list` の JSON から `runSlug` が取れないため、TAKT の命名規則に従ってタスク名・内容から候補を作る。開始時刻のあるタスクはその秒以降の候補を古い順に、開始時刻のないタスクは名前の新しい順に調べる。`meta.json` の `task` がタスクの内容または元のタスクディレクトリ名と一致した最初の候補から、進捗と指示件数を取得する。内容が完全に同じタスクの区別は未決定
 - 差分の転送は未実装。画面はスナップショット全体を受け取り、一覧と詳細を更新する
-- Codex の利用制限の取得と表示は今後の検討事項
+- 利用制限は表示も取得もしない（2026-12-16 に、画面から外した表示に合わせて取得もやめた）
 - TAKT の `exceeded` と `pr_failed` は、一覧の「要対応」に含める
 - 休止中の会話には最後の発言が含まれないため、履歴のタイトルを表示する
 - ルートの設定は Orca が扱える複数行の文字列にした。会話履歴は、Orca の API が 1 回あたり 500 件を受け付けないため、ワークスペースごとに取得する
