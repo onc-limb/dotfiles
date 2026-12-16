@@ -2,7 +2,7 @@ import { setImmediate } from 'node:timers/promises'
 import { assert, test } from 'orca/testing'
 import {
   canOpenTaskDetail, connectBoard, drawerOpenAfter, drawerRows, drawerShown, escapeTarget, focusTarget, moveSelection,
-  rememberTileHeadingScroll, restoreTileHeadingScroll, visibleRows, visibleTiles
+  rememberTileHeadingScroll, restoreTileHeadingScroll, syncChildren, visibleRows, visibleTiles
 } from './board-view.js'
 import { parseBoardScope } from './board-scope.js'
 import { buildTasks, groupAndSort } from './model'
@@ -264,6 +264,88 @@ test('one connected editor consumes replacement snapshots from three notificatio
   }
   assert.deepEqual([...intervals], [])
   assert.deepEqual([...listeners], [])
+})
+
+test('timed snapshots wait while the board is out of sight, and only a full refresh reads the conversations again', async () => {
+  const intervals = new Map<number, () => void>()
+  const requests: unknown[] = []
+  const reloads: boolean[] = []
+  let hidden = false
+  let shown = () => {}
+  const fakeFrame = {
+    on: () => ({ dispose() {} }),
+    plugin: {
+      async request(name: string, input: unknown) {
+        if (name === LAST_SNAPSHOT) return null
+        requests.push(input)
+        return snapshot(false)
+      }
+    }
+  }
+  const connection = connectBoard(fakeFrame as unknown as OrcaFrameApi, (_value, reload) => reloads.push(reload), () => {}, {
+    setInterval(callback, delay) {
+      intervals.set(Number(delay), callback)
+      return Number(delay)
+    },
+    clearInterval(delay) { intervals.delete(Number(delay)) }
+  }, undefined, undefined, { isHidden: () => hidden, onShown: (callback) => { shown = callback } })
+  try {
+    await setImmediate()
+    intervals.get(15_000)?.()
+    await setImmediate()
+    assert.deepEqual(requests, [{ scope: 'all' }, { scope: 'fast' }])
+    assert.deepEqual(reloads, [true, false])
+    hidden = true
+    intervals.get(15_000)?.()
+    intervals.get(60_000)?.()
+    intervals.get(15_000)?.()
+    await setImmediate()
+    assert.equal(requests.length, 2, 'nothing is read while the board is hidden')
+    hidden = false
+    shown()
+    await setImmediate()
+    await setImmediate()
+    assert.deepEqual(requests.slice(2), [{ scope: 'slow' }, { scope: 'fast' }], 'each missed scope is read once')
+    await connection.refresh()
+    assert.equal(reloads.at(-1), true)
+  } finally {
+    connection.dispose()
+  }
+})
+
+test('syncChildren moves only the children out of place and removes the rest', () => {
+  class Node {
+    children: Node[] = []
+    parent: Node | null = null
+    moves = 0
+    insertBefore(node: Node, before: Node | null) {
+      node.remove()
+      node.moves += 1
+      const index = before ? this.children.indexOf(before) : -1
+      node.parent = this
+      this.children.splice(index < 0 ? this.children.length : index, 0, node)
+      return node
+    }
+    remove() {
+      if (!this.parent) return
+      this.parent.children = this.parent.children.filter((child) => child !== this)
+      this.parent = null
+    }
+  }
+  const parent = new Node()
+  const [a, b, c, d] = [new Node(), new Node(), new Node(), new Node()]
+  const sync = (nodes: Node[]) => syncChildren(parent as unknown as Element, nodes as unknown as Element[])
+  sync([a, b, c])
+  assert.deepEqual(parent.children, [a, b, c])
+  for (const node of [a, b, c]) node.moves = 0
+  sync([a, b, c])
+  assert.deepEqual([a, b, c].map(({ moves }) => moves), [0, 0, 0], 'children in place stay in the page')
+  sync([a, d, c])
+  assert.deepEqual(parent.children, [a, d, c])
+  assert.deepEqual([a.moves, c.moves, d.moves], [0, 0, 1])
+  assert.equal(b.parent, null)
+  sync([a])
+  assert.deepEqual(parent.children, [a])
 })
 
 test('restores the focused row independently of selection and moves from the focused row', () => {

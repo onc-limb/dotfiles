@@ -117,8 +117,10 @@ export function restoreTileHeadingScroll(tiles, positions) {
  * @param {{setInterval(callback: () => void, delay: number): number, clearInterval(id: number): void}} clock
  * @param {(payload: import('orca/frame').FrameEvents['agent.status.changed']) => void} [onAgentStatus]
  * @param {(text: string) => void} [onDocument]
+ * @param {{isHidden(): boolean, onShown(callback: () => void): void}} [page] While the board is out of sight the timed
+ *   snapshots wait; the board reads each one it missed once when it is shown again.
  */
-export function connectBoard(orca, render, reportError, clock, onAgentStatus, onDocument) {
+export function connectBoard(orca, render, reportError, clock, onAgentStatus, onDocument, page) {
   let closed = false
   let draining = false
   // Set once a fresh snapshot is drawn, so a late last snapshot never replaces it.
@@ -155,7 +157,9 @@ export function connectBoard(orca, render, reportError, clock, onAgentStatus, on
           }
           if (!closed) {
             requestError = undefined
-            const reload = (scope === 'all' || scope === 'fast') && !(feedsStarted && !fresh)
+            // Conversations follow Orca's reports of the agents (feeds.sync, refreshAgent, refreshLive); only a refresh
+            // the person asks for, or the first fresh snapshot, reads them all again.
+            const reload = scope === 'all' && !(feedsStarted && !fresh)
             fresh = true
             render(snapshot, reload)
           }
@@ -199,8 +203,21 @@ export function connectBoard(orca, render, reportError, clock, onAgentStatus, on
       targets.set(key, target)
       return drain()
     }))
-  const fast = clock.setInterval(() => void refresh('fast'), FAST_MS)
-  const slow = clock.setInterval(() => void refresh('slow'), SLOW_MS)
+  /** @type {Set<'fast' | 'slow'>} */
+  const missed = new Set()
+  /** @param {'fast' | 'slow'} scope */
+  function timed(scope) {
+    if (page?.isHidden()) missed.add(scope)
+    else void refresh(scope)
+  }
+  page?.onShown(() => {
+    if (closed) return
+    for (const scope of missed) scopes.add(scope)
+    missed.clear()
+    void drain()
+  })
+  const fast = clock.setInterval(() => timed('fast'), FAST_MS)
+  const slow = clock.setInterval(() => timed('slow'), SLOW_MS)
   // Draw what the worker last saw at once; the fresh snapshot follows and replaces it.
   void Promise.resolve(orca.plugin.request(LAST_SNAPSHOT, {}, REQUEST_OPTIONS)).then((snapshot) => {
     if (closed || fresh || !snapshot) return
@@ -224,4 +241,16 @@ export function connectBoard(orca, render, reportError, clock, onAgentStatus, on
       documentSubscription?.dispose()
     }
   }
+}
+
+/** Makes `nodes` the children of `parent`, in order, moving only what is out of place: a child that stays where it is
+ * is not taken out of the page, so it keeps its scroll position and the focus.
+ * @param {Element} parent @param {readonly Element[]} nodes */
+export function syncChildren(parent, nodes) {
+  const wanted = new Set(nodes)
+  for (const child of [...parent.children]) if (!wanted.has(child)) child.remove()
+  nodes.forEach((node, index) => {
+    const current = parent.children[index]
+    if (current !== node) parent.insertBefore(node, current ?? null)
+  })
 }

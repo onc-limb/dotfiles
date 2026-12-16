@@ -148,6 +148,7 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
     let storedSnapshot: Promise<BoardSnapshot | null> | undefined
     let writing = false
     let unwritten: BoardSnapshot | null = null
+    let keptSignature: string | undefined
     let goals: Awaited<ReturnType<Dependencies['listGoals']>> = []
     let ledgers: TaskLedger[] = []
     let launchers: TaktLauncher[] = []
@@ -373,8 +374,12 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
       return lastSnapshot
     }
 
-    // One write at a time; snapshots that arrive meanwhile collapse into the newest.
+    // One write at a time; snapshots that arrive meanwhile collapse into the newest. A snapshot that differs from the
+    // last one kept only in its time is not written again.
     function keepSnapshot(snapshot: BoardSnapshot) {
+      const signature = JSON.stringify({ ...snapshot, updatedAt: 0 })
+      if (signature === keptSignature) return
+      keptSignature = signature
       unwritten = snapshot
       if (writing) return
       writing = true
@@ -387,6 +392,7 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
               await deps.writeLastSnapshot(snapshotPath, next)
               recordError('last snapshot', undefined)
             } catch (error) {
+              keptSignature = undefined
               recordError('last snapshot', `前回の値をファイルに残せませんでした: ${errorMessage(error)}`)
             }
           }

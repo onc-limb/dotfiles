@@ -122,6 +122,20 @@ class FrameElement extends EventTarget {
     this.append(...nodes)
   }
 
+  insertBefore(node: FrameElement, before: FrameElement | null) {
+    node.remove()
+    const index = before ? this.children.indexOf(before) : -1
+    node.parentElement = this
+    this.children.splice(index < 0 ? this.children.length : index, 0, node)
+    return node
+  }
+
+  remove() {
+    if (!this.parentElement) return
+    this.parentElement.children = this.parentElement.children.filter((child) => child !== this)
+    this.parentElement = null
+  }
+
   setAttribute(name: string, value: string) { this.attributes.set(name, value) }
   getAttribute(name: string) { return this.attributes.get(name) ?? null }
   contains(node: FrameElement | null): boolean {
@@ -246,6 +260,14 @@ test('the same frame keeps the drawer open across refreshes, updates its badge, 
     assert.equal(badge.textContent, '1', 'a waiting tile must not add to the drawer count')
     assert.equal(badge.hidden, false)
     assert.equal(drawer.hidden, true)
+
+    // A refresh that brings nothing new keeps the tile and its heading in the page, so nothing in them moves.
+    const drawnTile = tiles.children[0]
+    const drawnHeading = drawnTile.children[0]
+    node('refresh').dispatchEvent(new Event('click'))
+    await setImmediate()
+    assert.equal(tiles.children[0], drawnTile)
+    assert.equal(drawnTile.children[0], drawnHeading)
 
     field.focus()
     const shortcut = keydown(field, drawerKey)
