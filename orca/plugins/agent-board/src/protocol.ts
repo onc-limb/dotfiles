@@ -154,7 +154,8 @@ export type BoardSnapshot = {
 }
 export type SnapshotScope = 'fast' | 'slow' | 'all'
 export type WorkspaceRefresh = { workspaceId?: string; workspaceListId?: string; path?: string; removed?: true }
-export type ConversationMessage = { role: 'user' | 'assistant'; text: string }
+// tools: the names of the tools an assistant message used, when it used any (a step of work rather than an answer).
+export type ConversationMessage = { role: 'user' | 'assistant'; text: string; tools?: string[] }
 export type ConversationItem = ConversationMessage | { kind: string; name: string | null }
 export type Conversation = {
   entries: ConversationMessage[]

@@ -59,7 +59,8 @@ function createFeed(load, changed) {
 
 /** @param {Conversation['items'][number]} previous @param {Conversation['items'][number]} current */
 function sameConversationItem(previous, current) {
-  if ('role' in previous) return 'role' in current && previous.role === current.role && previous.text === current.text
+  if ('role' in previous) return 'role' in current && previous.role === current.role && previous.text === current.text &&
+    String(previous.tools ?? '') === String(current.tools ?? '')
   return 'kind' in current && previous.kind === current.kind && previous.name === current.name
 }
 

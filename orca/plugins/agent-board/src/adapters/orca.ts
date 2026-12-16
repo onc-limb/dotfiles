@@ -39,8 +39,14 @@ export async function readConversation(id: string, limit: number, run: Exec = ex
     { timeoutMs: COMMAND_TIMEOUT }), 'orca agent read'))
   const result = record(json.result)
   const items = array(result.entries).map((value): ConversationItem => {
-    const { kind, role, text, name } = record(value)
-    if (kind === 'message' && (role === 'user' || role === 'assistant')) return { role, text: string(text) }
+    const { kind, role, text, name, tools } = record(value)
+    if (kind === 'message' && (role === 'user' || role === 'assistant')) {
+      const names = Array.isArray(tools)
+        ? tools.flatMap((tool) => typeof tool === 'object' && tool !== null && typeof (tool as { name?: unknown }).name === 'string'
+          ? [(tool as { name: string }).name] : [])
+        : []
+      return names.length ? { role, text: string(text), tools: names } : { role, text: string(text) }
+    }
     return { kind: string(kind), name: optionalString(name) }
   })
   return {

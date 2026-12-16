@@ -1,6 +1,6 @@
 // Tile DOM building with a stand-in document: text from agents and TAKT goes in as text, never HTML.
 import { assert, test } from 'orca/testing'
-import { renderConversation, renderHistory, renderStepLog, targetLabels } from './tile-view.js'
+import { chatBlocks, renderConversation, renderHistory, renderStepLog, targetLabels, toolSummary } from './tile-view.js'
 import { sendAddress, targetKey, type Target } from './tiles.js'
 
 class FakeText {
@@ -69,6 +69,48 @@ test('puts each message in as text with who said it, so markup in a message stay
   assert.ok(text.includes(markup), 'the markup is shown character for character')
   assert.ok(text.indexOf('テストを先に直して') < text.indexOf(markup), 'oldest first')
   assert.ok(elements(view).every(({ tagName }) => tagName !== 'IMG' && tagName !== 'B'))
+})
+
+test('splits a conversation into what the user said, the agent\'s answers and its steps of work', () => {
+  const messages = [
+    { role: 'user' as const, text: 'テストを直して' },
+    { role: 'assistant' as const, text: '', tools: ['Read'] },
+    { role: 'assistant' as const, text: 'テストを流します', tools: ['Bash'] },
+    { role: 'assistant' as const, text: '原因を見つけました' },
+    { role: 'assistant' as const, text: '', tools: ['Edit', 'Bash'] },
+    { role: 'assistant' as const, text: '直しました。全件通ります' },
+    { role: 'user' as const, text: 'ありがとう' },
+    { role: 'assistant' as const, text: 'どういたしまして' }
+  ]
+  assert.deepEqual(chatBlocks(messages, 'done'), [
+    { kind: 'user', text: 'テストを直して' },
+    { kind: 'progress', working: false, steps: [
+      { text: '', tools: ['Read'] }, { text: 'テストを流します', tools: ['Bash'] },
+      { text: '原因を見つけました', tools: [] }, { text: '', tools: ['Edit', 'Bash'] }
+    ] },
+    { kind: 'answer', text: '直しました。全件通ります' },
+    { kind: 'user', text: 'ありがとう' },
+    { kind: 'answer', text: 'どういたしまして' }
+  ])
+  // While the agent is working, its latest message is a step, not an answer yet.
+  const working = chatBlocks(messages.slice(0, 4), 'working')
+  assert.deepEqual(working.map(({ kind }) => kind), ['user', 'progress'])
+  assert.equal(working[1].kind === 'progress' && working[1].working, true)
+  // An unknown state treats the last message as finished, as the board did before.
+  assert.deepEqual(chatBlocks(messages.slice(0, 4)).map(({ kind }) => kind), ['user', 'progress', 'answer'])
+  assert.equal(toolSummary(['Bash', 'Read', 'Bash', 'Bash']), 'Bash ×3 · Read')
+})
+
+test('draws the user, the answer and the steps of work as different chat parts', () => {
+  const view = renderConversation(fakeDocument as unknown as Document, [
+    { role: 'user', text: '調べて' },
+    { role: 'assistant', text: '見ています', tools: ['Grep'] },
+    { role: 'assistant', text: '分かりました' }
+  ], 'done') as unknown as FakeElement
+  const classes = elements(view).map(({ className }) => className)
+  assert.ok(classes.includes('chat-user') && classes.includes('chat-answer') && classes.includes('chat-progress'))
+  assert.ok(view.textContent.includes('Grep'))
+  assert.ok(view.textContent.includes('作業の途中'))
 })
 
 test('puts TAKT step names in as text in time order', () => {
