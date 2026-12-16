@@ -310,7 +310,7 @@ test('reads GitHub PR checks and reviews and sorts an open PR ahead of a closed 
       { url: second, headRefName: 'feature/example', state: 'OPEN', isDraft: true }
     ])
   ])
-  const prs = await listPullRequests('example-org/sample-app', exec)
+  const prs = await listPullRequests('example-org/sample-app', undefined, exec)
   assert.equal(calls.length, 2)
   // Only the open PRs carry the slow check rollup; the full list is read without it.
   assert.deepEqual(calls[0].args.slice(0, 6), ['pr', 'list', '--repo', 'github.com/example-org/sample-app', '--state', 'open'])
@@ -321,6 +321,14 @@ test('reads GitHub PR checks and reviews and sorts an open PR ahead of a closed 
   assert.ok(calls[0].options.timeoutMs > 8_000)
   assert.deepEqual(prs.map(({ url, state, checks, changesRequested, draft }) => [url, state, checks, changesRequested, draft]),
     [[second, 'open', 'failure', true, true], [first, 'merged', 'none', false, false]])
+})
+
+test('reads PRs with GH_CONFIG_DIR set to the given gh config folder', async () => {
+  const { exec, calls } = fakeExec(['[]', '[]', '[]', '[]'])
+  await listPullRequests('example-org/sample-app', '/home/example/.config/gh-example', exec)
+  assert.ok(calls.every(({ options }) => options.env?.GH_CONFIG_DIR === '/home/example/.config/gh-example'))
+  await listPullRequests('example-org/sample-app', undefined, exec)
+  assert.ok(calls.slice(2).every(({ options }) => options.env?.GH_CONFIG_DIR === process.env.GH_CONFIG_DIR))
 })
 
 test('reads git changes, unpushed commits and the GitHub repository from origin', async () => {
