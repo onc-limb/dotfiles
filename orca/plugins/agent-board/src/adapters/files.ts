@@ -1,5 +1,5 @@
-import { lstat, readdir, readFile, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 
 async function optional<T>(operation: Promise<T>): Promise<T | null> {
   try {
@@ -14,6 +14,23 @@ export const readOptional = (path: string) => optional(readFile(path, 'utf8'))
 export const statOptional = (path: string) => optional(stat(path))
 export const lstatOptional = (path: string) => optional(lstat(path))
 export const readDirectory = async (path: string) => (await optional(readdir(path, { withFileTypes: true }))) ?? []
+
+let sequence = 0
+
+/** Replaces a file of this machine's own state through a temporary file, so a reader never sees half of it.
+ * The folder and the file are readable by their owner only. */
+export async function replacePrivateFile(path: string, text: string) {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  sequence += 1
+  const temporary = `${path}.${process.pid}.${sequence}.tmp`
+  try {
+    await writeFile(temporary, text, { mode: 0o600 })
+    await rename(temporary, path)
+  } catch (error) {
+    await rm(temporary, { force: true })
+    throw error
+  }
+}
 
 export async function readJsonRecords<T>(
   directory: string, parse: (text: string) => T | null | Promise<T | null>,

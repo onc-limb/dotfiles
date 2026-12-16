@@ -1,7 +1,6 @@
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import type { BoardSnapshot } from '../protocol'
-import { readOptional } from './files'
+import { readOptional, replacePrivateFile } from './files'
 
 // Orca reaps an idle worker, and with it the snapshot kept in memory. The last snapshot is also kept
 // in a file so that a board opened after that draws at once. It holds work data: it stays on this
@@ -36,18 +35,7 @@ export async function readLastSnapshot(path: string): Promise<BoardSnapshot | nu
   return format === SNAPSHOT_FORMAT && isSnapshot(snapshot) ? snapshot : null
 }
 
-let sequence = 0
-
 /** Replaces the file through a temporary file, so a reader never sees half of it. */
 export async function writeLastSnapshot(path: string, snapshot: BoardSnapshot) {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-  sequence += 1
-  const temporary = `${path}.${process.pid}.${sequence}.tmp`
-  try {
-    await writeFile(temporary, JSON.stringify({ format: SNAPSHOT_FORMAT, snapshot }), { mode: 0o600 })
-    await rename(temporary, path)
-  } catch (error) {
-    await rm(temporary, { force: true })
-    throw error
-  }
+  await replacePrivateFile(path, JSON.stringify({ format: SNAPSHOT_FORMAT, snapshot }))
 }
