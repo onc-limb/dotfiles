@@ -340,3 +340,20 @@ summary { cursor: pointer; }
 /* Folded progress lines of a tile: one line, opened and closed with a click. */
 .progress-toggle { display: block; width: 100%; padding: 0.1em 0.3em; border: 0; border-radius: var(--control-radius); background: none; color: var(--text-muted); font: inherit; text-align: start; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .progress-toggle:hover, .progress-toggle:focus-visible { background: var(--mark-bg, rgba(127, 127, 127, 0.14)); color: var(--text); }
+
+/* A Claude Code terminal's permission prompt or question, answered from the tile. */
+.tile:has(> .tile-dialog) { grid-template-rows: fit-content(30%) minmax(0, 1fr) auto; }
+.tile-dialog { max-height: 16em; overflow: auto; margin: 0 0.6em 0.6em; padding: 0.5em 0.6em; border: 1px solid var(--tone-attention); border-radius: var(--control-radius); background: var(--tone-attention-bg); }
+.dialog-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2em 0.5em; }
+.dialog-kind { font-weight: 700; color: var(--tone-attention-text); }
+.dialog-title { font-weight: 600; }
+.dialog-tabs { display: inline-flex; gap: 0.4em; color: var(--text-muted); font-size: 0.92em; }
+.dialog-body { margin: 0.3em 0 0; font-family: ui-monospace, monospace; font-size: 0.92em; color: var(--text-muted); overflow-wrap: anywhere; }
+.dialog-prompt { margin: 0.35em 0 0.25em; font-weight: 600; }
+.dialog-options { display: flex; flex-direction: column; gap: 0.25em; }
+.dialog-option { display: flex; flex-direction: column; align-items: flex-start; gap: 0.05em; width: 100%; padding: 0.3em 0.5em; text-align: start; font: inherit; }
+.dialog-option[data-checked="true"] { border-color: var(--tone-working); }
+.dialog-option-description { color: var(--text-muted); font-size: 0.9em; }
+.dialog-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4em; margin-top: 0.4em; }
+.dialog-controls button { font: inherit; padding: 0.15em 0.6em; }
+.dialog-status { color: var(--text-muted); font-size: 0.92em; }

@@ -3,13 +3,13 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { AdapterTimeoutError } from './adapters/exec'
 import { createActivate } from './worker'
-import { CONVERSATION, SEND, SNAPSHOT, TAKT_STEPS } from './requests.js'
+import { ANSWER_DIALOG, CONVERSATION, READ_DIALOG, SEND, SNAPSHOT, TAKT_STEPS } from './requests.js'
 import { listSessions, listWorkspaces } from './adapters/host'
 import { CommandFailedError, SOURCE_TIMEOUT } from './adapters/exec'
 import { listWorktrees, sendToChat } from './adapters/orca'
 import { TaktMcpError } from './adapters/mcp'
 import type { tellRun } from './adapters/takt'
-import type { Agent, BoardSnapshot, Conversation, SendInput, TaktLauncher, TaktProject, TaskLedger, Worktree } from './protocol'
+import type { Agent, BoardSnapshot, Conversation, DialogAnswerResult, SendInput, TaktLauncher, TaktProject, TaskLedger, TerminalDialog, Worktree } from './protocol'
 import { createSender } from './sender.js'
 import { numberTiles, resolveSelection, sendAddress, targetKey } from './tiles.js'
 import { selectedTargetLabel, targetLabels } from './tile-view.js'
@@ -50,7 +50,7 @@ function project(kind: string, clone: boolean): TaktProject {
   }
 }
 
-type Calls = { chat: unknown[][]; tell: unknown[][]; read: unknown[][]; transcript: unknown[][]; steps: unknown[]; terminal: unknown[]; trees: number; takt: number }
+type Calls = { chat: unknown[][]; tell: unknown[][]; read: unknown[][]; transcript: unknown[][]; screens: string[]; keys: string[][]; steps: unknown[]; terminal: unknown[]; trees: number; takt: number }
 
 function setup(options: {
   agents?: () => Agent[]
@@ -61,12 +61,13 @@ function setup(options: {
   tellRun?: typeof tellRun
   readConversation?: (id: string, limit: number) => Promise<Conversation>
   readPaneTranscript?: (home: string, paneKey: string, limit: number) => Promise<Conversation | null>
+  screens?: string[][]
   listWorktreesFails?: () => boolean
   terminal?: (params: { terminalId: string; text: string; enter?: boolean }) => unknown
   ledgers?: () => TaskLedger[]
   launchers?: TaktLauncher[]
 } = {}) {
-  const calls: Calls = { chat: [], tell: [], read: [], transcript: [], steps: [], terminal: [], trees: 0, takt: 0 }
+  const calls: Calls = { chat: [], tell: [], read: [], transcript: [], screens: [], keys: [], steps: [], terminal: [], trees: 0, takt: 0 }
   const host = mockHost({
     settings: { roots: rootsSetting },
     capabilities: ['workspace:read', 'history:read', 'agent:read', 'settings:own'],
@@ -116,6 +117,13 @@ function setup(options: {
     readPaneTranscript: async (home: string, paneKey: string, limit: number) => {
       calls.transcript.push([paneKey, limit])
       return options.readPaneTranscript ? options.readPaneTranscript(home, paneKey, limit) : null
+    },
+    readTerminalScreen: async (terminalId: string) => {
+      calls.screens.push(terminalId)
+      return options.screens?.shift() ?? []
+    },
+    sendTerminalKeys: async (terminalId: string, keys: string) => {
+      calls.keys.push([terminalId, keys])
     },
     readStepLog: async (runPath: string) => {
       calls.steps.push(runPath)
@@ -450,6 +458,29 @@ test('reads a Claude Code tile from its transcript and any other agent, or a til
     const conversation = await worker.request(CONVERSATION, { orcaSessionId: 'sess-1', limit: 20 }) as Conversation
     assert.equal(conversation.source, 'orca')
     assert.deepEqual(missing.calls.read, [['sess-1', 20]])
+  })
+})
+
+const CLAUDE_TERMINAL = { ...TERMINAL_AGENT, agent: 'claude', state: 'permission', orcaSessionId: 'sess-3', paneKey: 'tab-1:pane-3', terminalId: 'terminal-3' } satisfies Agent
+const PROMPT_SCREEN = ['─'.repeat(40), ' Bash command', ' npm test', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', ' esc to cancel']
+
+test('reads a Claude Code terminal\'s dialog and answers it with its key, after checking it is still the same', async () => {
+  const context = setup({ agents: () => [CHAT_AGENT, TERMINAL_AGENT, CLAUDE_TERMINAL], screens: [PROMPT_SCREEN, PROMPT_SCREEN, PROMPT_SCREEN, []] })
+  await withWorker(context, async (worker) => {
+    const dialog = await worker.request(READ_DIALOG, { orcaSessionId: 'sess-3' }) as TerminalDialog
+    assert.equal(dialog.prompt, 'Do you want to proceed?')
+    await assert.rejects(worker.request(ANSWER_DIALOG, { orcaSessionId: 'sess-3', id: dialog.id, answer: 5 }), invalid)
+    const answered = await worker.request(ANSWER_DIALOG, { orcaSessionId: 'sess-3', id: dialog.id, answer: 1 }) as DialogAnswerResult
+    assert.deepEqual(answered, { status: 'sent', dialog: null })
+    assert.deepEqual(context.calls.keys, [['terminal-3', '1']])
+    // Answered in the terminal meanwhile: the screen shows no dialog, so no key goes in.
+    const late = await worker.request(ANSWER_DIALOG, { orcaSessionId: 'sess-3', id: dialog.id, answer: 1 }) as DialogAnswerResult
+    assert.equal(late.status, 'changed')
+    assert.deepEqual(context.calls.keys, [['terminal-3', '1']])
+    for (const orcaSessionId of ['sess-1', 'sess-2', 'sess-unknown']) {
+      await assert.rejects(worker.request(READ_DIALOG, { orcaSessionId }), invalid)
+    }
+    await assert.rejects(worker.request(ANSWER_DIALOG, { orcaSessionId: 'sess-3', id: dialog.id, answer: 'enter' as unknown as 1 }), invalid)
   })
 })
 

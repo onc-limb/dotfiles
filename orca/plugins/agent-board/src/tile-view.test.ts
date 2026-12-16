@@ -1,6 +1,6 @@
 // Tile DOM building with a stand-in document: text from agents and TAKT goes in as text, never HTML.
 import { assert, test } from 'orca/testing'
-import { SHOWN_STEPS, chatBlocks, progressSummary, renderConversation, renderHistory, renderStepLog, selectedTargetLabel, shortTitle, targetLabels, thinkingLabel, tileName, toolSummary } from './tile-view.js'
+import { SHOWN_STEPS, chatBlocks, progressSummary, renderDialog, renderConversation, renderHistory, renderStepLog, selectedTargetLabel, shortTitle, targetLabels, thinkingLabel, tileName, toolSummary } from './tile-view.js'
 import { sendAddress, targetKey, type Target } from './tiles.js'
 import { renderMarkdown } from './markdown.js'
 
@@ -279,4 +279,22 @@ test('folded progress says how many lines and how many in each state', () => {
   assert.equal(progressSummary([{ state: 'working' }], [{ kind: 'running' }, { kind: 'failed' }, { kind: 'running' }]),
     '進捗 4 件 · 作業中 1 · 実行中 2 · 失敗 1')
   assert.equal(progressSummary([], [{ kind: 'unheard-of' }]), '進捗 1 件 · unheard-of 1')
+})
+
+test('shows a dialog with a button per choice, 次へ for a multi-select, and hands the clicked answer back', () => {
+  const answers: unknown[] = []
+  const dialog = { id: 'd1', kind: 'question' as const, title: null, prompt: '好きな曜日は？', body: [],
+    options: [{ number: 1, label: '土曜', description: '週末の初日', checked: true }, { number: 2, label: '日曜', description: null, checked: false }],
+    multi: true, tabs: [{ label: '曜日', done: false }, { label: 'Submit', done: false }], canMove: true }
+  const view = renderDialog(fakeDocument as unknown as Document, dialog, { busy: false, message: null, onAnswer: (answer) => answers.push(answer) }) as unknown as FakeElement
+  const buttons = elements(view).filter(({ tagName }) => tagName === 'BUTTON')
+  assert.deepEqual(buttons.map(({ textContent }) => textContent), ['1. ☑ 土曜週末の初日', '2. ☐ 日曜', '次へ →', 'キャンセル（esc）'])
+  assert.equal(buttons[0].dataset.checked, 'true')
+  assert.ok(view.textContent.includes('好きな曜日は？'))
+  const busy = renderDialog(fakeDocument as unknown as Document, { ...dialog, multi: false, canMove: false, kind: 'permission', title: 'Bash command',
+    body: ['npm test'] }, { busy: true, message: null, onAnswer: () => {} }) as unknown as FakeElement
+  const busyButtons = elements(busy).filter(({ tagName }) => tagName === 'BUTTON')
+  assert.ok(busyButtons.every((button) => (button as unknown as { disabled?: boolean }).disabled), 'no second answer while one is sent')
+  assert.ok(!busyButtons.some(({ textContent }) => textContent === '次へ →'))
+  assert.ok(busy.textContent.includes('許可の確認') && busy.textContent.includes('npm test') && busy.textContent.includes('送っています…'))
 })
