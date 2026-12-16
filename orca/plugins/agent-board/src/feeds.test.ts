@@ -443,3 +443,51 @@ test('a TAKT-only task reads steps by its run address and a terminal without a s
   await setImmediate()
   assert.deepEqual(addresses.at(-1), { projectPath: '/example/project', runSlug: 'featured-slug' })
 })
+
+test('follows a turn that goes on: a transcript at each tick, Orca at most every 5 s, nothing once it ends', async () => {
+  let state: string = 'working'
+  let source: 'transcript' | 'orca' = 'transcript'
+  let text = 'first'
+  const calls: string[] = []
+  const changed: string[] = []
+  const feeds = createTileFeeds({
+    conversation: async (id) => {
+      calls.push(id)
+      const entries: ConversationMessage[] = [{ role: 'assistant', text }]
+      return { entries, items: entries, state, limited: false, source }
+    },
+    steps: async () => []
+  }, (key) => { changed.push(key) })
+  feeds.sync([historyEntry({ key: 'tile', agents: [chatAgent], taktRuns: [] })], false)
+  await setImmediate()
+  assert.equal(calls.length, 1)
+  assert.equal(changed.length, 1)
+
+  feeds.refreshLive(10_000)
+  await setImmediate()
+  assert.equal(calls.length, 2)
+  assert.equal(changed.length, 1, 'a read that found nothing new draws nothing')
+  text = 'second'
+  feeds.refreshLive(11_500)
+  await setImmediate()
+  assert.equal(changed.length, 2)
+
+  source = 'orca'
+  feeds.refreshLive(13_000)
+  await setImmediate()
+  assert.equal(calls.length, 4, 'the last read was from the transcript')
+  feeds.refreshLive(14_500)
+  await setImmediate()
+  assert.equal(calls.length, 4, 'Orca is read again only after 5 s')
+  feeds.refreshLive(18_000)
+  await setImmediate()
+  assert.equal(calls.length, 5)
+
+  state = 'done'
+  feeds.refreshLive(30_000)
+  await setImmediate()
+  const ended = calls.length
+  feeds.refreshLive(40_000)
+  await setImmediate()
+  assert.equal(calls.length, ended, 'a finished turn waits for Orca to report the agent again')
+})

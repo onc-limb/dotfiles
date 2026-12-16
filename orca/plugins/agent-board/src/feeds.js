@@ -2,6 +2,9 @@ import { preferredTaktTarget, runAddress } from './tiles.js'
 import { MAX_CONVERSATION_MESSAGES } from './requests.js'
 
 const PAGE_SIZE = 20
+// A conversation read through Orca starts a command each time, so an agent at work is read again less often than
+// one with a transcript (a file read in the worker).
+export const ORCA_LIVE_MS = 5_000
 
 /** @template {{entries: unknown[], limited: boolean}} T
  * @param {(previous: T | undefined, older: boolean) => Promise<{data: T, canLoadOlder: boolean}>} load
@@ -18,13 +21,15 @@ function createFeed(load, changed) {
   /** @param {boolean} older */
   function read(older) {
     pending = Promise.resolve().then(async () => {
+      const before = page === undefined ? null : JSON.stringify([page, error])
       try {
         page = await load(page?.data, older)
         error = null
       } catch (reason) {
         error = reason instanceof Error ? reason.message : String(reason)
       }
-      changed(older)
+      // A read that found nothing new draws nothing, so frequent reads keep the tile still.
+      if (older || before !== JSON.stringify([page, error])) changed(older)
     }).finally(() => {
       pending = undefined
       if (refreshQueued) {
@@ -60,7 +65,7 @@ function createFeed(load, changed) {
 /** @param {Conversation['items'][number]} previous @param {Conversation['items'][number]} current */
 function sameConversationItem(previous, current) {
   if ('role' in previous) return 'role' in current && previous.role === current.role && previous.text === current.text &&
-    String(previous.tools ?? '') === String(current.tools ?? '')
+    String(previous.tools ?? '') === String(current.tools ?? '') && previous.at === current.at
   return 'kind' in current && previous.kind === current.kind && previous.name === current.name
 }
 
@@ -131,7 +136,7 @@ function historySource(entry) {
  * steps: (address: TaktRunAddress) => Promise<StepLogEntry[]>}} readers
  * @param {(rowKey: string, older: boolean) => void} changed */
 export function createTileFeeds(readers, changed) {
-  /** @type {Map<string, {identity: string, history: ReturnType<typeof createHistory>}>} */
+  /** @type {Map<string, {identity: string, history: ReturnType<typeof createHistory>, liveAt?: number}>} */
   const histories = new Map()
 
   /** @param {ReturnType<typeof historySource>} source @param {(older: boolean) => void} notify */
@@ -167,6 +172,20 @@ export function createTileFeeds(readers, changed) {
     refreshAgent(paneKey) {
       for (const { history } of histories.values()) {
         if (history.kind === 'conversation' && history.paneKey === paneKey) void history.feed.refresh()
+      }
+    },
+    /** Reads again the conversations whose last turn is still going: one from a transcript at each call, one read
+     * through Orca at most every ORCA_LIVE_MS. A finished turn is read again when Orca reports the agent's state.
+     * @param {number} now */
+    refreshLive(now) {
+      for (const entry of histories.values()) {
+        const { history } = entry
+        if (history.kind !== 'conversation') continue
+        const current = history.feed.current()
+        if (!current.loaded || current.state !== 'working') continue
+        if (current.source !== 'transcript' && now - (entry.liveAt ?? 0) < ORCA_LIVE_MS) continue
+        entry.liveAt = now
+        void history.feed.refresh()
       }
     },
     /** @param {string} rowKey */

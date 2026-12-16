@@ -319,3 +319,20 @@ summary { cursor: pointer; }
 .md th { background: var(--mark-bg, rgba(127, 127, 127, 0.1)); font-weight: 700; }
 .md [data-align="center"] { text-align: center; }
 .md [data-align="end"] { text-align: end; }
+
+/* The steps of work read from a transcript, as Claude Code lists them: ⏺ Tool(what) and ⎿ its result. */
+.chat-steps { list-style: none; margin: 0.15em 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.15em; }
+.chat-steps .chat-note { font-style: italic; }
+.chat-steps-more { color: var(--text-muted); font-size: 0.92em; }
+.chat-step { min-width: 0; }
+.chat-step-call { display: flex; align-items: baseline; gap: 0; min-width: 0; font-family: ui-monospace, monospace; font-size: 0.95em; }
+.chat-step-mark { flex: none; margin-inline-end: 0.4em; font-size: 0.8em; color: var(--tone-done); }
+.chat-step[data-status="failed"] .chat-step-mark { color: var(--tone-attention); }
+.chat-step[data-status="running"] .chat-step-mark { color: var(--tone-working); animation: thinking-fade 1.2s ease-in-out infinite; }
+.chat-step-name { flex: none; font-weight: 600; color: var(--text); }
+.chat-step-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-step-result { margin-inline-start: 1.1em; font-family: ui-monospace, monospace; font-size: 0.92em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-step[data-status="failed"] .chat-step-result { color: var(--tone-attention-text); }
+@media (prefers-reduced-motion: reduce) {
+  .chat-step[data-status="running"] .chat-step-mark { animation: none; }
+}

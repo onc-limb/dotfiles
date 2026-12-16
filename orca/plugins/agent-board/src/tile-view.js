@@ -136,7 +136,9 @@ export function element(doc, tag, text, className) {
 
 export const boardTime = new Intl.DateTimeFormat('ja', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 
-/** @typedef {{kind: 'user' | 'answer', text: string} | {kind: 'progress', steps: {text: string, tools: string[]}[], working: boolean}} ChatBlock */
+/** @typedef {import('./protocol').ToolStep} ToolStep */
+/** @typedef {{kind: 'user' | 'answer', text: string} |
+ * {kind: 'progress', steps: {text: string, tools: string[], actions: ToolStep[]}[], working: boolean}} ChatBlock */
 
 /** Turns the messages into chat blocks. A turn starts at a message of the user. In each turn the last message of the
  * agent is its answer when it has text and used no tool; the agent's other messages (tool use and the notes between)
@@ -160,7 +162,7 @@ export function chatBlocks(messages, state = null) {
       return
     }
     const previous = blocks.at(-1)
-    const step = { text: message.text.trim(), tools: message.tools ?? [] }
+    const step = { text: message.text.trim(), tools: message.tools ?? [], actions: message.steps ?? [] }
     if (previous?.kind === 'progress') previous.steps.push(step)
     else blocks.push({ kind: 'progress', steps: [step], working: false })
   })
@@ -187,10 +189,13 @@ export function renderConversation(doc, messages, state = null, agentWorking = t
       const item = element(doc, 'li', undefined, 'chat-progress')
       const head = element(doc, 'div', undefined, 'chat-progress-head')
       head.append(element(doc, 'span', block.working ? '作業中' : '作業の途中', 'chat-label'))
+      const detailed = block.steps.some(({ actions }) => actions.length)
       const tools = toolSummary(block.steps.flatMap(({ tools }) => tools))
-      if (tools) head.append(element(doc, 'span', tools, 'chat-tools'))
+      // A transcript names each tool with its input and result; Orca names only the tools.
+      if (tools && !detailed) head.append(element(doc, 'span', tools, 'chat-tools'))
       item.append(head)
-      for (const { text } of block.steps) if (text) item.append(element(doc, 'p', text, 'chat-note'))
+      if (detailed) item.append(renderSteps(doc, block.steps, block.working))
+      else for (const { text } of block.steps) if (text) item.append(element(doc, 'p', text, 'chat-note'))
       if (block.working) item.dataset.working = 'true'
       list.append(item)
       continue
@@ -203,18 +208,68 @@ export function renderConversation(doc, messages, state = null, agentWorking = t
     list.append(item)
   }
   // While the agent works on its turn, a moving mark at the end shows that it is not waiting for you.
-  if (state === 'working' && agentWorking) list.append(thinkingMark(doc))
+  if (state === 'working' && agentWorking) {
+    const since = [...messages].reverse().find((message) => message.role === 'user')?.at
+    list.append(thinkingMark(doc, since))
+  }
   return list
 }
 
-/** The mark of an agent at work: a turning star and 考え中…, as Claude Code shows it.
- * @param {Document} doc */
-export function thinkingMark(doc) {
+// A long run of work shows its newest steps; the earlier ones are counted.
+export const SHOWN_STEPS = 12
+
+/** The steps of a run of work, as Claude Code lists them: a mark, the tool and what it worked on, and under it the
+ * result (⎿). The mark is green once the tool finished, red when it failed, and pulses while it runs.
+ * @param {Document} doc @param {{text: string, actions: ToolStep[]}[]} steps @param {boolean} working */
+export function renderSteps(doc, steps, working) {
+  /** @type {({note: string} | {action: ToolStep})[]} */
+  const lines = steps.flatMap(({ text, actions }) => [...(text ? [{ note: text }] : []), ...actions.map((action) => ({ action }))])
+  const list = element(doc, 'ul', undefined, 'chat-steps')
+  const hidden = Math.max(0, lines.length - SHOWN_STEPS)
+  if (hidden) list.append(element(doc, 'li', `ほか ${hidden} 件の作業`, 'chat-steps-more'))
+  for (const line of lines.slice(hidden)) {
+    if ('note' in line) {
+      list.append(element(doc, 'li', line.note, 'chat-note'))
+      continue
+    }
+    const { action } = line
+    const item = element(doc, 'li', undefined, 'chat-step')
+    // A tool without its result yet still runs while the turn goes on (parallel tools can run together).
+    item.dataset.status = action.failed ? 'failed' : action.done || !working ? 'done' : 'running'
+    const call = element(doc, 'div', undefined, 'chat-step-call')
+    const mark = element(doc, 'span', '⏺', 'chat-step-mark')
+    mark.setAttribute('aria-hidden', 'true')
+    call.append(mark, element(doc, 'span', action.name, 'chat-step-name'))
+    if (action.detail) call.append(element(doc, 'span', `(${action.detail})`, 'chat-step-detail'))
+    item.append(call)
+    if (action.result) item.append(element(doc, 'div', `⎿ ${action.result}`, 'chat-step-result'))
+    list.append(item)
+  }
+  return list
+}
+
+/** 考え中… with the time since the turn began, as Claude Code counts it: (12s), (3m 5s), (1h 2m).
+ * @param {number | undefined} since @param {number} now */
+export function thinkingLabel(since, now) {
+  if (since === undefined || !Number.isFinite(since)) return '考え中…'
+  const seconds = Math.max(0, Math.floor((now - since) / 1000))
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const spent = hours ? `${hours}h ${minutes}m` : minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`
+  return `考え中… (${spent})`
+}
+
+/** The mark of an agent at work: a turning star and 考え中…, as Claude Code shows it. With the time the turn began, the
+ * board counts the time up (data-since).
+ * @param {Document} doc @param {number} [since] @param {number} [now] */
+export function thinkingMark(doc, since, now = Date.now()) {
   const item = element(doc, 'li', undefined, 'chat-thinking')
   item.setAttribute('role', 'status')
   const spinner = element(doc, 'span', '✻', 'spinner')
   spinner.setAttribute('aria-hidden', 'true')
-  item.append(spinner, element(doc, 'span', '考え中…', 'chat-thinking-label'))
+  const label = element(doc, 'span', thinkingLabel(since, now), 'chat-thinking-label')
+  if (since !== undefined && Number.isFinite(since)) label.dataset.since = String(since)
+  item.append(spinner, label)
   return item
 }
 

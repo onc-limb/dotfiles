@@ -155,13 +155,18 @@ export type BoardSnapshot = {
 export type SnapshotScope = 'fast' | 'slow' | 'all'
 export type WorkspaceRefresh = { workspaceId?: string; workspaceListId?: string; path?: string; removed?: true }
 // tools: the names of the tools an assistant message used, when it used any (a step of work rather than an answer).
-export type ConversationMessage = { role: 'user' | 'assistant'; text: string; tools?: string[] }
+// One tool the agent used, as Claude Code shows it: Bash(npm test) ⎿ 12 passed. Only a transcript read gives these.
+export type ToolStep = { name: string; detail: string | null; result: string | null; done?: boolean; failed?: boolean }
+// at: when the message was written (ms), from a transcript.
+export type ConversationMessage = { role: 'user' | 'assistant'; text: string; tools?: string[]; steps?: ToolStep[]; at?: number }
 export type ConversationItem = ConversationMessage | { kind: string; name: string | null }
 export type Conversation = {
   entries: ConversationMessage[]
   items: ConversationItem[]
   state: string | null
   limited: boolean
+  // transcript: read from the Claude Code transcript (as it is written); otherwise read through Orca.
+  source?: 'transcript' | 'orca'
 }
 // A tile's number in one view: [row key, number, last time the board showed it].
 export type TileNumberEntry = [string, number, number]
