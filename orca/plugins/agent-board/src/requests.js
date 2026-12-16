@@ -4,4 +4,7 @@ export const REFRESH_WORKSPACE = 'board.refreshWorkspace'
 export const CONVERSATION = 'board.conversation'
 export const TAKT_STEPS = 'board.taktSteps'
 export const SEND = 'board.send'
+export const TILE_MEMORY = 'board.tileMemory'
+export const SAVE_TILE_NUMBERS = 'board.saveTileNumbers'
+export const RENAME_TILE = 'board.renameTile'
 export const MAX_CONVERSATION_MESSAGES = 100

@@ -63,8 +63,8 @@ function boardWithChildren(parentRoot: Root, otherAgents: Agent[] = []): BoardSn
 }
 
 /** The way the board draws: number the tiles, move children, then fill the drawer with what is left. */
-function renderRows(board: BoardSnapshot, root: Root, previous = new Map<string, number>()) {
-  const layout = numberTiles(previous, visibleTiles(board.tiles, root.kind, root))
+function renderRows(board: BoardSnapshot, root: Root, previous: Parameters<typeof numberTiles>[0] = new Map()) {
+  const layout = numberTiles(previous, visibleTiles(board.tiles, root.kind, root), NOW)
   const projected = placeChildren(board, new Set(layout.numbers.keys()))
   const overflowKeys = new Set(layout.overflow.map(({ row }) => row.key))
   const overflow = projected.tiles.filter(({ row }) => overflowKeys.has(row.key))
@@ -88,7 +88,7 @@ test('a root filter restores the child to its band row and showing the parent mo
   assert.equal(hidden.drawer.attention, 1)
   assert.equal(hidden.childRow.cleanupCandidate, false)
 
-  const shown = renderRows(board, otherRoot, hidden.layout.numbers)
+  const shown = renderRows(board, otherRoot, hidden.layout.remembered)
   assert.equal(shown.layout.numbers.get(parent.paneKey!), 1)
   assert.deepEqual(shown.parentTile.row.children, [{ ...child, rowKey: childPath }])
   assert.deepEqual(shown.childRow.row.agents, [])
@@ -113,7 +113,7 @@ test('an overflowing parent loses its child to the drawer until a number becomes
   // The waiting child on its own row; the seven waiting occupants are tiles, not drawer rows.
   assert.equal(overflow.drawer.attention, 1)
 
-  const numbered = renderRows(boardWithChildren(workRoot, otherAgents.slice(1)), workRoot, overflow.layout.numbers)
+  const numbered = renderRows(boardWithChildren(workRoot, otherAgents.slice(1)), workRoot, overflow.layout.remembered)
   assert.equal(numbered.layout.numbers.get(parent.paneKey!), 1)
   assert.deepEqual(numbered.layout.overflow, [])
   assert.deepEqual(numbered.parentTile.row.children.map(({ paneKey }) => paneKey), [child.paneKey])

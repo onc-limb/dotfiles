@@ -35,6 +35,7 @@ test('reads a bounded chat history with the display messages, state and cut-off 
     entries: [
       { kind: 'message', role: 'user', text: 'テストを先に直して' },
       { kind: 'tool', name: 'example-tool' },
+      { kind: 'message', role: 'assistant', text: '', tools: [{ name: 'Bash' }, { name: 'Read' }, { other: 1 }] },
       { kind: 'message', role: 'assistant', text: '<b>直しました</b>' }
     ],
     state: 'working', limited: true
@@ -44,7 +45,8 @@ test('reads a bounded chat history with the display messages, state and cut-off 
   assert.deepEqual(calls[0].args, ['agent', 'read', 'orca_session_id:sess-1', '--limit', '40', '--json'])
   assert.ok(calls[0].options.timeoutMs > 0)
   assert.deepEqual({ entries, state, limited }, {
-    entries: [{ role: 'user', text: 'テストを先に直して' }, { role: 'assistant', text: '<b>直しました</b>' }],
+    entries: [{ role: 'user', text: 'テストを先に直して' }, { role: 'assistant', text: '', tools: ['Bash', 'Read'] },
+      { role: 'assistant', text: '<b>直しました</b>' }],
     state: 'working', limited: true
   })
 
