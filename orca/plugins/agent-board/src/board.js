@@ -104,6 +104,10 @@ let keysByNumber = new Map()
 const noTileNumbers = new Set()
 /** @type {string | undefined} */
 let detailKey
+/** The tile shown alone across the board (Enter on a tile; Esc goes back to the row), or undefined.
+ * @type {string | undefined} */
+let zoomKey
+let focusClaimed = false
 /** @type {string | undefined} */
 let modeTarget
 /** @type {Map<string, string>} */
@@ -533,6 +537,7 @@ function renderSlots() {
   const updatedAt = snapshot?.updatedAt
   const layout = tileSlots(tiled)
   tiles.dataset.main = String(layout.main)
+  tiles.dataset.zoomed = String(zoomKey !== undefined)
   tiles.style.setProperty('--grid-columns', String(Math.max(layout.columns, 1)))
   if (!layout.slots.length || updatedAt === undefined) {
     tiles.replaceChildren(element('p', 'ルートで動いているエージェントはいません', 'empty tiles-empty'))
@@ -544,6 +549,7 @@ function renderSlots() {
     if (area === 'main') caption.append(element('span', 'メイン', 'main-badge'))
     const card = renderTile(tile, updatedAt, caption)
     card.dataset.area = area
+    card.dataset.zoomed = String(tile.row.key === zoomKey)
     if (area === 'grid') {
       card.style.setProperty('--slot-column', String(column + (layout.main ? 1 : 0)))
       card.style.setProperty('--slot-span', String(span))
@@ -629,6 +635,11 @@ function scrollToSelectedTile(key) {
 
 /** @param {string} key */
 function openDetail(key) {
+  // A tile opens alone across the board, laid out as it is in the row; the split detail is for the drawer's rows.
+  if (selectionButtons.has(key)) {
+    setZoom(zoomKey === key ? undefined : key)
+    return
+  }
   if (!canOpenTaskDetail(key, selection.key, selectionButtons.has(key), sender.busy)) return
   if (selectionButtons.has(key)) selectRow(key)
   else {
@@ -639,6 +650,25 @@ function openDetail(key) {
   detailKey = key
   render()
   back.focus()
+}
+
+/** Shows one tile alone across the board, or the row again with undefined. @param {string | undefined} key */
+function setZoom(key) {
+  if (key !== undefined && (sender.busy || !selectionButtons.has(key))) return
+  if (key !== undefined) selectRow(key)
+  zoomKey = key
+  render()
+  const shown = key ?? selection.key
+  if (shown === undefined) return
+  if (document.activeElement !== message) selectionButtons.get(shown)?.focus({ preventScroll: true })
+  scrollToSelectedTile(shown)
+}
+
+/** The tile before or after the one shown alone, in number order. @param {-1 | 1} direction */
+function zoomNeighbor(direction) {
+  const keys = [...tiled].sort((a, b) => a.number - b.number).map(({ row }) => row.key)
+  const key = moveSelection(keys, zoomKey, direction)
+  if (key !== undefined && key !== zoomKey) setZoom(key)
 }
 
 function closeDetail() {
@@ -731,6 +761,8 @@ function render(refreshFeeds = false) {
   numbers = layout.numbers
   tiled = layout.tiles
   keysByNumber = new Map(tiled.map(({ number, row }) => [number, row.key]))
+  if (zoomKey !== undefined && !keysByNumber.size) zoomKey = undefined
+  if (zoomKey !== undefined && ![...keysByNumber.values()].includes(zoomKey)) zoomKey = undefined
   selection = resolveRecipient(selection.key, selection.targetKey, draftTarget())
   const detailEntry = [...tiled, ...overflow, ...drawerEntries].find(({ row }) => row.key === detailKey)
   const row = detailEntry?.row
@@ -802,6 +834,11 @@ function render(refreshFeeds = false) {
       focusTarget([...selectionButtons.keys()], focusedKey, selection.key)
     if (key !== undefined) (drawerFocused ? taskButtons : selectionButtons).get(key)?.focus({ preventScroll: true })
     else if (drawerFocused) drawerClose.focus({ preventScroll: true })
+  }
+  // The first board drawn takes the focus, so keys work at once in a tab just opened.
+  if (!focusClaimed && keysByNumber.size) {
+    focusClaimed = true
+    claimFocus()
   }
 }
 
@@ -985,6 +1022,10 @@ window.addEventListener('keydown', (event) => {
     if (key !== undefined) historyViews.get(key)?.page(shortcut.direction)
   } else if (shortcut.action === 'move') {
     if (detailKey) return
+    if (zoomKey !== undefined) {
+      if (shortcut.direction === 'left' || shortcut.direction === 'right') zoomNeighbor(shortcut.direction === 'left' ? -1 : 1)
+      return
+    }
     const boxes = [...selectionButtons].flatMap(([key, button]) => {
       const card = button.closest('article')
       if (!card) return []
@@ -999,6 +1040,10 @@ window.addEventListener('keydown', (event) => {
   } else if (shortcut.action === 'tile') {
     const key = keysByNumber.get(shortcut.number)
     if (key === undefined) return
+    if (zoomKey !== undefined) {
+      setZoom(key)
+      return
+    }
     selectRow(key)
     if (document.activeElement !== message) selectionButtons.get(key)?.focus({ preventScroll: true })
     scrollToSelectedTile(key)
@@ -1015,11 +1060,16 @@ window.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
     const target = escapeTarget(detailKey !== undefined, drawerOpen)
     if (target === null) {
-      // Esc leaves the message field for the selected tile, where the plain keys work again.
+      // Esc leaves the message field for the selected tile, where the plain keys work again; there, it brings back the
+      // row from a tile shown alone.
       const button = selection.key === undefined ? undefined : selectionButtons.get(selection.key)
-      if (event.target !== message || !button) return
-      event.preventDefault()
-      button.focus({ preventScroll: true })
+      if (event.target === message && button) {
+        event.preventDefault()
+        button.focus({ preventScroll: true })
+      } else if (event.target !== message && zoomKey !== undefined) {
+        event.preventDefault()
+        setZoom(undefined)
+      }
       return
     }
     event.preventDefault()
@@ -1033,6 +1083,10 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault()
     const key = keysByNumber.get(number)
     if (key === undefined) return
+    if (zoomKey !== undefined) {
+      setZoom(key)
+      return
+    }
     selectRow(key)
     selectionButtons.get(key)?.focus({ preventScroll: true })
     scrollToSelectedTile(key)
@@ -1046,6 +1100,28 @@ window.addEventListener('keydown', (event) => {
     openDetail(selection.key)
   }
 })
+// Coming back from another tab leaves nothing focused, and keys reach the board only once it has the focus:
+// give it to the selected tile (or the first one) whenever the board is shown again.
+function claimFocus() {
+  if (document.hidden || !window.innerWidth) return
+  const active = document.activeElement
+  if (active && active !== document.body && active !== document.documentElement) return
+  const key = selection.key ?? [...keysByNumber.entries()].sort(([a], [b]) => a - b)[0]?.[1]
+  const button = key === undefined ? undefined : selectionButtons.get(key)
+  if (!button) return
+  window.focus()
+  button.focus({ preventScroll: true })
+}
+let shownWidth = window.innerWidth
+document.addEventListener('visibilitychange', () => { if (!document.hidden) claimFocus() })
+window.addEventListener('focus', () => claimFocus())
+window.addEventListener('pageshow', () => claimFocus())
+// A tab that is not in front is drawn at no size; growing again means it came back.
+window.addEventListener('resize', () => {
+  if (!shownWidth && window.innerWidth) claimFocus()
+  shownWidth = window.innerWidth
+})
+
 window.addEventListener('pagehide', () => {
   connection.dispose()
   feeds.sync([], false)

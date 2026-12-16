@@ -242,6 +242,8 @@ export function boardShortcut({ key, code, altKey, ctrlKey, metaKey, shiftKey, i
   if (ctrlKey && shiftKey && !altKey && !metaKey) {
     if (code === 'KeyB') return { action: 'drawer' }
     if (code === 'KeyM') return { action: 'message' }
+    if (code === 'KeyH') return { action: 'move', direction: 'left' }
+    if (code === 'KeyL') return { action: 'move', direction: 'right' }
     if (code === 'KeyJ') return { action: 'scroll', direction: 1 }
     if (code === 'KeyK') return { action: 'scroll', direction: -1 }
     const direction = ARROW_DIRECTIONS.get(code)

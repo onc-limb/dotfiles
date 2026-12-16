@@ -109,6 +109,10 @@ main { position: relative; flex: 1; min-height: 0; overflow: auto; }
   grid-template-columns: minmax(calc(var(--tile-min) * 1.25), 1.25fr) repeat(var(--grid-columns, 1), minmax(var(--tile-min), 1fr));
 }
 #tiles[data-main="true"]:has(> .tile:only-child) { grid-template-columns: minmax(0, 1fr); }
+/* One tile shown alone (Enter on a tile, Esc back): the same tile, status on top and conversation below, over the whole board. */
+#tiles[data-zoomed="true"] { grid-template-columns: minmax(0, 1fr); overflow: hidden; }
+#tiles[data-zoomed="true"] > .tile:not([data-zoomed="true"]) { display: none; }
+#tiles[data-zoomed="true"] > .tile[data-zoomed="true"] { grid-area: 1 / 1 / -1 / -1; }
 .tiles-empty { grid-column: 1 / -1; align-self: center; justify-self: center; }
 .tile {
   display: grid;
