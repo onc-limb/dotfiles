@@ -242,3 +242,15 @@ export function connectBoard(orca, render, reportError, clock, onAgentStatus, on
     }
   }
 }
+
+/** Makes `nodes` the children of `parent`, in order, moving only what is out of place: a child that stays where it is
+ * is not taken out of the page, so it keeps its scroll position and the focus.
+ * @param {Element} parent @param {readonly Element[]} nodes */
+export function syncChildren(parent, nodes) {
+  const wanted = new Set(nodes)
+  for (const child of [...parent.children]) if (!wanted.has(child)) child.remove()
+  nodes.forEach((node, index) => {
+    const current = parent.children[index]
+    if (current !== node) parent.insertBefore(node, current ?? null)
+  })
+}

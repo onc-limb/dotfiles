@@ -2,7 +2,7 @@ import { setImmediate } from 'node:timers/promises'
 import { assert, test } from 'orca/testing'
 import {
   canOpenTaskDetail, connectBoard, drawerOpenAfter, drawerRows, drawerShown, escapeTarget, focusTarget, moveSelection,
-  rememberTileHeadingScroll, restoreTileHeadingScroll, visibleRows, visibleTiles
+  rememberTileHeadingScroll, restoreTileHeadingScroll, syncChildren, visibleRows, visibleTiles
 } from './board-view.js'
 import { parseBoardScope } from './board-scope.js'
 import { buildTasks, groupAndSort } from './model'
@@ -311,6 +311,41 @@ test('timed snapshots wait while the board is out of sight, and only a full refr
   } finally {
     connection.dispose()
   }
+})
+
+test('syncChildren moves only the children out of place and removes the rest', () => {
+  class Node {
+    children: Node[] = []
+    parent: Node | null = null
+    moves = 0
+    insertBefore(node: Node, before: Node | null) {
+      node.remove()
+      node.moves += 1
+      const index = before ? this.children.indexOf(before) : -1
+      node.parent = this
+      this.children.splice(index < 0 ? this.children.length : index, 0, node)
+      return node
+    }
+    remove() {
+      if (!this.parent) return
+      this.parent.children = this.parent.children.filter((child) => child !== this)
+      this.parent = null
+    }
+  }
+  const parent = new Node()
+  const [a, b, c, d] = [new Node(), new Node(), new Node(), new Node()]
+  const sync = (nodes: Node[]) => syncChildren(parent as unknown as Element, nodes as unknown as Element[])
+  sync([a, b, c])
+  assert.deepEqual(parent.children, [a, b, c])
+  for (const node of [a, b, c]) node.moves = 0
+  sync([a, b, c])
+  assert.deepEqual([a, b, c].map(({ moves }) => moves), [0, 0, 0], 'children in place stay in the page')
+  sync([a, d, c])
+  assert.deepEqual(parent.children, [a, d, c])
+  assert.deepEqual([a.moves, c.moves, d.moves], [0, 0, 1])
+  assert.equal(b.parent, null)
+  sync([a])
+  assert.deepEqual(parent.children, [a])
 })
 
 test('restores the focused row independently of selection and moves from the focused row', () => {

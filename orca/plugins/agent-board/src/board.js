@@ -1,6 +1,6 @@
 import {
   canOpenTaskDetail, connectBoard, drawerOpenAfter, drawerRows, drawerShown, escapeTarget, focusTarget,
-  moveSelection, rememberTileHeadingScroll, restoreTileHeadingScroll, visibleRows, visibleTiles
+  moveSelection, rememberTileHeadingScroll, restoreTileHeadingScroll, syncChildren, visibleRows, visibleTiles
 } from './board-view.js'
 import { parseBoardScope } from './board-scope.js'
 import { createTileFeeds } from './feeds.js'
@@ -127,6 +127,10 @@ const selectionButtons = new Map()
 const sender = createSender((input) => orca.plugin.request(SEND, input, { timeoutMs: 90_000 }))
 /** @type {Map<string, ReturnType<typeof createHistoryView>>} */
 const historyViews = new Map()
+/** The tiles drawn (renderTile), by key, with the heading and dialog in each and what those show.
+ * @type {Map<string, {article: HTMLElement, column?: number, heading?: HTMLElement, button?: HTMLButtonElement,
+ *   headingSig?: string, dialog?: HTMLElement, dialogSig?: string}>} */
+const tileNodes = new Map()
 /** Messages sent from the board, by tile, drawn at the end of its conversation until the conversation shows them.
  * @type {Map<string, import('./tile-view.js').PendingSend[]>} */
 const pendingSends = new Map()
@@ -459,11 +463,22 @@ function historyNode(key) {
   return view.node
 }
 
-/** @param {import('./tiles.js').NumberedTile} entry @param {number} now @param {HTMLElement} caption */
-function renderTile({ row, group, number }, now, caption) {
-  const tile = element('article', undefined, 'tile')
-  tile.dataset.group = group
+/** What a tile's heading shows: it is drawn again only when this changes.
+ * @param {TaskRow} row @param {number} number @param {number} now */
+function headingSignature(row, number, now) {
+  return JSON.stringify([
+    number, tileName(row, tileNames), row.name, row.path, row.branch, row.tileRoot, selection.key === row.key,
+    renaming?.key === row.key, openProgress.has(row.key), row.agents[0].state, prLabel(row.pr), gitLabel(row.git),
+    row.children.map((child) => [child.state, childAgentLine(child)]),
+    row.taktRuns.map((run) => [runMark(run), linkedRunLine(run, row.goals, now), runSegments(run)])
+  ])
+}
+
+/** @param {TaskRow} row @param {number} number @param {number} now */
+function renderHeading(row, number, now) {
   const heading = element('div', undefined, 'tile-heading')
+  const caption = element('div', undefined, 'slot-caption')
+  caption.append(element('kbd', `⌃⇧${number}`))
   const title = tileName(row, tileNames)
   const button = element('button', title, 'tile-select')
   button.type = 'button'
@@ -471,7 +486,6 @@ function renderTile({ row, group, number }, now, caption) {
   button.title = [row.name, row.branch ? `${row.path}（${row.branch}）` : row.path].join('\n')
   button.setAttribute('aria-label', `${number} ${title}`)
   button.setAttribute('aria-pressed', String(selection.key === row.key))
-  selectionButtons.set(row.key, button)
   const rename = element('button', '✎', 'tile-rename')
   rename.type = 'button'
   rename.title = '名前を付ける'
@@ -482,9 +496,6 @@ function renderTile({ row, group, number }, now, caption) {
   })
   rename.addEventListener('dblclick', (event) => event.stopPropagation())
   heading.append(caption, renaming?.key === row.key ? renameField(row) : button, rename)
-  tile.append(heading)
-  tile.dataset.selected = String(selection.key === row.key)
-  tile.addEventListener('click', () => selectRow(row.key))
   const meta = element('div', undefined, 'tile-meta')
   const status = renderMark(document, agentMark(row.agents[0].state))
   status.classList.add('status-badge')
@@ -535,34 +546,80 @@ function renderTile({ row, group, number }, now, caption) {
   } else {
     heading.append(...lines)
   }
-  if (detailKey !== row.key) tile.append(historyNode(row.key))
+  return { heading, button }
+}
+
+/** Sets a data attribute only when it changes, so a refresh that brings nothing new writes nothing in the page.
+ * @param {HTMLElement} node @param {string} name @param {string} value */
+function setData(node, name, value) {
+  if (node.dataset[name] !== value) node.dataset[name] = value
+}
+
+/** The tile of a key, made once and kept while the tile shows, so what is in it keeps its scroll position and focus.
+ * @param {string} key */
+function tileNode(key) {
+  let node = tileNodes.get(key)
+  if (!node) {
+    const article = element('article', undefined, 'tile')
+    article.addEventListener('click', () => selectRow(key))
+    article.addEventListener('dblclick', () => openDetail(key))
+    node = { article }
+    tileNodes.set(key, node)
+  }
+  return node
+}
+
+/** Brings a tile up to date: its heading and its dialog are drawn again only when what they show changed.
+ * @param {import('./tiles.js').NumberedTile} entry @param {number} now @param {number} column */
+function renderTile({ row, group, number }, now, column) {
+  const node = tileNode(row.key)
+  const { article } = node
+  setData(article, 'group', group)
+  setData(article, 'selected', String(selection.key === row.key))
+  setData(article, 'zoomed', String(row.key === zoomKey))
+  if (node.column !== column) {
+    node.column = column
+    article.style.setProperty('--slot-column', String(column))
+  }
+  const headingSig = headingSignature(row, number, now)
+  if (!node.heading || !node.button || node.headingSig !== headingSig) {
+    Object.assign(node, renderHeading(row, number, now), { headingSig })
+  }
+  if (node.button) selectionButtons.set(row.key, node.button)
+  /** @type {HTMLElement[]} */
+  const parts = node.heading ? [node.heading] : []
+  if (detailKey !== row.key) parts.push(historyNode(row.key))
   const asked = dialogs.get(row.key)
   if (asked?.dialog && detailKey !== row.key) {
-    tile.append(renderDialog(document, asked.dialog, { busy: asked.busy, message: asked.message, onAnswer: (answer) => {
-      void answerDialog(row.key, answer)
-    } }))
+    const dialogSig = JSON.stringify([asked.dialog, asked.busy, asked.message])
+    if (!node.dialog || node.dialogSig !== dialogSig) {
+      node.dialog = renderDialog(document, asked.dialog, { busy: asked.busy, message: asked.message, onAnswer: (answer) => {
+        void answerDialog(row.key, answer)
+      } })
+      node.dialogSig = dialogSig
+    }
+    parts.push(node.dialog)
+  } else {
+    node.dialog = undefined
+    node.dialogSig = undefined
   }
-  tile.addEventListener('dblclick', () => openDetail(row.key))
-  return tile
+  syncChildren(article, parts)
+  return article
 }
 
 function renderSlots() {
   const updatedAt = snapshot?.updatedAt
   const layout = tileSlots(tiled)
-  tiles.dataset.zoomed = String(zoomKey !== undefined)
+  setData(tiles, 'zoomed', String(zoomKey !== undefined))
   tiles.style.setProperty('--grid-columns', String(Math.max(layout.columns, 1)))
   if (!layout.slots.length || updatedAt === undefined) {
+    tileNodes.clear()
     tiles.replaceChildren(element('p', 'ルートで動いているエージェントはいません', 'empty tiles-empty'))
     return
   }
-  tiles.replaceChildren(...layout.slots.map(({ number, column, tile }) => {
-    const caption = element('div', undefined, 'slot-caption')
-    caption.append(element('kbd', `⌃⇧${number}`))
-    const card = renderTile(tile, updatedAt, caption)
-    card.dataset.zoomed = String(tile.row.key === zoomKey)
-    card.style.setProperty('--slot-column', String(column))
-    return card
-  }))
+  const shown = new Set(layout.slots.map(({ tile }) => tile.row.key))
+  for (const key of tileNodes.keys()) if (!shown.has(key)) tileNodes.delete(key)
+  syncChildren(tiles, layout.slots.map(({ column, tile }) => renderTile(tile, updatedAt, column)))
 }
 
 function draftTarget() {
@@ -804,15 +861,15 @@ function render(refreshFeeds = false) {
   updateDrawerVisibility()
   selectionButtons.clear()
   loading.hidden = true
-  tiles.setAttribute('aria-busy', 'false')
+  if (tiles.getAttribute('aria-busy') !== 'false') tiles.setAttribute('aria-busy', 'false')
   renderSlots()
   if (!board.hidden) restoreTileHeadingScroll(tiles, headingScroll)
   renderDrawer(drawerRows(projected, filter, cleanup.checked, overflow))
   if (detailEntry) {
     renderDetail(detailEntry)
-    detailHistory.replaceChildren(historyNode(detailEntry.row.key))
+    syncChildren(detailHistory, [historyNode(detailEntry.row.key)])
   } else {
-    detailHistory.replaceChildren()
+    syncChildren(detailHistory, [])
   }
   for (const [key, view] of historyViews) {
     if (existing.has(key) && view.drawnWorking === agentWorking(key)) view.restore()
