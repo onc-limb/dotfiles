@@ -321,3 +321,56 @@ export function renderHistory(doc, history, agentWorking = true) {
   }
   return result
 }
+
+/** A Claude Code terminal's permission prompt or question, with a button for each choice. A multi-select toggles its
+ * options and moves on with 次へ; several questions move on by themselves after each answer.
+ * @param {Document} doc @param {import('./protocol').TerminalDialog} dialog
+ * @param {{busy: boolean, message: string | null, onAnswer: (answer: import('./protocol').DialogAnswer) => void}} options */
+export function renderDialog(doc, dialog, { busy, message, onAnswer }) {
+  const node = element(doc, 'section', undefined, 'tile-dialog')
+  node.dataset.kind = dialog.kind
+  node.setAttribute('aria-label', dialog.kind === 'permission' ? '許可の確認' : '質問')
+  const head = element(doc, 'div', undefined, 'dialog-head')
+  head.append(element(doc, 'span', dialog.kind === 'permission' ? '許可の確認' : '質問', 'dialog-kind'))
+  if (dialog.title) head.append(element(doc, 'span', dialog.title, 'dialog-title'))
+  if (dialog.tabs.length) {
+    const tabs = element(doc, 'span', undefined, 'dialog-tabs')
+    tabs.append(...dialog.tabs.map(({ label, done }) => element(doc, 'span', done ? `${label} ✔` : label, 'dialog-tab')))
+    head.append(tabs)
+  }
+  node.append(head)
+  if (dialog.body.length) {
+    const body = element(doc, 'div', undefined, 'dialog-body')
+    body.append(...dialog.body.map((line) => element(doc, 'div', line)))
+    node.append(body)
+  }
+  if (dialog.prompt) node.append(element(doc, 'p', dialog.prompt, 'dialog-prompt'))
+  /** @param {HTMLButtonElement} button @param {import('./protocol').DialogAnswer} answer */
+  const answerOn = (button, answer) => {
+    button.type = 'button'
+    button.disabled = busy
+    button.addEventListener('click', (event) => {
+      event.stopPropagation()
+      onAnswer(answer)
+    })
+    button.addEventListener('dblclick', (event) => event.stopPropagation())
+    return button
+  }
+  const choices = element(doc, 'div', undefined, 'dialog-options')
+  for (const option of dialog.options) {
+    const box = option.checked === undefined ? '' : option.checked ? '☑ ' : '☐ '
+    const button = answerOn(element(doc, 'button', undefined, 'dialog-option'), option.number)
+    button.append(element(doc, 'span', `${option.number}. ${box}${option.label}`, 'dialog-option-label'))
+    if (option.description) button.append(element(doc, 'span', option.description, 'dialog-option-description'))
+    if (option.checked) button.dataset.checked = 'true'
+    choices.append(button)
+  }
+  node.append(choices)
+  const controls = element(doc, 'div', undefined, 'dialog-controls')
+  if (dialog.canMove) controls.append(answerOn(element(doc, 'button', '次へ →', 'dialog-next'), 'next'))
+  controls.append(answerOn(element(doc, 'button', 'キャンセル（esc）', 'dialog-cancel'), 'cancel'))
+  if (busy) controls.append(element(doc, 'span', '送っています…', 'dialog-status'))
+  else if (message) controls.append(element(doc, 'span', message, 'dialog-status attention'))
+  node.append(controls)
+  return node
+}

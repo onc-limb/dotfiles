@@ -1,4 +1,4 @@
-import { CONVERSATION, LAST_SNAPSHOT, REFRESH_WORKSPACE, RENAME_TILE, SAVE_TILE_NUMBERS, SEND, SNAPSHOT, TAKT_STEPS, TILE_MEMORY } from './requests.js'
+import { ANSWER_DIALOG, CONVERSATION, LAST_SNAPSHOT, READ_DIALOG, REFRESH_WORKSPACE, RENAME_TILE, SAVE_TILE_NUMBERS, SEND, SNAPSHOT, TAKT_STEPS, TILE_MEMORY } from './requests.js'
 
 type RootKind = 'work' | 'private'
 export type BoardScope = 'all' | RootKind
@@ -168,6 +168,23 @@ export type Conversation = {
   // transcript: read from the Claude Code transcript (as it is written); otherwise read through Orca.
   source?: 'transcript' | 'orca'
 }
+// A permission prompt or a question with choices Claude Code shows in its terminal (terminal-dialog.ts).
+// current: the option the cursor is on; checked: a multi-select option's box. canMove: → moves to the next page.
+export type TerminalDialogOption = { number: number; label: string; description: string | null; checked?: boolean; current?: boolean }
+export type TerminalDialog = {
+  id: string
+  kind: 'permission' | 'question'
+  title: string | null
+  prompt: string | null
+  body: string[]
+  options: TerminalDialogOption[]
+  multi: boolean
+  tabs: { label: string; done: boolean }[]
+  canMove: boolean
+}
+export type DialogAnswer = number | 'next' | 'cancel'
+// sent: the keys went to the terminal; changed: the dialog was no longer the one answered, so nothing was sent.
+export type DialogAnswerResult = { status: 'sent' | 'changed' | 'failed'; message?: string; dialog: TerminalDialog | null }
 // A tile's number in one view: [row key, number, last time the board showed it].
 export type TileNumberEntry = [string, number, number]
 // numbers: per view (the scope and root the board shows); names: given on the board, per row key.
@@ -196,5 +213,7 @@ declare module 'orca' {
     [TILE_MEMORY]: { input: Record<string, never>; output: TileMemory }
     [SAVE_TILE_NUMBERS]: { input: { view: string; numbers: TileNumberEntry[] }; output: null }
     [RENAME_TILE]: { input: { key: string; name: string | null }; output: string | null }
+    [READ_DIALOG]: { input: { orcaSessionId: string }; output: TerminalDialog | null }
+    [ANSWER_DIALOG]: { input: { orcaSessionId: string; id: string; answer: DialogAnswer }; output: DialogAnswerResult }
   }
 }

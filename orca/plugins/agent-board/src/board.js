@@ -5,13 +5,13 @@ import {
 import { parseBoardScope } from './board-scope.js'
 import { createTileFeeds } from './feeds.js'
 import { agentMark, GROUP_LABELS, groupMark, renderMark, runMark } from './marks.js'
-import { CONVERSATION, RENAME_TILE, SAVE_TILE_NUMBERS, SEND, TAKT_STEPS, TILE_MEMORY } from './requests.js'
+import { ANSWER_DIALOG, CONVERSATION, READ_DIALOG, RENAME_TILE, SAVE_TILE_NUMBERS, SEND, TAKT_STEPS, TILE_MEMORY } from './requests.js'
 import { createSender } from './sender.js'
 import {
   boardShortcut, cycleTarget, numberTiles, placeChildren, resolveSelection, sendAddress, sendModes, targetKey, tileNumberForKey, tileSlots
 } from './tiles.js'
 import { AGENT_LABELS, RUN_LABELS, boardTime, childAgentLine, duration, element as createElement,
-  FOLD_PROGRESS_LINES, gitLabel, linkedRunLine, prLabel, progressSummary, renderHistory, runSegments, selectedTargetLabel, targetLabels, thinkingLabel, tileName } from './tile-view.js'
+  FOLD_PROGRESS_LINES, gitLabel, linkedRunLine, prLabel, progressSummary, renderDialog, renderHistory, runSegments, selectedTargetLabel, targetLabels, thinkingLabel, tileName } from './tile-view.js'
 
 /** @typedef {import('./protocol').BoardScope} BoardScope */
 /** @typedef {import('./protocol').BoardSnapshot} BoardSnapshot */
@@ -85,6 +85,11 @@ const rememberedByView = new Map()
 const savedByView = new Map()
 /** @type {Map<string, string>} */
 const tileNames = new Map()
+// The permission prompt or question each Claude Code terminal tile shows (pollDialogs). sig: the agent's state when the
+// screen was read; at: when it was read.
+/** @type {Map<string, {sig: string, at: number, dialog: import('./protocol').TerminalDialog | null, busy: boolean,
+ * message: string | null, reading: boolean}>} */
+const dialogs = new Map()
 // Tiles whose folded progress lines the user opened (progress-toggle); kept while the board is open.
 /** @type {Set<string>} */
 const openProgress = new Set()
@@ -502,6 +507,12 @@ function renderTile({ row, group, number }, now, caption) {
     heading.append(...lines)
   }
   if (detailKey !== row.key) tile.append(historyNode(row.key))
+  const asked = dialogs.get(row.key)
+  if (asked?.dialog && detailKey !== row.key) {
+    tile.append(renderDialog(document, asked.dialog, { busy: asked.busy, message: asked.message, onAnswer: (answer) => {
+      void answerDialog(row.key, answer)
+    } }))
+  }
   tile.addEventListener('dblclick', () => openDetail(row.key))
   return tile
 }
@@ -820,8 +831,79 @@ refreshButton.addEventListener('click', () => { void connection.refresh() })
 // time up. Neither runs while the board is out of sight.
 const LIVE_MS = 1_500
 window.setInterval(() => {
-  if (!document.hidden) feeds.refreshLive(Date.now())
+  if (document.hidden) return
+  feeds.refreshLive(Date.now())
+  pollDialogs(Date.now())
 }, LIVE_MS)
+
+// A dialog on the screen is read again this often until it is gone.
+const DIALOG_MS = 2_000
+
+/** The agent of a tile whose terminal can show a dialog: Claude Code in a terminal, asking for permission or waiting.
+ * @param {import('./protocol').TaskRow} row */
+function dialogAgent(row) {
+  const agent = row.agents[0]
+  return agent?.agent === 'claude' && agent.channel === 'terminal' && agent.orcaSessionId &&
+    (agent.state === 'permission' || agent.state === 'waiting') ? agent : undefined
+}
+
+/** Reads the screen of each tile that may show a dialog: once when its agent's state changes, and every DIALOG_MS while
+ * a dialog is shown. A waiting agent without a dialog is read only once per state.
+ * @param {number} now */
+function pollDialogs(now) {
+  const shown = new Set()
+  for (const { row } of tiled) {
+    shown.add(row.key)
+    const agent = dialogAgent(row)
+    const entry = dialogs.get(row.key)
+    if (!agent?.orcaSessionId) {
+      if (entry) {
+        dialogs.delete(row.key)
+        if (entry.dialog) render()
+      }
+      continue
+    }
+    const sig = `${agent.state}:${agent.updatedAt ?? ''}`
+    if (entry?.reading || entry?.busy) continue
+    if (entry && entry.sig === sig && !(entry.dialog && now - entry.at >= DIALOG_MS)) continue
+    const next = { sig, at: now, dialog: entry?.dialog ?? null, busy: false, message: entry?.message ?? null, reading: true }
+    dialogs.set(row.key, next)
+    const id = agent.orcaSessionId
+    orca.plugin.request(READ_DIALOG, { orcaSessionId: id }, { timeoutMs: 10_000 }).then((dialog) => {
+      const before = next.dialog?.id ?? null
+      next.dialog = dialog
+      if ((dialog?.id ?? null) !== before) {
+        next.message = null
+        render()
+      }
+    }, () => {}).finally(() => { next.reading = false })
+  }
+  for (const key of dialogs.keys()) if (!shown.has(key)) dialogs.delete(key)
+}
+
+/** Sends the answer the person clicked to the tile's terminal and shows what the terminal shows next.
+ * @param {string} key @param {import('./protocol').DialogAnswer} answer */
+async function answerDialog(key, answer) {
+  const entry = dialogs.get(key)
+  const row = tiled.find(({ row }) => row.key === key)?.row
+  const id = row?.agents[0]?.orcaSessionId
+  if (!entry?.dialog || entry.busy || !id) return
+  entry.busy = true
+  render()
+  try {
+    const result = await orca.plugin.request(ANSWER_DIALOG, { orcaSessionId: id, id: entry.dialog.id, answer }, { timeoutMs: 20_000 })
+    entry.dialog = result.dialog
+    entry.message = result.status === 'changed' ? '画面が変わっていたので送りませんでした。今の画面の内容を出しています'
+      : result.status === 'failed' ? `送れませんでした（${result.message ?? '理由不明'}）` : null
+  } catch (error) {
+    entry.message = `送れませんでした（${error instanceof Error ? error.message : String(error)}）`
+  }
+  entry.busy = false
+  entry.at = Date.now()
+  render()
+  const paneKey = row?.agents[0]?.paneKey
+  if (paneKey) feeds.refreshAgent(paneKey)
+}
 window.setInterval(() => {
   if (document.hidden) return
   const now = Date.now()

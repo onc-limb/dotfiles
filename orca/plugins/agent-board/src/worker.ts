@@ -3,15 +3,16 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { rootForPath, buildTasks, groupAndSort, observeLedgerActivity, parseRootsSetting, type LedgerActivity } from './model'
 import { pathKey } from './paths.js'
 import type {
-  AdapterErrorEntry, Agent, BoardAppearance, BoardSnapshot, GitStatus, PullRequest, Root,
+  AdapterErrorEntry, Agent, BoardAppearance, DialogAnswerResult, BoardSnapshot, GitStatus, PullRequest, Root,
   SendInput, SendResult, SendTarget, Session, SnapshotScope, TaktLauncher, TaktProject, TaktRunAddress, TaskLedger, Workspace,
   TileMemory, WorkspaceRefresh, Worktree
 } from './protocol'
 import {
-  CONVERSATION, LAST_SNAPSHOT, MAX_CONVERSATION_MESSAGES, REFRESH_WORKSPACE, RENAME_TILE, SAVE_TILE_NUMBERS, SEND, SNAPSHOT,
+  ANSWER_DIALOG, CONVERSATION, LAST_SNAPSHOT, READ_DIALOG, MAX_CONVERSATION_MESSAGES, REFRESH_WORKSPACE, RENAME_TILE, SAVE_TILE_NUMBERS, SEND, SNAPSHOT,
   TAKT_STEPS, TILE_MEMORY
 } from './requests.js'
-import { listWorktrees, readConversation, sendToChat, sendToTerminal } from './adapters/orca'
+import { listWorktrees, readConversation, readTerminalScreen, sendTerminalKeys, sendToChat, sendToTerminal } from './adapters/orca'
+import { dialogKeys, parseTerminalDialog } from './terminal-dialog'
 import { listSessions, listWorkspaces } from './adapters/host'
 import { createTaskListCache, readStepLog, readTaktProject, tellRun } from './adapters/takt'
 import { listGoals } from './adapters/ols'
@@ -33,7 +34,7 @@ const realDeps = {
 }
 
 type Dependencies = typeof realDeps
-const realIO = { sendToChat, sendToTerminal, tellRun, readConversation, readPaneTranscript, readStepLog }
+const realIO = { sendToChat, sendToTerminal, tellRun, readConversation, readPaneTranscript, readStepLog, readTerminalScreen, sendTerminalKeys }
 type BoardIO = typeof realIO
 
 type Settled<T> = { values: T[]; failure?: string }
@@ -93,6 +94,8 @@ function withKey(key: string, message: string) {
 }
 
 const HISTORY_CONCURRENCY = 2
+// After a key, Claude Code redraws its dialog (the next question, or none) within this time.
+const DIALOG_SETTLE_MS = 400
 const LEDGER_SOURCE = 'ledger'
 const LAUNCHER_SOURCE = 'takt launchers'
 
@@ -488,6 +491,43 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
         if (transcript) return transcript
       }
       return { ...await io.readConversation(id, limit), source: 'orca' as const }
+    })
+    // A Claude Code terminal's permission prompt or question with choices, answered from the board by its keys.
+    const dialogAgent = (id: unknown, list: Worktree[]) => nonBlank(id)
+      ? list.flatMap(({ agents }) => agents).find((agent) => agent.orcaSessionId === id && agent.agent === 'claude' &&
+        agent.channel === 'terminal' && nonBlank(agent.terminalId))
+      : undefined
+    orca.panels.handle(READ_DIALOG, async (input, { signal }) => {
+      const agent = dialogAgent(input?.orcaSessionId, worktrees)
+      if (!agent?.terminalId) throw invalidParams('ボードにない Claude Code のターミナルです')
+      signal.throwIfAborted()
+      return parseTerminalDialog(await io.readTerminalScreen(agent.terminalId))
+    })
+    orca.panels.handle(ANSWER_DIALOG, async (input, { signal }): Promise<DialogAnswerResult> => {
+      const answer = input?.answer
+      if (!nonBlank(input?.id) || !(answer === 'next' || answer === 'cancel' || (typeof answer === 'number' && Number.isInteger(answer)))) {
+        throw invalidParams('答えが無効です')
+      }
+      if (!dialogAgent(input?.orcaSessionId, worktrees)) throw invalidParams('ボードにない Claude Code のターミナルです')
+      try {
+        // The handle Orca lists now, as a send does.
+        const fresh = dialogAgent(input.orcaSessionId, await withTimeout(deps.listWorktrees(), deps.sourceTimeoutMs, 'orca'))
+        if (!fresh?.terminalId) return { status: 'failed', message: '送り先は現在利用できません', dialog: null }
+        signal.throwIfAborted()
+        // Read the screen again just before typing: a dialog answered in the terminal meanwhile must not get a key
+        // that would land in the prompt instead.
+        const dialog = parseTerminalDialog(await io.readTerminalScreen(fresh.terminalId))
+        if (!dialog || dialog.id !== input.id) return { status: 'changed', dialog }
+        const keys = dialogKeys(dialog, answer)
+        if (keys === null) throw invalidParams('その選択肢はありません')
+        signal.throwIfAborted()
+        await io.sendTerminalKeys(fresh.terminalId, keys)
+        await new Promise((resolve) => setTimeout(resolve, DIALOG_SETTLE_MS))
+        return { status: 'sent', dialog: parseTerminalDialog(await io.readTerminalScreen(fresh.terminalId).catch(() => [])) }
+      } catch (error) {
+        if ((error as { code?: string }).code === 'invalid_params') throw error
+        return { status: 'failed', message: errorMessage(error), dialog: null }
+      }
     })
     orca.panels.handle(TAKT_STEPS, (input, { signal }) => {
       const path = isRunAddress(input) ? cachedRun(input)?.runPath : undefined

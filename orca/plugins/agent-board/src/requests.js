@@ -8,3 +8,5 @@ export const TILE_MEMORY = 'board.tileMemory'
 export const SAVE_TILE_NUMBERS = 'board.saveTileNumbers'
 export const RENAME_TILE = 'board.renameTile'
 export const MAX_CONVERSATION_MESSAGES = 100
+export const READ_DIALOG = 'board.readDialog'
+export const ANSWER_DIALOG = 'board.answerDialog'

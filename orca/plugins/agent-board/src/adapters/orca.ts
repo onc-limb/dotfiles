@@ -82,6 +82,18 @@ export async function sendToTerminal(terminalId: string, text: string, run: Exec
   await sendWithOrca(['terminal', 'send', '--terminal', terminalId, `--text=${text}`, '--enter'], text, run)
 }
 
+/** The rows on the terminal's screen now, top to bottom. */
+export async function readTerminalScreen(terminalId: string, run: Exec = exec): Promise<string[]> {
+  const json = record(parseJson(await run('orca', ['terminal', 'read', '--terminal', terminalId, '--screen', '--json'],
+    { timeoutMs: COMMAND_TIMEOUT }), 'orca terminal read'))
+  return array(record(record(json.result).terminal).tail).map((line) => string(line))
+}
+
+/** Types keys into the terminal as they are (no Enter), as a person pressing them would. */
+export async function sendTerminalKeys(terminalId: string, keys: string, run: Exec = exec): Promise<void> {
+  await sendWithOrca(['terminal', 'send', '--terminal', terminalId, `--text=${keys}`], '', run)
+}
+
 class OrcaSendError extends Error {
   constructor(reason: string) {
     super(reason)
