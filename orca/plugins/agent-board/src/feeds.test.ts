@@ -192,6 +192,30 @@ test('the same board refreshes a matching pane and retains pages until the tile 
   assert.deepEqual(requests, [['sess-1', 20], ['sess-1', 100], ['sess-1', 100], ['sess-1', 100], ['sess-1', 20]])
 })
 
+test('a sync reads a conversation again only when the state Orca reports for its agent changed', async () => {
+  let reads = 0
+  const feeds = createTileFeeds({
+    conversation: async () => {
+      reads += 1
+      return { entries: [], items: [], limited: false, state: 'waiting' as const }
+    },
+    steps: async () => []
+  }, () => {})
+  const task = { key: 'task', agents: [{ ...chatAgent, state: 'waiting' as const }], taktRuns: [] }
+  feeds.sync([historyEntry(task)], false)
+  await setImmediate()
+  assert.equal(reads, 1)
+  feeds.sync([historyEntry({ ...task })], false)
+  await setImmediate()
+  assert.equal(reads, 1, 'the same report reads nothing')
+  feeds.sync([historyEntry({ ...task, agents: [{ ...chatAgent, state: 'done' as const, updatedAt: 2 }] })], false)
+  await setImmediate()
+  assert.equal(reads, 2, 'a new report reads the conversation again')
+  feeds.sync([historyEntry({ ...task, agents: [{ ...chatAgent, state: 'done' as const, updatedAt: 2 }] })], true)
+  await setImmediate()
+  assert.equal(reads, 3, 'a refresh asked for reads it whatever the report')
+})
+
 test('SCN-U7-P1: refresh adds the new message to the 40 already displayed', async () => {
   const source = conversationSource(messages(1, 40))
   const feed = conversationFeed(source.load)

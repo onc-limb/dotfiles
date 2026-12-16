@@ -266,6 +266,53 @@ test('one connected editor consumes replacement snapshots from three notificatio
   assert.deepEqual([...listeners], [])
 })
 
+test('timed snapshots wait while the board is out of sight, and only a full refresh reads the conversations again', async () => {
+  const intervals = new Map<number, () => void>()
+  const requests: unknown[] = []
+  const reloads: boolean[] = []
+  let hidden = false
+  let shown = () => {}
+  const fakeFrame = {
+    on: () => ({ dispose() {} }),
+    plugin: {
+      async request(name: string, input: unknown) {
+        if (name === LAST_SNAPSHOT) return null
+        requests.push(input)
+        return snapshot(false)
+      }
+    }
+  }
+  const connection = connectBoard(fakeFrame as unknown as OrcaFrameApi, (_value, reload) => reloads.push(reload), () => {}, {
+    setInterval(callback, delay) {
+      intervals.set(Number(delay), callback)
+      return Number(delay)
+    },
+    clearInterval(delay) { intervals.delete(Number(delay)) }
+  }, undefined, undefined, { isHidden: () => hidden, onShown: (callback) => { shown = callback } })
+  try {
+    await setImmediate()
+    intervals.get(15_000)?.()
+    await setImmediate()
+    assert.deepEqual(requests, [{ scope: 'all' }, { scope: 'fast' }])
+    assert.deepEqual(reloads, [true, false])
+    hidden = true
+    intervals.get(15_000)?.()
+    intervals.get(60_000)?.()
+    intervals.get(15_000)?.()
+    await setImmediate()
+    assert.equal(requests.length, 2, 'nothing is read while the board is hidden')
+    hidden = false
+    shown()
+    await setImmediate()
+    await setImmediate()
+    assert.deepEqual(requests.slice(2), [{ scope: 'slow' }, { scope: 'fast' }], 'each missed scope is read once')
+    await connection.refresh()
+    assert.equal(reloads.at(-1), true)
+  } finally {
+    connection.dispose()
+  }
+})
+
 test('restores the focused row independently of selection and moves from the focused row', () => {
   const keys = ['A', 'B', 'C']
   assert.equal(focusTarget(keys, 'B', 'A'), 'B')

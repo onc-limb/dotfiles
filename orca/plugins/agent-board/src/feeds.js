@@ -112,13 +112,19 @@ function createConversationFeed(load, changed) {
   }, changed)
 }
 
-/** @param {HistoryRow} entry */
-function historySource(entry) {
-  const { row } = entry
-  const agent = row.tileRoot !== null ? row.agents[0] : row.agents.reduce(
+/** The agent whose conversation a row shows: a tile's own agent, or else the newest agent that is not a child.
+ * @param {HistoryRow['row']} row */
+function historyAgent(row) {
+  return row.tileRoot !== null ? row.agents[0] : row.agents.reduce(
     /** @param {import('./protocol').Agent | undefined} newest */ (newest, candidate) =>
       !candidate.parentPaneKey && (!newest || (candidate.updatedAt ?? -Infinity) > (newest.updatedAt ?? -Infinity))
         ? candidate : newest, undefined)
+}
+
+/** @param {HistoryRow} entry */
+function historySource(entry) {
+  const { row } = entry
+  const agent = historyAgent(row)
   if (agent?.orcaSessionId) {
     return { kind: /** @type {const} */ ('conversation'), id: agent.orcaSessionId, paneKey: agent.paneKey,
       terminal: agent.channel === 'terminal' }
@@ -136,7 +142,8 @@ function historySource(entry) {
  * steps: (address: TaktRunAddress) => Promise<StepLogEntry[]>}} readers
  * @param {(rowKey: string, older: boolean) => void} changed */
 export function createTileFeeds(readers, changed) {
-  /** @type {Map<string, {identity: string, history: ReturnType<typeof createHistory>, liveAt?: number, expectUntil?: number}>} */
+  /** @type {Map<string, {identity: string, reported?: string, history: ReturnType<typeof createHistory>, liveAt?: number,
+   * expectUntil?: number}>} */
   const histories = new Map()
 
   /** @param {ReturnType<typeof historySource>} source @param {(older: boolean) => void} notify */
@@ -148,7 +155,9 @@ export function createTileFeeds(readers, changed) {
   }
 
   return {
-    /** @param {HistoryRow[]} rows @param {boolean} refresh */
+    /** Starts reading the conversation or steps of each row. One already read is read again when `refresh`, or when
+     * the state Orca reports for its agent changed since the last sync.
+     * @param {HistoryRow[]} rows @param {boolean} refresh */
     sync(rows, refresh) {
       const visible = new Set(rows.map(({ row }) => row.key))
       for (const key of histories.keys()) if (!visible.has(key)) histories.delete(key)
@@ -156,15 +165,19 @@ export function createTileFeeds(readers, changed) {
         const { row } = entry
         const source = historySource(entry)
         const identity = JSON.stringify(source)
+        const agent = historyAgent(row)
+        const reported = agent && `${agent.state}:${agent.updatedAt ?? ''}`
         const previous = histories.get(row.key)
         if (previous?.identity === identity) {
-          if (refresh && previous.history.kind !== 'unavailable') void previous.history.feed.refresh()
+          const moved = previous.reported !== reported
+          previous.reported = reported
+          if ((refresh || moved) && previous.history.kind !== 'unavailable') void previous.history.feed.refresh()
           continue
         }
         const history = createHistory(source, (older) => {
           if (histories.get(row.key)?.history === history) changed(row.key, older)
         })
-        histories.set(row.key, { identity, history })
+        histories.set(row.key, { identity, reported, history })
         if (history.kind !== 'unavailable') void history.feed.start()
       }
     },

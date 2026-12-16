@@ -861,6 +861,20 @@ orca.plugin.request(TILE_MEMORY, {}, { timeoutMs: 5_000 }).then((memory) => {
   memoryReady = true
   render()
 })
+// A tab that is not in front is drawn at no size, and one in a window out of sight is hidden: the board waits then.
+const boardHidden = () => document.hidden || !window.innerWidth
+/** @type {(() => void)[]} */
+const onShown = []
+let shownWidth = window.innerWidth
+document.addEventListener('visibilitychange', () => {
+  if (!boardHidden()) for (const callback of onShown) callback()
+})
+// Growing again from no size means the tab came back.
+window.addEventListener('resize', () => {
+  const back = !shownWidth && window.innerWidth
+  shownWidth = window.innerWidth
+  if (back && !boardHidden()) for (const callback of onShown) callback()
+})
 const connection = connectBoard(orca, (value, refreshFeeds) => {
   snapshot = value
   render(refreshFeeds)
@@ -877,7 +891,7 @@ const connection = connectBoard(orca, (value, refreshFeeds) => {
   if (documentText !== text) scope = undefined
   documentText = text
   render()
-})
+}, { isHidden: boardHidden, onShown: (callback) => { onShown.push(callback) } })
 
 refreshButton.addEventListener('click', () => { void connection.refresh() })
 
@@ -885,7 +899,7 @@ refreshButton.addEventListener('click', () => { void connection.refresh() })
 // time up. Neither runs while the board is out of sight.
 const LIVE_MS = 1_500
 window.setInterval(() => {
-  if (document.hidden) return
+  if (boardHidden()) return
   feeds.refreshLive(Date.now())
   pollDialogs(Date.now())
 }, LIVE_MS)
@@ -959,7 +973,7 @@ async function answerDialog(key, answer) {
   if (paneKey) feeds.refreshAgent(paneKey)
 }
 window.setInterval(() => {
-  if (document.hidden) return
+  if (boardHidden()) return
   const now = Date.now()
   for (const label of tiles.querySelectorAll('.chat-thinking-label[data-since]')) {
     if (label instanceof HTMLElement) label.textContent = thinkingLabel(Number(label.dataset.since), now)
@@ -1134,7 +1148,7 @@ window.addEventListener('keydown', (event) => {
 // Coming back from another tab leaves nothing focused, and keys reach the board only once it has the focus:
 // give it to the selected tile (or the first one) whenever the board is shown again.
 function claimFocus() {
-  if (document.hidden || !window.innerWidth) return
+  if (boardHidden()) return
   const active = document.activeElement
   if (active && active !== document.body && active !== document.documentElement) return
   const key = selection.key ?? [...keysByNumber.entries()].sort(([a], [b]) => a - b)[0]?.[1]
@@ -1143,15 +1157,9 @@ function claimFocus() {
   window.focus()
   button.focus({ preventScroll: true })
 }
-let shownWidth = window.innerWidth
-document.addEventListener('visibilitychange', () => { if (!document.hidden) claimFocus() })
+onShown.push(claimFocus)
 window.addEventListener('focus', () => claimFocus())
 window.addEventListener('pageshow', () => claimFocus())
-// A tab that is not in front is drawn at no size; growing again means it came back.
-window.addEventListener('resize', () => {
-  if (!shownWidth && window.innerWidth) claimFocus()
-  shownWidth = window.innerWidth
-})
 
 window.addEventListener('pagehide', () => {
   connection.dispose()

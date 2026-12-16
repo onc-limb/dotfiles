@@ -141,6 +141,37 @@ test('a restarted worker hands over the snapshot the previous one left, and leav
   }
 })
 
+test('a snapshot that differs from the last one kept only in its time is not written again', async () => {
+  const host = mockHost({
+    settings: { roots: rootsSetting },
+    results: { 'workspace.list': () => ({ workspaces: [], truncated: false }) }
+  })
+  const written: BoardSnapshot[] = []
+  let state: 'working' | 'waiting' = 'working'
+  let now = NOW
+  const worker = await mountBoard(host, {
+    now: () => now,
+    listWorktrees: async () => [worktree(MAIN, state)],
+    writeLastSnapshot: async (_path, snapshot) => { written.push(snapshot) }
+  })
+  try {
+    await worker.request(SNAPSHOT, { scope: 'all' })
+    await setImmediate()
+    now += 15_000
+    await worker.request(SNAPSHOT, { scope: 'all' })
+    await setImmediate()
+    assert.equal(written.length, 1)
+    state = 'waiting'
+    now += 15_000
+    const changed = await worker.request(SNAPSHOT, { scope: 'all' })
+    await setImmediate()
+    assert.equal(written.length, 2)
+    assert.deepEqual(written.at(-1), changed)
+  } finally {
+    await worker.deactivate()
+  }
+})
+
 test('a snapshot that cannot be written shows as an error of its own and the board keeps working', async () => {
   const host = mockHost({
     settings: { roots: rootsSetting },
