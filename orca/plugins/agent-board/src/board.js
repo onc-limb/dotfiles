@@ -11,7 +11,7 @@ import {
   boardShortcut, cycleTarget, numberTiles, placeChildren, resolveSelection, sendAddress, sendModes, targetKey, tileNumberForKey, tileSlots
 } from './tiles.js'
 import { AGENT_LABELS, RUN_LABELS, boardTime, childAgentLine, duration, element as createElement,
-  gitLabel, linkedRunLine, prLabel, renderHistory, runSegments, selectedTargetLabel, targetLabels, tileName } from './tile-view.js'
+  gitLabel, linkedRunLine, prLabel, renderHistory, runSegments, selectedTargetLabel, targetLabels, thinkingLabel, tileName } from './tile-view.js'
 
 /** @typedef {import('./protocol').BoardScope} BoardScope */
 /** @typedef {import('./protocol').BoardSnapshot} BoardSnapshot */
@@ -350,21 +350,19 @@ function createHistoryView(key) {
   const scroll = element('div', undefined, 'history-scroll')
   scroll.tabIndex = 0
   scroll.setAttribute('aria-label', 'やり取りとステップの歩み')
-  const olderButton = element('button', 'もっと遡る')
-  olderButton.type = 'button'
-  olderButton.hidden = true
-  node.append(olderButton, scroll)
+  node.append(scroll)
 
-  /** @param {Event} event */
-  function loadOlder(event) {
-    event.stopPropagation()
+  // Older messages load when the conversation is scrolled to its top (or, while it is at the top, scrolled further up).
+  function loadOlder() {
     const history = feeds.get(key)
-    if (history?.kind === 'conversation') void history.feed.loadOlder()
+    if (history?.kind === 'conversation' && history.feed.current().canLoadOlder) void history.feed.loadOlder()
   }
-  olderButton.addEventListener('click', loadOlder)
-  scroll.addEventListener('scroll', (event) => {
-    if (scroll.scrollTop === 0 && scroll.scrollHeight > scroll.clientHeight) loadOlder(event)
+  scroll.addEventListener('scroll', () => {
+    if (scroll.scrollTop === 0 && scroll.scrollHeight > scroll.clientHeight) loadOlder()
   })
+  scroll.addEventListener('wheel', (event) => {
+    if (event.deltaY < 0 && scroll.scrollTop === 0) loadOlder()
+  }, { passive: true })
 
   let scrollTop = 0
   let followEnd = true
@@ -378,34 +376,31 @@ function createHistoryView(key) {
   function restore() {
     if (scroll.clientHeight) scroll.scrollTop = followEnd ? scroll.scrollHeight : scrollTop
   }
-  /** @param {'older' | 'scroll'} control */
-  function restoreFocus(control) {
-    const target = control === 'older' && !olderButton.hidden ? olderButton : scroll
-    target.focus({ preventScroll: true })
+  /** @param {'scroll'} _control */
+  function restoreFocus(_control) {
+    scroll.focus({ preventScroll: true })
   }
   return {
     node, remember, restore, restoreFocus,
     get drawnWorking() { return drawnWorking },
     /** @param {Element | null} active */
     focusedControl(active) {
-      if (active === olderButton) return 'older'
       if (active === scroll) return 'scroll'
     },
     /** @param {boolean} [older] */
     update(older) {
       const history = feeds.get(key)
-      const olderFocused = document.activeElement === olderButton
       const before = scroll.scrollHeight
       remember()
       drawnWorking = agentWorking(key)
       scroll.replaceChildren(renderHistory(document, history, drawnWorking))
-      olderButton.hidden = history?.kind !== 'conversation' || !history.feed.current().canLoadOlder
       if (older && scroll.clientHeight && scroll.scrollHeight > before) {
         scrollTop += scroll.scrollHeight - before
         followEnd = false
       }
       restore()
-      if (olderFocused && olderButton.hidden) restoreFocus('older')
+      // A conversation too short to scroll reads its older messages at once.
+      if (scroll.clientHeight && scroll.scrollHeight <= scroll.clientHeight) loadOlder()
     }
   }
 }
@@ -797,6 +792,20 @@ const connection = connectBoard(orca, (value, refreshFeeds) => {
 })
 
 refreshButton.addEventListener('click', () => { void connection.refresh() })
+
+// A tile of an agent at work follows its conversation as it is written (feeds.refreshLive), and its 考え中… counts the
+// time up. Neither runs while the board is out of sight.
+const LIVE_MS = 1_500
+window.setInterval(() => {
+  if (!document.hidden) feeds.refreshLive(Date.now())
+}, LIVE_MS)
+window.setInterval(() => {
+  if (document.hidden) return
+  const now = Date.now()
+  for (const label of tiles.querySelectorAll('.chat-thinking-label[data-since]')) {
+    if (label instanceof HTMLElement) label.textContent = thinkingLabel(Number(label.dataset.since), now)
+  }
+}, 1_000)
 for (const button of scopeButtons) {
   button.addEventListener('click', () => {
     const value = button.getAttribute('data-scope')

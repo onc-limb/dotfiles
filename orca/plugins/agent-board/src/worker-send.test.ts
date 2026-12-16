@@ -50,7 +50,7 @@ function project(kind: string, clone: boolean): TaktProject {
   }
 }
 
-type Calls = { chat: unknown[][]; tell: unknown[][]; read: unknown[][]; steps: unknown[]; terminal: unknown[]; trees: number; takt: number }
+type Calls = { chat: unknown[][]; tell: unknown[][]; read: unknown[][]; transcript: unknown[][]; steps: unknown[]; terminal: unknown[]; trees: number; takt: number }
 
 function setup(options: {
   agents?: () => Agent[]
@@ -60,12 +60,13 @@ function setup(options: {
   sendToChat?: (id: string, text: string, now: boolean) => Promise<void>
   tellRun?: typeof tellRun
   readConversation?: (id: string, limit: number) => Promise<Conversation>
+  readPaneTranscript?: (home: string, paneKey: string, limit: number) => Promise<Conversation | null>
   listWorktreesFails?: () => boolean
   terminal?: (params: { terminalId: string; text: string; enter?: boolean }) => unknown
   ledgers?: () => TaskLedger[]
   launchers?: TaktLauncher[]
 } = {}) {
-  const calls: Calls = { chat: [], tell: [], read: [], steps: [], terminal: [], trees: 0, takt: 0 }
+  const calls: Calls = { chat: [], tell: [], read: [], transcript: [], steps: [], terminal: [], trees: 0, takt: 0 }
   const host = mockHost({
     settings: { roots: rootsSetting },
     capabilities: ['workspace:read', 'history:read', 'agent:read', 'settings:own'],
@@ -111,6 +112,10 @@ function setup(options: {
       if (options.readConversation) return options.readConversation(id, limit)
       const entries: Conversation['entries'] = [{ role: 'assistant', text: 'hello' }]
       return { entries, items: [{ kind: 'tool', name: 'example-tool' }, ...entries], state: 'working', limited: false }
+    },
+    readPaneTranscript: async (home: string, paneKey: string, limit: number) => {
+      calls.transcript.push([paneKey, limit])
+      return options.readPaneTranscript ? options.readPaneTranscript(home, paneKey, limit) : null
     },
     readStepLog: async (runPath: string) => {
       calls.steps.push(runPath)
@@ -424,6 +429,27 @@ test('reads a conversation at the asked size and refuses sizes outside 1 to 100 
     }
     await assert.rejects(worker.request(CONVERSATION, { orcaSessionId: 'sess-unknown', limit: 20 }), invalid)
     assert.deepEqual(context.calls.read, [['sess-1', 40]])
+  })
+})
+
+test('reads a Claude Code tile from its transcript and any other agent, or a tile without one, through Orca', async () => {
+  const entries: Conversation['entries'] = [{ role: 'assistant', text: 'from the transcript',
+    steps: [{ name: 'Bash', detail: 'npm test', result: '12 passed', done: true }] }]
+  const transcript: Conversation = { entries, items: entries, state: 'working', limited: false, source: 'transcript' }
+  const context = setup({ readPaneTranscript: async (_home, paneKey) => paneKey === 'structured-agent-session-1' ? transcript : null })
+  await withWorker(context, async (worker) => {
+    assert.deepEqual(await worker.request(CONVERSATION, { orcaSessionId: 'sess-1', limit: 20 }), transcript)
+    assert.deepEqual(context.calls.read, [])
+    const codex = await worker.request(CONVERSATION, { orcaSessionId: 'sess-2', limit: 20 }) as Conversation
+    assert.equal(codex.source, 'orca')
+    assert.deepEqual(context.calls.transcript, [['structured-agent-session-1', 20]], 'a Codex tile has no transcript link')
+    assert.deepEqual(context.calls.read, [['sess-2', 20]])
+  })
+  const missing = setup({ readPaneTranscript: async () => { throw new Error('unreadable') } })
+  await withWorker(missing, async (worker) => {
+    const conversation = await worker.request(CONVERSATION, { orcaSessionId: 'sess-1', limit: 20 }) as Conversation
+    assert.equal(conversation.source, 'orca')
+    assert.deepEqual(missing.calls.read, [['sess-1', 20]])
   })
 })
 

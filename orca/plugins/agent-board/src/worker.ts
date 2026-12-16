@@ -20,6 +20,7 @@ import { listLaunchers } from './adapters/takt-launchers'
 import { listPullRequests } from './adapters/github'
 import { readGitHubRepository, readGitStatus } from './adapters/git'
 import { lastSnapshotPath, readLastSnapshot, writeLastSnapshot } from './adapters/snapshot-store'
+import { readPaneTranscript } from './adapters/transcript'
 import { cleanNumberEntries, cleanTileName, readTileMemory, tileMemoryPath, trimTileMemory, writeTileMemory } from './adapters/tile-memory'
 import { OPEN_BOARD_COMMAND, openBoard } from './open-board'
 import { GITHUB_SOURCE_TIMEOUT, SOURCE_TIMEOUT, withTimeout, AdapterTimeoutError, SendOutcomeUnknownError } from './adapters/exec'
@@ -32,7 +33,7 @@ const realDeps = {
 }
 
 type Dependencies = typeof realDeps
-const realIO = { sendToChat, sendToTerminal, tellRun, readConversation, readStepLog }
+const realIO = { sendToChat, sendToTerminal, tellRun, readConversation, readPaneTranscript, readStepLog }
 type BoardIO = typeof realIO
 
 type Settled<T> = { values: T[]; failure?: string }
@@ -472,15 +473,21 @@ export function createActivate(deps: Dependencies, io: BoardIO = realIO) {
       return lastSnapshot ?? await storedSnapshot
     })
     orca.panels.handle(REFRESH_WORKSPACE, (input, { signal }) => enqueue('fast', signal, input))
-    orca.panels.handle(CONVERSATION, (input, { signal }) => {
+    orca.panels.handle(CONVERSATION, async (input, { signal }) => {
       const id = input?.orcaSessionId
       const limit = input?.limit
-      if (!nonBlank(id) || typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > MAX_CONVERSATION_MESSAGES ||
-        !worktrees.some(({ agents }) => agents.some(({ orcaSessionId }) => id === orcaSessionId))) {
+      const agent = nonBlank(id) ? worktrees.flatMap(({ agents }) => agents).find(({ orcaSessionId }) => id === orcaSessionId) : undefined
+      if (!agent || !nonBlank(id) || typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > MAX_CONVERSATION_MESSAGES) {
         throw invalidParams('会話の送り先または取得件数が無効です')
       }
       signal.throwIfAborted()
-      return io.readConversation(id, limit)
+      // A Claude Code terminal has its transcript, written as it works; any other agent is read through Orca.
+      if (agent.agent === 'claude' && agent.paneKey) {
+        const transcript = await io.readPaneTranscript(home, agent.paneKey, limit).catch(() => null)
+        signal.throwIfAborted()
+        if (transcript) return transcript
+      }
+      return { ...await io.readConversation(id, limit), source: 'orca' as const }
     })
     orca.panels.handle(TAKT_STEPS, (input, { signal }) => {
       const path = isRunAddress(input) ? cachedRun(input)?.runPath : undefined

@@ -12,8 +12,12 @@ Writes ~/.local/state/agents/<WEZTERM_PANE>.json (state, session id, model, cont
 and its home: the work environment pane it belongs to, from AGENT_HOME) and
 ~/.local/state/agents/quota-<tool>-<profile>.json (5h / weekly rate limits). WezTerm only reads
 these files. Outside WezTerm (no WEZTERM_PANE) only the quota files are updated.
+In an Orca terminal (ORCA_PANE_KEY) a Claude Code hook also writes
+~/.local/state/agent-board/transcripts/<hash of the pane key>.json: where the pane's transcript is, so the
+Orca Agent Board can show the conversation as it is written (Orca does not say where it is).
 Never prints anything and always exits 0: a hook's stdout can be fed back to the agent.
 """
+import hashlib
 import json
 import os
 import subprocess
@@ -21,6 +25,7 @@ import sys
 import time
 
 STATE_DIR = os.path.expanduser("~/.local/state/agents")
+BOARD_LINK_DIR = os.path.expanduser("~/.local/state/agent-board/transcripts")
 
 # hook event -> state shown in the tab bar
 EVENT_STATE = {
@@ -66,6 +71,27 @@ def read_json(path):
             return json.load(f)
     except (OSError, ValueError):
         return {}
+
+
+def record_board_transcript(tool, data):
+    """Remember which transcript the Claude Code session in this Orca pane writes (read by the Agent Board,
+    orca/plugins/agent-board/src/adapters/transcript.ts; change both together)."""
+    pane = os.environ.get("ORCA_PANE_KEY")
+    path = data.get("transcript_path")
+    session = data.get("session_id")
+    if tool != "claude" or not pane or not isinstance(path, str) or not os.path.isabs(path) or not session:
+        return
+    link = {"paneKey": pane, "sessionId": session, "transcriptPath": path}
+    target = os.path.join(BOARD_LINK_DIR, hashlib.sha256(pane.encode()).hexdigest()[:32] + ".json")
+    current = read_json(target)
+    # Every tool runs this hook; write only when the session changed (a new session, /clear, a resume)
+    if all(current.get(key) == value for key, value in link.items()):
+        return
+    os.makedirs(BOARD_LINK_DIR, mode=0o700, exist_ok=True)
+    tmp = f"{target}.{os.getpid()}.tmp"
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        json.dump({**link, "updatedAt": int(time.time())}, f, ensure_ascii=False)
+    os.replace(tmp, target)
 
 
 def pane_path():
@@ -305,6 +331,10 @@ def handle_hook(tool, data):
     # WEZTERM_PANE; its hooks would overwrite the pane's agent's state (and agent-spawn wait would see it)
     if tool == "claude" and os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli":
         return
+    try:
+        record_board_transcript(tool, data)
+    except OSError:  # the board then reads the conversation through Orca
+        pass
     path = pane_path()
     if event == "SessionEnd":
         if path and read_json(path).get("session_id") in (None, data.get("session_id")):

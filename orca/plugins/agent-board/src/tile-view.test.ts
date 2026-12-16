@@ -1,6 +1,6 @@
 // Tile DOM building with a stand-in document: text from agents and TAKT goes in as text, never HTML.
 import { assert, test } from 'orca/testing'
-import { chatBlocks, renderConversation, renderHistory, renderStepLog, selectedTargetLabel, shortTitle, targetLabels, tileName, toolSummary } from './tile-view.js'
+import { SHOWN_STEPS, chatBlocks, renderConversation, renderHistory, renderStepLog, selectedTargetLabel, shortTitle, targetLabels, thinkingLabel, tileName, toolSummary } from './tile-view.js'
 import { sendAddress, targetKey, type Target } from './tiles.js'
 import { renderMarkdown } from './markdown.js'
 
@@ -86,8 +86,8 @@ test('splits a conversation into what the user said, the agent\'s answers and it
   assert.deepEqual(chatBlocks(messages, 'done'), [
     { kind: 'user', text: 'テストを直して' },
     { kind: 'progress', working: false, steps: [
-      { text: '', tools: ['Read'] }, { text: 'テストを流します', tools: ['Bash'] },
-      { text: '原因を見つけました', tools: [] }, { text: '', tools: ['Edit', 'Bash'] }
+      { text: '', tools: ['Read'], actions: [] }, { text: 'テストを流します', tools: ['Bash'], actions: [] },
+      { text: '原因を見つけました', tools: [], actions: [] }, { text: '', tools: ['Edit', 'Bash'], actions: [] }
     ] },
     { kind: 'answer', text: '直しました。全件通ります' },
     { kind: 'user', text: 'ありがとう' },
@@ -231,4 +231,46 @@ test('disambiguates a missing title, a title matching its identifier, and titles
   assert.ok(labels[1].includes('sess-a · sess-b'))
   assert.ok(labels[2].endsWith('sess-a · sess-b'))
   assert.ok(labels[3].endsWith('sess-a · sess-b · 2'))
+})
+
+test('lists each tool of a transcript with what it worked on and its result, as Claude Code does', () => {
+  const since = Date.UTC(2026, 0, 15, 10, 0, 0)
+  const view = renderConversation(fakeDocument as unknown as Document, [
+    { role: 'user', text: 'テストを直して', at: since },
+    { role: 'assistant', text: '先にテストを流します', tools: ['Bash', 'Read'], steps: [
+      { name: 'Bash', detail: 'npm test', result: '2 failed', done: true, failed: true },
+      { name: 'Read', detail: 'src/session.ts', result: '120 行', done: true }
+    ] },
+    { role: 'assistant', text: '', tools: ['Edit'], steps: [{ name: 'Edit', detail: 'src/session.ts', result: null }] }
+  ], 'working', true) as unknown as FakeElement
+  const steps = elements(view).filter(({ className }) => className === 'chat-step')
+  assert.deepEqual(steps.map((step) => step.dataset.status), ['failed', 'done', 'running'])
+  assert.equal(steps[0].textContent, '⏺Bash(npm test)⎿ 2 failed')
+  assert.ok(!elements(view).some(({ className }) => className === 'chat-tools'), 'no tool counts beside the full steps')
+  assert.ok(elements(view).some(({ className, textContent }) => className === 'chat-note' && textContent === '先にテストを流します'))
+  const label = elements(view).find(({ className }) => className === 'chat-thinking-label')
+  assert.equal(label?.dataset.since, String(since))
+  const finished = renderConversation(fakeDocument as unknown as Document, [
+    { role: 'user', text: 'テストを直して' },
+    { role: 'assistant', text: '', tools: ['Edit'], steps: [{ name: 'Edit', detail: 'a.ts', result: null }] }
+  ], 'done') as unknown as FakeElement
+  assert.equal(elements(finished).find(({ className }) => className === 'chat-step')?.dataset.status, 'done')
+})
+
+test('a long run of work shows its newest steps and counts the rest', () => {
+  const steps = Array.from({ length: SHOWN_STEPS + 3 }, (_, index) => ({ name: 'Bash', detail: `step ${index}`, result: null, done: true }))
+  const view = renderConversation(fakeDocument as unknown as Document, [
+    { role: 'user', text: '全部流して' }, { role: 'assistant', text: '', tools: steps.map(({ name }) => name), steps }
+  ], 'working') as unknown as FakeElement
+  assert.equal(elements(view).filter(({ className }) => className === 'chat-step').length, SHOWN_STEPS)
+  assert.equal(elements(view).find(({ className }) => className === 'chat-steps-more')?.textContent, 'ほか 3 件の作業')
+})
+
+test('counts the time of a turn as Claude Code does', () => {
+  const start = Date.UTC(2026, 0, 15)
+  assert.equal(thinkingLabel(undefined, start), '考え中…')
+  assert.equal(thinkingLabel(start, start + 12_400), '考え中… (12s)')
+  assert.equal(thinkingLabel(start, start + 185_000), '考え中… (3m 5s)')
+  assert.equal(thinkingLabel(start, start + 3_725_000), '考え中… (1h 2m)')
+  assert.equal(thinkingLabel(start, start - 5_000), '考え中… (0s)')
 })
