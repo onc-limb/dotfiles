@@ -74,6 +74,15 @@ export const RUN_LABELS = { running: '実行中', pending: '待ち', completed: 
 // From this many lines of child agents and TAKT runs, a tile's heading folds them into one line.
 export const FOLD_PROGRESS_LINES = 3
 
+/** Which lines of child agents and TAKT runs a heading shows: what is moving (a working agent, a running run) always
+ * shows; from FOLD_PROGRESS_LINES lines, the rest folds into one line.
+ * @param {{state: string}[]} children @param {{kind: string}[]} runs
+ * @returns {{moving: boolean[], fold: boolean}} moving: for each line, children first, then runs */
+export function progressFold(children, runs) {
+  const moving = [...children.map(({ state }) => state === 'working'), ...runs.map(({ kind }) => kind === 'running')]
+  return { moving, fold: moving.length >= FOLD_PROGRESS_LINES && moving.some((value) => !value) }
+}
+
 /** The one line of folded progress: how many, and how many in each state, in the order first seen.
  * @param {{state: keyof typeof AGENT_LABELS}[]} children @param {{kind: string}[]} runs */
 export function progressSummary(children, runs) {
@@ -439,7 +448,7 @@ export function activityLines(activity, working, now) {
   }
   const background = activity.background.filter(({ until }) => until === undefined || until > now)
   if (background.length) {
-    lines.push({ kind: 'background', title: `裏で ${background.length} 件`, items: background.slice(0, ACTIVITY_SHOWN),
+    lines.push({ kind: 'background', title: `${background.length} 件`, items: background.slice(0, ACTIVITY_SHOWN),
       more: Math.max(0, background.length - ACTIVITY_SHOWN) })
   }
   if (activity.wakeup && activity.wakeup.at > now) {

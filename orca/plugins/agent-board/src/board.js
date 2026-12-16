@@ -11,7 +11,7 @@ import {
   boardShortcut, cycleTarget, neighborTile, numberTiles, placeChildren, resolveSelection, sendAddress, sendModes, targetKey, tileNumberForKey, tileSlots
 } from './tiles.js'
 import { AGENT_LABELS, RUN_LABELS, activityLines, boardTime, childAgentLine, duration, elapsedLabel, element as createElement,
-  FOLD_PROGRESS_LINES, gitLabel, renderPendingSends, sentCount, stillPending, linkedRunLine, newestMessageKey, prLabel, progressSummary, renderActivity, renderDialog, renderHistory, runSegments, selectedTargetLabel, targetLabels, thinkingLabel, tileName } from './tile-view.js'
+  gitLabel, renderPendingSends, sentCount, stillPending, linkedRunLine, newestMessageKey, prLabel, progressFold, progressSummary, renderActivity, renderDialog, renderHistory, runSegments, selectedTargetLabel, targetLabels, thinkingLabel, tileName } from './tile-view.js'
 
 /** @typedef {import('./protocol').BoardScope} BoardScope */
 /** @typedef {import('./protocol').BoardSnapshot} BoardSnapshot */
@@ -519,13 +519,13 @@ function renderHeading(row, number, now, activity) {
     element('span', row.path === row.tileRoot ? prLabel(row.pr) : `${prLabel(row.pr)} · ${gitLabel(row.git)}`)
   )
   heading.append(meta)
-  if (activity.length) heading.append(renderActivity(document, activity, Date.now()))
+  const { moving, fold } = progressFold(row.children, row.taktRuns)
   /** @type {HTMLElement[]} */
-  const lines = []
+  const nodes = []
   for (const child of row.children) {
     const node = element('div', undefined, 'tile-line')
     node.append(renderMark(document, agentMark(child.state), { label: childAgentLine(child) }))
-    lines.push(node)
+    nodes.push(node)
   }
   for (const run of row.taktRuns) {
     const node = element('div', undefined, 'tile-line')
@@ -541,12 +541,17 @@ function renderHeading(row, number, now, activity) {
       }))
       node.append(progress)
     }
-    lines.push(node)
+    nodes.push(node)
   }
-  // Many lines would push the conversation down: from FOLD_PROGRESS_LINES they fold into one line that opens on a click.
-  if (lines.length >= FOLD_PROGRESS_LINES) {
+  // Many lines would push the conversation down: what has stopped (done, failed, waiting) folds into one line that
+  // opens on a click (progressFold). What is moving shows first, then the work in the background, then that line.
+  heading.append(...nodes.filter((_, index) => !fold || moving[index]))
+  if (activity.length) heading.append(renderActivity(document, activity, Date.now()))
+  if (fold) {
     const open = openProgress.has(row.key)
-    const toggle = element('button', `${open ? '▾' : '▸'} ${progressSummary(row.children, row.taktRuns)}`, 'tile-line progress-toggle')
+    const children = row.children.filter(({ state }) => state !== 'working')
+    const runs = row.taktRuns.filter(({ kind }) => kind !== 'running')
+    const toggle = element('button', `${open ? '▾' : '▸'} ${progressSummary(children, runs)}`, 'tile-line progress-toggle')
     toggle.type = 'button'
     toggle.setAttribute('aria-expanded', String(open))
     toggle.addEventListener('click', (event) => {
@@ -557,9 +562,7 @@ function renderHeading(row, number, now, activity) {
     })
     toggle.addEventListener('dblclick', (event) => event.stopPropagation())
     heading.append(toggle)
-    if (open) heading.append(...lines)
-  } else {
-    heading.append(...lines)
+    if (open) heading.append(...nodes.filter((_, index) => !moving[index]))
   }
   return { heading, button }
 }

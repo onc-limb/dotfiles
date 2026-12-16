@@ -1,6 +1,6 @@
 // Tile DOM building with a stand-in document: text from agents and TAKT goes in as text, never HTML.
 import { assert, test } from 'orca/testing'
-import { PENDING_SEND_MS, SHOWN_STEPS, activityLines, chatBlocks, renderActivity, renderPendingSends, sentCount, stillPending, newestMessageKey, progressSummary, renderDialog, renderConversation, renderHistory, renderStepLog, selectedTargetLabel, shortTitle, targetLabels, thinkingLabel, tileName, toolSummary } from './tile-view.js'
+import { PENDING_SEND_MS, SHOWN_STEPS, activityLines, chatBlocks, renderActivity, renderPendingSends, sentCount, stillPending, newestMessageKey, progressFold, progressSummary, renderDialog, renderConversation, renderHistory, renderStepLog, selectedTargetLabel, shortTitle, targetLabels, thinkingLabel, tileName, toolSummary } from './tile-view.js'
 import { sendAddress, targetKey, type Target } from './tiles.js'
 import { renderMarkdown } from './markdown.js'
 
@@ -342,7 +342,7 @@ test('says what the agent runs only while it works, what it left in the backgrou
   const lines = activityLines(activity, true, now)
   assert.deepEqual(lines.map(({ kind, title, items, more }) => [kind, title, items.map(({ label }) => label), more]), [
     ['running', '実行中', ['Run the unit tests'], 0],
-    ['background', '裏で 3 件', ['Watch the CI checks', 'review「Review the change」'], 1],
+    ['background', '3 件', ['Watch the CI checks', 'review「Review the change」'], 1],
     ['wakeup', lines[2].title, [], 0]
   ])
   assert.match(lines[2].title, /^次の確認 \d{2}:\d{2}$/)
@@ -354,11 +354,20 @@ test('says what the agent runs only while it works, what it left in the backgrou
   const view = renderActivity(fakeDocument as unknown as Document, lines, now) as unknown as FakeElement
   const rows = view.children as FakeElement[]
   assert.equal(rows[0].textContent, '実行中：Run the unit tests（2 分）')
-  assert.equal(rows[1].textContent, '裏で 3 件：Watch the CI checks（8 分）')
+  assert.equal(rows[1].textContent, '3 件：Watch the CI checks（8 分）')
   assert.equal(rows[2].textContent, 'review「Review the change」（3 分）ほか 1 件')
   assert.equal(rows[2].dataset.continued, 'true')
   assert.match(rows[3].textContent, /^次の確認 \d{2}:\d{2}（watching the CI run）$/)
-  assert.equal(rows[1].title, '裏で 3 件\nWatch the CI checks\nreview「Review the change」\nほか 1 件')
+  assert.equal(rows[1].title, '3 件\nWatch the CI checks\nreview「Review the change」\nほか 1 件')
   const since = elements(view).filter((node) => node.className === 'activity-since')
   assert.deepEqual(since.map((node) => node.dataset.since), [String(now - 120_000), String(now - 480_000), String(now - 180_000)])
+})
+
+test('what is moving never folds; from three lines, what has stopped folds into one', () => {
+  const runs = (...kinds: string[]) => kinds.map((kind) => ({ kind }))
+  assert.deepEqual(progressFold([], runs('running', 'completed')), { moving: [true, false], fold: false }, 'two lines show as they are')
+  assert.deepEqual(progressFold([], runs('running', 'running', 'running')), { moving: [true, true, true], fold: false },
+    'three runs at work all show')
+  assert.deepEqual(progressFold([{ state: 'working' }, { state: 'done' }], runs('running', 'failed')),
+    { moving: [true, false, true, false], fold: true })
 })
