@@ -378,17 +378,23 @@ function renderTile({ row, group, number }, now, caption) {
 
 function renderSlots() {
   const updatedAt = snapshot?.updatedAt
-  tiles.replaceChildren(...tileSlots(tiled).map(({ area, number, column, row, tile }) => {
+  const layout = tileSlots(tiled)
+  tiles.dataset.main = String(layout.main)
+  tiles.style.setProperty('--grid-columns', String(Math.max(layout.columns, 1)))
+  tiles.style.setProperty('--grid-rows', String(layout.rows))
+  if (!layout.slots.length || updatedAt === undefined) {
+    tiles.replaceChildren(element('p', 'ルートで動いているエージェントはいません', 'empty tiles-empty'))
+    return
+  }
+  tiles.replaceChildren(...layout.slots.map(({ area, number, column, row, span, tile }) => {
     const caption = element('div', undefined, 'slot-caption')
     caption.append(element('kbd', `⌃⇧${number}`))
     if (area === 'main') caption.append(element('span', 'メイン', 'main-badge'))
-    const card = tile && updatedAt !== undefined
-      ? renderTile(tile, updatedAt, caption)
-      : element('article', undefined, 'tile tile-empty')
-    if (!tile) card.append(caption, element('strong', '空き'), element('span', 'エージェントを起動すると入る', 'empty'))
+    const card = renderTile(tile, updatedAt, caption)
     card.dataset.area = area
     if (area === 'grid') {
-      card.style.setProperty('--slot-column', String(column + 1))
+      card.style.setProperty('--slot-column', String(column + (layout.main ? 1 : 0)))
+      card.style.setProperty('--slot-span', String(span))
       card.style.setProperty('--slot-row', String(row))
     }
     return card

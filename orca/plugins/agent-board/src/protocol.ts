@@ -2,7 +2,7 @@ import { CONVERSATION, LAST_SNAPSHOT, REFRESH_WORKSPACE, SEND, SNAPSHOT, TAKT_ST
 
 type RootKind = 'work' | 'private'
 export type BoardScope = 'all' | RootKind
-export type Root = { name: string; kind: RootKind; path: string }
+export type Root = { name: string; kind: RootKind; path: string; ghConfigDir?: string }
 export type TaskLedger = {
   paneKey: string
   terminalHandle: string

@@ -7,8 +7,11 @@ const OPEN_FIELDS = ['headRefName', 'url', 'state', 'isDraft', 'statusCheckRollu
 const ALL_FIELDS = ['headRefName', 'url', 'state', 'isDraft', 'closedAt', 'mergedAt']
 export const PR_LIMIT = '200'
 
-export async function listPullRequests(repo: string, run: Exec = exec): Promise<PullRequest[]> {
-  const options = { timeoutMs: GH_TIMEOUT, env: { ...process.env, GH_PROMPT_DISABLED: '1' } }
+/** ghConfigDir, when given, becomes GH_CONFIG_DIR, so a repository that only another gh account can read is reachable. */
+export async function listPullRequests(repo: string, ghConfigDir?: string, run: Exec = exec): Promise<PullRequest[]> {
+  const env: NodeJS.ProcessEnv = { ...process.env, GH_PROMPT_DISABLED: '1' }
+  if (ghConfigDir) env.GH_CONFIG_DIR = ghConfigDir
+  const options = { timeoutMs: GH_TIMEOUT, env }
   const list = (state: string, fields: string[]) => run('gh', ['pr', 'list', '--repo', `github.com/${repo}`,
     '--state', state, '--limit', PR_LIMIT, '--json', fields.join(',')], options)
   const [open, all] = await Promise.all([list('open', OPEN_FIELDS), list('all', ALL_FIELDS)])

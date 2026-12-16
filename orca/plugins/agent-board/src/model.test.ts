@@ -64,6 +64,13 @@ describe('parseRootsSetting', () => {
     )
   })
 
+  test('an optional fourth column names the gh config folder, which must be absolute or start with ~', () => {
+    const text = ['a | work | ~/src/a | ~/.config/gh-example', 'b | work | ~/src/b | relative/gh', 'c | work | ~/src/c | /x | extra'].join('\n')
+    const result = parseRootsSetting(text, HOME)
+    assert.deepEqual(result.roots, [{ name: 'a', kind: 'work', path: `${HOME}/src/a`, ghConfigDir: `${HOME}/.config/gh-example` }])
+    assert.deepEqual(result.errors.map(({ line }) => line), [2, 3])
+  })
+
   test('only a leading ~ expands; an absolute path stays as written', () => {
     const result = parseRootsSetting('x | work | /srv/example-root', HOME)
     assert.deepEqual(result.roots, [{ name: 'x', kind: 'work', path: '/srv/example-root' }])
