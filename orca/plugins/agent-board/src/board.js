@@ -8,7 +8,7 @@ import { agentMark, GROUP_LABELS, groupMark, renderMark, runMark } from './marks
 import { ANSWER_DIALOG, CONVERSATION, READ_DIALOG, RENAME_TILE, SAVE_TILE_NUMBERS, SEND, TAKT_STEPS, TILE_MEMORY } from './requests.js'
 import { createSender } from './sender.js'
 import {
-  boardShortcut, cycleTarget, numberTiles, placeChildren, resolveSelection, sendAddress, sendModes, targetKey, tileNumberForKey, tileSlots
+  boardShortcut, cycleTarget, neighborTile, numberTiles, placeChildren, resolveSelection, sendAddress, sendModes, targetKey, tileNumberForKey, tileSlots
 } from './tiles.js'
 import { AGENT_LABELS, RUN_LABELS, boardTime, childAgentLine, duration, element as createElement,
   FOLD_PROGRESS_LINES, gitLabel, linkedRunLine, newestMessageKey, prLabel, progressSummary, renderDialog, renderHistory, runSegments, selectedTargetLabel, targetLabels, thinkingLabel, tileName } from './tile-view.js'
@@ -387,12 +387,18 @@ function createHistoryView(key) {
   function restore() {
     if (scroll.clientHeight) scroll.scrollTop = followEnd ? scroll.scrollHeight : scrollTop
   }
+  /** Scrolls the conversation by most of what it shows; up at the top loads older messages, as the wheel does.
+   * @param {-1 | 1} direction */
+  function page(direction) {
+    if (direction < 0 && scroll.scrollTop === 0) loadOlder()
+    scroll.scrollBy({ top: direction * Math.max(40, scroll.clientHeight * 0.8) })
+  }
   /** @param {'scroll'} _control */
   function restoreFocus(_control) {
     scroll.focus({ preventScroll: true })
   }
   return {
-    node, remember, restore, restoreFocus,
+    node, remember, restore, restoreFocus, page,
     get drawnWorking() { return drawnWorking },
     /** @param {Element | null} active */
     focusedControl(active) {
@@ -528,7 +534,6 @@ function renderSlots() {
   const layout = tileSlots(tiled)
   tiles.dataset.main = String(layout.main)
   tiles.style.setProperty('--grid-columns', String(Math.max(layout.columns, 1)))
-  tiles.style.setProperty('--grid-rows', String(layout.rows))
   if (!layout.slots.length || updatedAt === undefined) {
     tiles.replaceChildren(element('p', 'ルートで動いているエージェントはいません', 'empty tiles-empty'))
     return
@@ -973,6 +978,24 @@ window.addEventListener('keydown', (event) => {
     if (!submit.disabled) composer.requestSubmit()
   } else if (shortcut.action === 'drawer') {
     setDrawer('toggle')
+  } else if (shortcut.action === 'message') {
+    if (!message.disabled) message.focus({ preventScroll: true })
+  } else if (shortcut.action === 'scroll') {
+    const key = detailKey ?? selection.key
+    if (key !== undefined) historyViews.get(key)?.page(shortcut.direction)
+  } else if (shortcut.action === 'move') {
+    if (detailKey) return
+    const boxes = [...selectionButtons].flatMap(([key, button]) => {
+      const card = button.closest('article')
+      if (!card) return []
+      const { left, top, right, bottom } = card.getBoundingClientRect()
+      return [{ key, left, top, right, bottom }]
+    })
+    const key = neighborTile(boxes, selection.key, shortcut.direction)
+    if (key === undefined || key === selection.key) return
+    selectRow(key)
+    if (document.activeElement !== message) selectionButtons.get(key)?.focus({ preventScroll: true })
+    scrollToSelectedTile(key)
   } else if (shortcut.action === 'tile') {
     const key = keysByNumber.get(shortcut.number)
     if (key === undefined) return
@@ -991,7 +1014,14 @@ window.addEventListener('keydown', (event) => {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return
   if (event.key === 'Escape') {
     const target = escapeTarget(detailKey !== undefined, drawerOpen)
-    if (target === null) return
+    if (target === null) {
+      // Esc leaves the message field for the selected tile, where the plain keys work again.
+      const button = selection.key === undefined ? undefined : selectionButtons.get(selection.key)
+      if (event.target !== message || !button) return
+      event.preventDefault()
+      button.focus({ preventScroll: true })
+      return
+    }
     event.preventDefault()
     if (target === 'detail') closeDetail()
     else setDrawer('close')

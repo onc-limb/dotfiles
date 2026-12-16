@@ -95,12 +95,19 @@ main { position: relative; flex: 1; min-height: 0; overflow: auto; }
   flex: 1;
   min-height: 0;
   display: grid;
-  /* Only the tiles that exist take room (tileSlots): the main tile on the left and the others in a grid. */
-  grid-template-columns: repeat(var(--grid-columns, 1), minmax(0, 1fr));
-  grid-template-rows: repeat(var(--grid-rows, 1), minmax(0, 1fr));
+  /* All tiles stand in one row (tileSlots), the main tile first; each keeps a readable width, and the row scrolls
+     sideways when it is wider than the board. */
+  --tile-min: 26rem;
+  grid-template-columns: repeat(var(--grid-columns, 1), minmax(var(--tile-min), 1fr));
+  grid-template-rows: minmax(0, 1fr);
   gap: var(--gap);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-padding-inline: 2px;
 }
-#tiles[data-main="true"] { grid-template-columns: minmax(0, 1.25fr) repeat(var(--grid-columns, 1), minmax(0, 1fr)); }
+#tiles[data-main="true"] {
+  grid-template-columns: minmax(calc(var(--tile-min) * 1.25), 1.25fr) repeat(var(--grid-columns, 1), minmax(var(--tile-min), 1fr));
+}
 #tiles[data-main="true"]:has(> .tile:only-child) { grid-template-columns: minmax(0, 1fr); }
 .tiles-empty { grid-column: 1 / -1; align-self: center; justify-self: center; }
 .tile {
@@ -263,18 +270,7 @@ summary { cursor: pointer; }
 #send:disabled { color: var(--text-muted); background: var(--bg); }
 #send-result { overflow-wrap: anywhere; }
 @media (max-width: 899px) {
-  #tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: minmax(18rem, 1fr);
-    grid-auto-rows: minmax(17.5rem, 1fr);
-  }
-  #tiles[data-main="true"], #tiles[data-main="true"]:has(> .tile:only-child) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    overflow: auto;
-    padding: 2px;
-  }
-  .tile[data-area="main"] { grid-area: 1 / 1 / 2 / -1; }
-  .tile[data-area="grid"] { grid-area: auto; }
+  #tiles { --tile-min: min(26rem, calc(100vw - 2rem)); }
 }
 @media (max-width: 38rem) {
   .detail-columns { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(10rem, 1fr) minmax(10rem, 1fr); }

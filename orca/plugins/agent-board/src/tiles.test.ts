@@ -5,7 +5,7 @@ import { groupAndSort } from './model'
 import type { Agent, TaktRun, TaskRow } from './protocol'
 import {
   defaultTarget, numberTiles, resolveSelection, sendModes, targetCandidates, targetKey,
-  boardShortcut, cycleTarget, tileNumberForKey
+  boardShortcut, cycleTarget, neighborTile, tileNumberForKey
 } from './tiles.js'
 
 const HOUR = 60 * 60 * 1000
@@ -212,5 +212,47 @@ describe('boardShortcut', () => {
     assert.deepEqual(boardShortcut({ ...keys, key: 'ArrowUp', code: 'ArrowUp', altKey: true }, assigned(3)), { action: 'target', direction: -1 })
     assert.deepEqual(boardShortcut({ ...keys, key: 'ArrowDown', code: 'ArrowDown', altKey: true }, assigned(3)), { action: 'target', direction: 1 })
     assert.equal(boardShortcut({ ...keys, key: 'ArrowDown', code: 'ArrowDown' }, assigned(3)), null)
+  })
+})
+
+describe('panel keys', () => {
+  const keys = { altKey: false, ctrlKey: true, metaKey: false, shiftKey: true }
+
+  test('Ctrl+Shift with an arrow moves the selection, J and K scroll, and M goes to the message field', () => {
+    assert.deepEqual(boardShortcut({ ...keys, key: 'ArrowLeft', code: 'ArrowLeft' }, assigned(3)), { action: 'move', direction: 'left' })
+    assert.deepEqual(boardShortcut({ ...keys, key: 'ArrowDown', code: 'ArrowDown' }, assigned(3)), { action: 'move', direction: 'down' })
+    assert.deepEqual(boardShortcut({ ...keys, key: 'J', code: 'KeyJ' }, assigned(3)), { action: 'scroll', direction: 1 })
+    assert.deepEqual(boardShortcut({ ...keys, key: 'K', code: 'KeyK' }, assigned(3)), { action: 'scroll', direction: -1 })
+    assert.deepEqual(boardShortcut({ ...keys, key: 'M', code: 'KeyM' }, assigned(3)), { action: 'message' })
+    assert.equal(boardShortcut({ ...keys, key: 'ArrowLeft', code: 'ArrowLeft', shiftKey: false }, assigned(3)), null)
+    assert.equal(boardShortcut({ ...keys, key: 'J', code: 'KeyJ', metaKey: true }, assigned(3)), null)
+    assert.equal(boardShortcut({ ...keys, key: 'M', code: 'KeyM', isComposing: true }, assigned(3)), null)
+  })
+
+  // A main tile on the left, two tiles stacked beside it, and one more below on the right.
+  const boxes = [
+    { key: 'main', left: 0, top: 0, right: 500, bottom: 600 },
+    { key: 'a', left: 500, top: 0, right: 800, bottom: 300 },
+    { key: 'b', left: 800, top: 0, right: 1100, bottom: 300 },
+    { key: 'c', left: 500, top: 300, right: 800, bottom: 600 }
+  ]
+
+  test('an arrow chooses the nearest tile that way, preferring one in line', () => {
+    assert.equal(neighborTile(boxes, 'main', 'right'), 'a')
+    assert.equal(neighborTile(boxes, 'a', 'right'), 'b')
+    assert.equal(neighborTile(boxes, 'a', 'down'), 'c')
+    assert.equal(neighborTile(boxes, 'c', 'up'), 'a')
+    assert.equal(neighborTile(boxes, 'c', 'left'), 'main')
+    assert.equal(neighborTile(boxes, 'b', 'left'), 'a')
+  })
+
+  test('at the edge nothing is chosen, and with nothing selected the first tile is', () => {
+    assert.equal(neighborTile(boxes, 'main', 'left'), undefined)
+    assert.equal(neighborTile(boxes, 'b', 'up'), undefined)
+    // The main tile is as tall as both rows, so nothing lies above or below it.
+    assert.equal(neighborTile(boxes, 'main', 'up'), undefined)
+    assert.equal(neighborTile(boxes, 'main', 'down'), undefined)
+    assert.equal(neighborTile(boxes, undefined, 'down'), 'main')
+    assert.equal(neighborTile([], undefined, 'down'), undefined)
   })
 })

@@ -125,38 +125,34 @@ describe('tileSlots', () => {
     [slot.number, slot.area === 'main' ? 'main' : `grid ${slot.row}-${slot.column}${slot.span > 1 ? ` span ${slot.span}` : ''}`])
   const shape = ({ main, columns, rows }: ReturnType<typeof tileSlots>) => ({ main, columns, rows })
 
-  test('seven tiles: number 1 is the main tile and 2 to 7 fill a 3 by 2 grid from the top row, left first', () => {
+  test('seven tiles: number 1 is the main tile and 2 to 7 follow it in one row, in order', () => {
     const { tiles } = numberTiles(new Map(), candidates('A', 'B', 'C', 'D', 'E', 'F', 'G'))
     const layout = tileSlots(tiles)
-    assert.deepEqual(shape(layout), { main: true, columns: 3, rows: 2 })
+    assert.deepEqual(shape(layout), { main: true, columns: 6, rows: 1 })
     assert.deepEqual(places(layout), [
-      [1, 'main'], [2, 'grid 1-1'], [3, 'grid 1-2'], [4, 'grid 1-3'], [5, 'grid 2-1'], [6, 'grid 2-2'], [7, 'grid 2-3']
+      [1, 'main'], [2, 'grid 1-1'], [3, 'grid 1-2'], [4, 'grid 1-3'], [5, 'grid 1-4'], [6, 'grid 1-5'], [7, 'grid 1-6']
     ])
     assert.deepEqual(layout.slots.map(({ tile }) => tile.row.key), ['A', 'B', 'C', 'D', 'E', 'F', 'G'])
   })
 
-  test('only the tiles that exist take room, and the grid shrinks to fit them', () => {
+  test('only the tiles that exist take room, never in a second row', () => {
     const layoutOf = (...keys: string[]) => tileSlots(numberTiles(new Map(), candidates(...keys)).tiles)
     assert.deepEqual([shape(layoutOf('A')), places(layoutOf('A'))], [{ main: true, columns: 0, rows: 1 }, [[1, 'main']]])
     assert.deepEqual([shape(layoutOf('A', 'B')), places(layoutOf('A', 'B'))],
       [{ main: true, columns: 1, rows: 1 }, [[1, 'main'], [2, 'grid 1-1']]])
-    assert.deepEqual([shape(layoutOf('A', 'B', 'C')), places(layoutOf('A', 'B', 'C'))],
-      [{ main: true, columns: 1, rows: 2 }, [[1, 'main'], [2, 'grid 1-1'], [3, 'grid 2-1']]])
-    assert.deepEqual([shape(layoutOf('A', 'B', 'C', 'D')), places(layoutOf('A', 'B', 'C', 'D'))],
-      [{ main: true, columns: 2, rows: 2 }, [[1, 'main'], [2, 'grid 1-1'], [3, 'grid 1-2'], [4, 'grid 2-1 span 2']]])
-    assert.deepEqual(places(layoutOf('A', 'B', 'C', 'D', 'E', 'F')),
-      [[1, 'main'], [2, 'grid 1-1'], [3, 'grid 1-2'], [4, 'grid 1-3'], [5, 'grid 2-1'], [6, 'grid 2-2 span 2']])
+    assert.deepEqual([shape(layoutOf('A', 'B', 'C', 'D', 'E')), places(layoutOf('A', 'B', 'C', 'D', 'E'))],
+      [{ main: true, columns: 4, rows: 1 }, [[1, 'main'], [2, 'grid 1-1'], [3, 'grid 1-2'], [4, 'grid 1-3'], [5, 'grid 1-4']]])
   })
 
   test('each number keeps its place: a number that is not shown leaves its place blank', () => {
     const { tiles } = numberTiles(assigned({ A: 1, B: 2, D: 4 }), candidates('B', 'A', 'D'))
     const layout = tileSlots(tiles)
-    assert.deepEqual(shape(layout), { main: true, columns: 2, rows: 2 })
-    assert.deepEqual(places(layout), [[1, 'main'], [2, 'grid 1-1'], [4, 'grid 2-1 span 2']], '3 stays blank at 1-2')
+    assert.deepEqual(shape(layout), { main: true, columns: 3, rows: 1 })
+    assert.deepEqual(places(layout), [[1, 'main'], [2, 'grid 1-1'], [4, 'grid 1-3']], '3 stays blank at 1-2')
 
     const without = tileSlots(numberTiles(assigned({ A: 3, B: 7 }), candidates('B', 'A')).tiles)
-    assert.deepEqual(shape(without), { main: true, columns: 3, rows: 2 }, 'the main place stays, blank')
-    assert.deepEqual(places(without), [[3, 'grid 1-2'], [7, 'grid 2-3']])
+    assert.deepEqual(shape(without), { main: true, columns: 6, rows: 1 }, 'the main place stays, blank')
+    assert.deepEqual(places(without), [[3, 'grid 1-2'], [7, 'grid 1-6']])
   })
 
   test('when a tile leaves, the others stay in their places, and the next new tile takes the blank one', () => {
@@ -172,7 +168,7 @@ describe('tileSlots', () => {
   test('when the highest tile leaves the board shrinks without moving the others out of order', () => {
     const first = numberTiles(new Map(), candidates('A', 'B', 'C', 'D'))
     const left = numberTiles(first.remembered, candidates('A', 'B', 'C'))
-    assert.deepEqual(places(tileSlots(left.tiles)), [[1, 'main'], [2, 'grid 1-1'], [3, 'grid 2-1']])
+    assert.deepEqual(places(tileSlots(left.tiles)), [[1, 'main'], [2, 'grid 1-1'], [3, 'grid 1-2']])
   })
 
   test('a board without tiles has no slots', () => {
