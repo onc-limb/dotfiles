@@ -4,6 +4,24 @@ import { mainlinePosition } from './run-state.js'
 /** @typedef {import('./protocol').ConversationMessage} ConversationMessage */
 /** @typedef {import('./protocol').StepLogEntry} StepLogEntry */
 
+export const SHORT_NAME_LENGTH = 20
+
+/** A name short enough for one line: the first sentence of the first line, cut at SHORT_NAME_LENGTH characters.
+ * Orca names a conversation after its first message, which can run to a paragraph.
+ * @param {string | null | undefined} text */
+export function shortTitle(text) {
+  const line = (text ?? '').split(/\r?\n/).map((part) => part.trim()).find(Boolean) ?? ''
+  const end = line.search(/[。．！？]/)
+  const sentence = Array.from((end > 0 ? line.slice(0, end) : line).trim())
+  return sentence.length > SHORT_NAME_LENGTH ? `${sentence.slice(0, SHORT_NAME_LENGTH - 1).join('').trimEnd()}…` : sentence.join('')
+}
+
+/** The name a tile shows: the one given on the board, or else the short form of the name it came with.
+ * @param {{key: string, name: string}} row @param {ReadonlyMap<string, string>} [names] */
+export function tileName(row, names) {
+  return names?.get(row.key) ?? (shortTitle(row.name) || 'エージェント')
+}
+
 export const AGENT_LABELS = { working: '作業中', waiting: '返事待ち', permission: '許可待ち', done: '完了', unknown: '状態不明' }
 
 /** @param {import('./tiles.js').Target[]} targets */
@@ -12,7 +30,7 @@ export function targetLabels(targets) {
     if (target.kind === 'takt') return `TAKT ${target.run.name} · ${target.run.progress?.current?.step ?? 'ステップ不明'}`
     const { agent, state, title } = target.agent
     const channel = target.kind === 'chat' ? 'チャット' : 'ターミナル'
-    return [agent ?? '種類不明', channel, AGENT_LABELS[state], title?.trim()].filter(Boolean).join(' · ')
+    return [agent ?? '種類不明', channel, AGENT_LABELS[state], shortTitle(title)].filter(Boolean).join(' · ')
   })
   const counts = new Map()
   for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1)
@@ -38,12 +56,15 @@ export function targetLabels(targets) {
   }))
 }
 
-/** @param {Pick<ReturnType<typeof import('./tiles.js').resolveSelection>, 'target' | 'row' | 'number' | 'targetError'>} selection
- * @param {ReadonlyMap<string, string>} labels */
-export function selectedTargetLabel({ target, row, number, targetError }, labels) {
+/** The recipient line: the tile's number and name, and which of its agents only when it has more than one.
+ * @param {Pick<ReturnType<typeof import('./tiles.js').resolveSelection>, 'target' | 'row' | 'number' | 'targetError' | 'candidates'>} selection
+ * @param {ReadonlyMap<string, string>} labels @param {ReadonlyMap<string, string>} [names] */
+export function selectedTargetLabel({ target, row, number, targetError, candidates }, labels, names) {
   if (!row) return targetError ?? '送り先を選んでください'
+  const name = tileName(row, names)
+  if (target && candidates.length === 1) return `送り先 ［${number}］ ${name}`
   const recipient = target ? labels.get(targetKey(target)) : targetError ?? '選べる相手がいません'
-  return `送り先 ［${number}］ ${row.name} → ${recipient}`
+  return `送り先 ［${number}］ ${name} → ${recipient}`
 }
 
 /** @type {Record<string, string>} */

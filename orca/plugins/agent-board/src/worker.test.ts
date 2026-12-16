@@ -1,12 +1,12 @@
 import { setImmediate } from 'node:timers/promises'
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { createActivate } from './worker'
-import { LAST_SNAPSHOT, REFRESH_WORKSPACE, SNAPSHOT } from './requests.js'
+import { LAST_SNAPSHOT, REFRESH_WORKSPACE, RENAME_TILE, SAVE_TILE_NUMBERS, SNAPSHOT, TILE_MEMORY } from './requests.js'
 import { listSessions, listWorkspaces } from './adapters/host'
 import { listWorktrees } from './adapters/orca'
 import { SOURCE_TIMEOUT } from './adapters/exec'
 import { UnsafeTaktPathError } from './adapters/takt'
-import type { Agent, BoardSnapshot, PullRequest, TaktProject, TaskLedger, Workspace, Worktree } from './protocol'
+import type { Agent, BoardSnapshot, PullRequest, TaktProject, TaskLedger, TileMemory, TileNumberEntry, Workspace, Worktree } from './protocol'
 
 const HOME = '/home/example'
 const ROOT = `${HOME}/src/example-root`
@@ -43,7 +43,8 @@ function mountBoard(host: ReturnType<typeof mockHost>, overrides: Partial<Parame
       readTaktProject: async () => null, listGoals: async () => [],
       readGitHubRepository: async () => null, readGitStatus: async () => ({ dirty: false, unpushed: 0 }),
       listPullRequests: async () => [], listLedgers: async () => [], listLaunchers: async () => [],
-      readLastSnapshot: async () => null, writeLastSnapshot: async () => {}, ...overrides
+      readLastSnapshot: async () => null, writeLastSnapshot: async () => {},
+      readTileMemory: async () => ({ numbers: {}, names: {} }), writeTileMemory: async () => {}, ...overrides
     })
   }, { host })
 }
@@ -203,6 +204,40 @@ test('a failed TAKT read keeps its last runs, and a failed git read leaves git u
     const sources = failed.errors.map(({ source }) => source).sort()
     assert.deepEqual(sources, ['git', 'takt'])
     assert.ok(failed.errors.find(({ source }) => source === 'git')?.message.includes(MAIN))
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('keeps tile numbers per view and names given on the board, writing the whole memory each time', async () => {
+  const host = mockHost({ settings: { roots: rootsSetting }, results: { 'workspace.list': () => ({ workspaces: [], truncated: false }) } })
+  const written: TileMemory[] = []
+  let reads = 0
+  const worker = await mountBoard(host, {
+    readTileMemory: async () => {
+      reads += 1
+      return { numbers: { old: [['pane-old', 2, 1]] }, names: {} }
+    },
+    writeTileMemory: async (_path, memory) => { written.push(memory) }
+  })
+  const invalid = (error: unknown) => (error as { code?: string }).code === 'invalid_params'
+  try {
+    assert.deepEqual(await worker.request(TILE_MEMORY, {}), { numbers: { old: [['pane-old', 2, 1]] }, names: {} })
+    const entries: TileNumberEntry[] = [['pane-a', 1, NOW], ['pane-b', 3, NOW]]
+    await worker.request(SAVE_TILE_NUMBERS, { view: 'all', numbers: entries })
+    assert.equal(await worker.request(RENAME_TILE, { key: 'pane-a', name: '  ログイン\n修正 ' }), 'ログイン 修正')
+    const memory = await worker.request(TILE_MEMORY, {})
+    assert.deepEqual(memory.numbers, { old: [['pane-old', 2, 1]], all: entries })
+    assert.deepEqual(memory.names, { 'pane-a': { name: 'ログイン 修正', savedAt: NOW } })
+    assert.deepEqual(written.at(-1), memory)
+    assert.equal(await worker.request(RENAME_TILE, { key: 'pane-a', name: '' }), null, 'an empty name takes it away')
+    assert.deepEqual(written.at(-1)?.names, {})
+    assert.equal(reads, 1, 'the file is read once')
+
+    await assert.rejects(worker.request(SAVE_TILE_NUMBERS, { view: 'all', numbers: [['pane-a', 'one', NOW]] as never }), invalid)
+    await assert.rejects(worker.request(RENAME_TILE, { key: '', name: 'x' }), invalid)
+    await assert.rejects(worker.request(RENAME_TILE, { key: 'pane-a', name: 3 as never }), invalid)
+    assert.equal(written.length, 3)
   } finally {
     await worker.deactivate()
   }

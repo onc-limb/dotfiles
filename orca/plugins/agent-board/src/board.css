@@ -118,8 +118,12 @@ main { position: relative; flex: 1; min-height: 0; overflow: auto; }
 .tile[data-selected="true"] { outline: 2px solid var(--tone-working); }
 .tile-heading { padding: 0.55rem var(--gap); min-height: 0; overflow: auto; }
 /* The key cap sits on the title's line, so the state badge stays inside the heading's 40% on short tiles. */
-.tile-heading:has(> .slot-caption) { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 0.4rem; align-content: start; align-items: center; }
-.tile-heading > :not(.slot-caption):not(.tile-select) { grid-column: 1 / -1; }
+.tile-heading:has(> .slot-caption) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 0.4rem; align-content: start; align-items: center; }
+.tile-heading > :not(.slot-caption):not(.tile-select):not(.tile-name-input):not(.tile-rename) { grid-column: 1 / -1; }
+.tile-rename { padding: 0 0.35rem; border: 0; background: none; color: var(--text-muted); font-size: 0.85rem; line-height: 1.4; opacity: 0.55; }
+.tile:hover .tile-rename, .tile-rename:focus-visible { opacity: 1; }
+.tile-rename:hover { color: var(--text); }
+.tile-name-input { box-sizing: border-box; width: 100%; min-width: 0; font: inherit; font-weight: 700; padding: 0.05rem 0.3rem; }
 .tile-heading > .slot-caption { margin-block-end: 0; }
 /* The name stays on one line (the whole name is in the tooltip), so it cannot push the state out of view. */
 .tile-heading > .tile-select { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
