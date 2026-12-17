@@ -168,6 +168,15 @@ main() {
     info "  Use /install-template skill to install templates to your projects"
 
     echo ""
+    if command -v cargo >/dev/null 2>&1; then
+        local crate="$DOTFILES_DIR/tui/agent-dashboard"
+        if ! ( cd "$crate" && CARGO_TARGET_DIR="$crate/target" cargo build --release --locked --manifest-path "$crate/Cargo.toml" ); then
+            warn "Could not build agent-dashboard"
+        fi
+    else
+        warn "cargo unavailable; skipping agent-dashboard build"
+    fi
+
     echo "========================================"
     echo "  Installation Complete!"
     echo "========================================"
