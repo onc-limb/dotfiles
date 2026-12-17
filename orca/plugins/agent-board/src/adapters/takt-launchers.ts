@@ -17,12 +17,13 @@ export function launcherDirectory(home: string, env: NodeJS.ProcessEnv) {
 export function parseLauncher(text: string): TaktLauncher {
   const value = parseJson(text, 'TAKT launcher record')
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new InvalidLauncherFieldsError()
-  const { paneKey, terminalHandle, projectPath, pid, startedAt, endedAt } = value as Record<string, unknown>
+  const { paneKey, terminalHandle, projectPath, worktreePath, pid, startedAt, endedAt } = value as Record<string, unknown>
   if (typeof paneKey !== 'string' || !paneKey.trim() || (terminalHandle !== null && typeof terminalHandle !== 'string') ||
       typeof projectPath !== 'string' || !isAbsolute(projectPath) || typeof pid !== 'number' ||
+      (worktreePath !== undefined && (typeof worktreePath !== 'string' || !isAbsolute(worktreePath))) ||
       !Number.isSafeInteger(pid) || pid <= 0 || !isIsoTimestamp(startedAt) ||
       (endedAt !== null && !isIsoTimestamp(endedAt))) throw new InvalidLauncherFieldsError()
-  return { paneKey, terminalHandle, projectPath, pid, startedAt, endedAt }
+  return { paneKey, terminalHandle, projectPath, ...(typeof worktreePath === 'string' ? { worktreePath } : {}), pid, startedAt, endedAt }
 }
 
 export function listLaunchers(home: string, env: NodeJS.ProcessEnv, onSkip: (file: string, error: unknown) => void) {

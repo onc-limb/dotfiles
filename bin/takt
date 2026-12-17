@@ -317,7 +317,7 @@ archive_runs() {
 
 launcher_record=''
 write_launcher_record() {
-  python3 - "$launcher_record" "$main_checkout" "$$" <<'PY'
+  python3 - "$launcher_record" "$main_checkout" "$$" "$project" <<'PY'
 import json
 import os
 import sys
@@ -325,7 +325,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-record, project, pid = sys.argv[1:]
+record, project, pid, worktree = sys.argv[1:]
 now = datetime.now(timezone.utc)
 timestamp = now.isoformat(timespec="milliseconds")
 temporary = None
@@ -343,6 +343,8 @@ try:
             "paneKey": os.environ["ORCA_AGENT_PANE"],
             "terminalHandle": os.environ.get("ORCA_TERMINAL_HANDLE") or None,
             "projectPath": str(Path(project).resolve()),
+            # Where takt runs: the main checkout, or the linked worktree takt-wt runs a pipeline in.
+            "worktreePath": str(Path(worktree).resolve()),
             "pid": int(pid),
             "startedAt": timestamp,
             "endedAt": None,

@@ -34,6 +34,16 @@ describe('parseLauncher', () => {
     assert.deepEqual(parseLauncher(JSON.stringify(ended)), ended)
   })
 
+  test('reads the worktree takt ran in, and accepts a record written before bin/takt noted it', () => {
+    const worktree = '/home/example/src/example-root/worktrees/example-project/login-fix'
+    assert.equal(parseLauncher(JSON.stringify(record({ worktreePath: worktree }))).worktreePath, worktree)
+    assert.ok(!('worktreePath' in parseLauncher(JSON.stringify(record()))))
+    for (const value of ['relative/login-fix', 42, null]) {
+      assert.throws(() => parseLauncher(JSON.stringify(record({ worktreePath: value }))),
+        (error: unknown) => error instanceof Error && error.name === 'InvalidLauncherFieldsError')
+    }
+  })
+
   test('accepts a missing terminal handle written as null', () => {
     assert.equal(parseLauncher(JSON.stringify(record({ terminalHandle: null }))).terminalHandle, null)
   })

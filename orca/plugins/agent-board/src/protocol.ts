@@ -20,6 +20,8 @@ export type TaktLauncher = {
   paneKey: string
   terminalHandle: string | null
   projectPath: string
+  // Where takt ran (a linked worktree for takt-wt); missing in records written before bin/takt noted it.
+  worktreePath?: string
   pid: number
   startedAt: string
   endedAt: string | null
@@ -97,7 +99,9 @@ export type TaktTask = {
   runSlug?: string
   runPath?: string
 }
-export type TaktProject = { projectPath: string; tasks: TaktTask[] }
+// pipeline: runs takt-wt started with `takt --pipeline` in a linked worktree, read from its .takt/runs (no tasks.yaml);
+// checkoutPath is the main checkout the worktree belongs to.
+export type TaktProject = { projectPath: string; tasks: TaktTask[]; pipeline?: { checkoutPath: string | null } }
 export type TaktRun = TaktTask & { key: string; sessions: Session[]; pr: PullRequest | null }
 export type OlsGoal = {
   gid: string

@@ -87,7 +87,9 @@ agent-task example-project login-fix --name "ログインの修正" --prompt "�
 - 結び付いた TAKT はゴール ID またはタスク名、状態、本筋のステップ位置、経過時間、PR の状態を 1 実行につき 1 行表示します。失敗、CI の失敗、変更要求は要対応に数えます。呼び出し元がいなくなった実行は、表示期間中はプロジェクトの行に戻ります。
 - PR のある実行は、PR がマージされるか閉じられるまで残ります。PR が無ければ、実行中・待ち・失敗は残り、完了した実行は完了から 24 時間を超えると消えます。TAKT の一覧から無くなった実行も消えます。
 
-`bin/takt` は、Orca の paneKey を引き継いでワークフローを起動した場合、`~/.local/state/agent-board/takt-launchers/` に JSON を書き、終了時に `endedAt` を更新します。ターミナルとプラグインの両方で `AGENT_BOARD_TAKT_LAUNCHER_DIR` を設定すると置き場を変更できます。記録には `paneKey`、`terminalHandle`（無ければ null）、本体チェックアウトの実パス `projectPath`、ラッパーの `pid`、UTC の `startedAt` と `endedAt`（起動中は null）が入ります。ボードは実行の開始時刻を含む同じプロジェクトの記録のうち、最も新しく始まった記録を使います。
+`bin/takt` は、Orca の paneKey を引き継いでワークフローを起動した場合、`~/.local/state/agent-board/takt-launchers/` に JSON を書き、終了時に `endedAt` を更新します。ターミナルとプラグインの両方で `AGENT_BOARD_TAKT_LAUNCHER_DIR` を設定すると置き場を変更できます。記録には `paneKey`、`terminalHandle`（無ければ null）、本体チェックアウトの実パス `projectPath`、TAKT を動かした場所の実パス `worktreePath`、ラッパーの `pid`、UTC の `startedAt` と `endedAt`（起動中は null）が入ります。ボードは実行の開始時刻を含む同じプロジェクトの記録のうち、最も新しく始まった記録を使います。
+
+`takt-wt` は worktree の中で `takt --pipeline` を直接動かすので、その実行は `.takt/tasks.yaml` に載りません。ボードは、`tasks.yaml` の無い worktree については `.takt/runs/*/meta.json` から新しい順に 5 件を読み、状態・ステップ・経過時間を出します。名前は指示に書かれたタスクのフォルダ名（無ければ実行のフォルダ名）、ブランチは worktree が今チェックアウトしているブランチです。この実行は、`worktreePath` が同じ worktree を指す記録に結び付けます。`worktreePath` の無い古い記録では、worktree の本体チェックアウトと `projectPath` が同じ記録を使います。takt-mcp は `tasks.yaml` の実行しか扱わないので、この実行にはボードから指示を送れません。
 
 #### 注意
 

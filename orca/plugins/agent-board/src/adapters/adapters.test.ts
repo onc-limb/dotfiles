@@ -3,7 +3,7 @@ import { assert, describe, test } from 'orca/testing'
 import { mkdir, readdir, rm, stat, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AdapterTimeoutError, CommandFailedError, exec, JsonParseError, withTimeout } from './exec'
-import { createTaskListCache, listTaktTasks, readTaktProject, UnsafeTaktPathError } from './takt'
+import { createTaskListCache, listTaktTasks, PIPELINE_RUNS, readPipelineRuns, readTaktProject, UnsafeTaktPathError } from './takt'
 import { listWorktrees } from './orca'
 import { listGoals } from './ols'
 import { listPullRequests } from './github'
@@ -38,6 +38,78 @@ describe('withTimeout', () => {
 
   test('passes the result through when the work finishes in time', async () => {
     assert.equal(await withTimeout(Promise.resolve('ok'), 1000, 'git'), 'ok')
+  })
+})
+
+describe('readPipelineRuns', () => {
+  // A worktree of example-project that takt-wt ran pipelines in: a .git file pointing to the main checkout and run folders.
+  const meta = (task: string, status: string, startTime: string, extra: Record<string, unknown> = {}) => ({
+    task, status, currentIteration: 2, startTime, updatedAt: startTime,
+    stepExecutions: [{ workflow: 'example-workflow', step: 'develop', count: 2 }], ...extra
+  })
+  const order = (dir: string) => `Implement using only the files in \`.takt/tasks/${dir}\`.\nPrimary spec: example`
+
+  test('reads the newest runs with their task folder, branch, progress and main checkout', async () => {
+    await fixtureFiles(async (base, write) => {
+      const checkout = join(base, 'example-project')
+      const worktree = join(base, 'worktrees/login-fix')
+      await write('worktrees/login-fix/.git', `gitdir: ${checkout}/.git/worktrees/login-fix\n`)
+      await write('example-project/.git/worktrees/login-fix/HEAD', 'ref: refs/heads/feature/login-fix\n')
+      await write('worktrees/login-fix/.takt/runs/20260115-100000-implement-using-only-the-files/meta.json',
+        meta(order('20260115-login-a'), 'completed', '2026-01-15T10:00:00.000Z', { endTime: '2026-01-15T10:20:00.000Z' }))
+      await write('worktrees/login-fix/.takt/runs/20260115-110000-implement-using-only-the-files/meta.json',
+        meta(order('20260115-login-b'), 'running', '2026-01-15T11:00:00.000Z'))
+      await write('worktrees/login-fix/.takt/runs/20260115-110500-implement-using-only-the-files/meta.json', '{"status": ')
+      await write('worktrees/login-fix/.takt/runs/20260115-111000-free-text/meta.json',
+        meta('Fix the login button', 'failed', '2026-01-15T11:10:00.000Z'))
+      await write('worktrees/login-fix/.takt/runs/20260115-111000-free-text/interventions.jsonl',
+        JSON.stringify({ type: 'issued', instructionId: 1 }))
+      const now = Date.parse('2026-01-15T11:20:00.000Z')
+      const found = await readPipelineRuns(worktree, now)
+      assert.deepEqual(found?.pipeline, { checkoutPath: checkout })
+      assert.equal(found?.projectPath, worktree)
+      assert.deepEqual(found?.tasks.map(({ name, kind, branch, worktreePath, startedAt, completedAt }) =>
+        ({ name, kind, branch, worktreePath, startedAt, completedAt })), [
+        { name: '20260115-111000-free-text', kind: 'failed', branch: 'feature/login-fix', worktreePath: worktree,
+          startedAt: Date.parse('2026-01-15T11:10:00.000Z'), completedAt: null },
+        { name: '20260115-login-b', kind: 'running', branch: 'feature/login-fix', worktreePath: worktree,
+          startedAt: Date.parse('2026-01-15T11:00:00.000Z'), completedAt: null },
+        { name: '20260115-login-a', kind: 'completed', branch: 'feature/login-fix', worktreePath: worktree,
+          startedAt: Date.parse('2026-01-15T10:00:00.000Z'), completedAt: Date.parse('2026-01-15T10:20:00.000Z') }
+      ], 'newest first, a half-written meta.json skipped')
+      const running = found?.tasks[1]
+      assert.deepEqual(running?.progress?.current, { workflow: 'example-workflow', step: 'develop' })
+      assert.equal(running?.runPath, join(worktree, '.takt/runs/20260115-110000-implement-using-only-the-files'))
+      assert.equal(found?.tasks[0].instructions?.pending, 1)
+    })
+  })
+
+  test(`keeps only the newest ${PIPELINE_RUNS} runs`, async () => {
+    await fixtureFiles(async (base, write) => {
+      for (let minute = 10; minute < 10 + PIPELINE_RUNS + 2; minute += 1) {
+        await write(`login-fix/.takt/runs/20260115-10${minute}00-example/meta.json`,
+          meta('Fix the login button', 'completed', `2026-01-15T10:${minute}:00.000Z`))
+      }
+      const found = await readPipelineRuns(join(base, 'login-fix'), Date.parse('2026-01-15T12:00:00.000Z'))
+      assert.equal(found?.tasks.length, PIPELINE_RUNS)
+      assert.equal(found?.tasks[0].runSlug, `20260115-10${10 + PIPELINE_RUNS + 1}00-example`)
+      assert.deepEqual(found?.pipeline, { checkoutPath: null }, 'no .git file: the main checkout is unknown')
+      assert.equal(found?.tasks[0].branch, null)
+    })
+  })
+
+  test('is null for a worktree with a tasks.yaml or without runs, and refuses a linked .takt', async () => {
+    await fixtureFiles(async (base, write) => {
+      await write('queued/.takt/tasks.yaml', 'tasks: []')
+      await write('queued/.takt/runs/20260115-100000-example/meta.json', meta('x', 'running', '2026-01-15T10:00:00.000Z'))
+      await write('empty/.takt/config.yaml', '')
+      assert.equal(await readPipelineRuns(join(base, 'queued'), 0), null)
+      assert.equal(await readPipelineRuns(join(base, 'empty'), 0), null)
+      assert.equal(await readPipelineRuns(join(base, 'missing'), 0), null)
+      await mkdir(join(base, 'linked'))
+      await symlink(join(base, 'queued/.takt'), join(base, 'linked/.takt'))
+      await assert.rejects(readPipelineRuns(join(base, 'linked'), 0), (error) => error instanceof UnsafeTaktPathError)
+    })
   })
 })
 
