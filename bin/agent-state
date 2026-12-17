@@ -347,10 +347,14 @@ def handle_hook(tool, data):
     # Claude's "waiting for your input" reminder after a finished turn is not a new request
     if event == "Notification" and data.get("notification_type") == "idle_prompt":
         state = None
+    transcript = data.get("transcript_path")
+    if not isinstance(transcript, str) or not transcript:
+        transcript = None
     fields = {
         "tool": tool,
         "profile": profile(),
         "session_id": data.get("session_id"),
+        "transcript": transcript,
         # セッションは起動したディレクトリに紐づく (claude --resume はそこからでないと見つからない)。
         # 途中で cd しても変わらないよう、起動時の値だけを記録する
         "cwd": data.get("cwd") if event == "SessionStart" else None,
@@ -358,8 +362,8 @@ def handle_hook(tool, data):
     }
     if event == "UserPromptSubmit" and data.get("prompt"):
         fields["task"] = one_line(data["prompt"], 200)
-    elif event == "SessionStart" and data.get("transcript_path"):
-        fields["task"] = one_line(last_prompt(tool, data["transcript_path"]), 200) or None
+    elif event == "SessionStart" and transcript:
+        fields["task"] = one_line(last_prompt(tool, transcript), 200) or None
     if event == "PreToolUse":
         fields["activity"] = activity(data)
     elif state == "done" or event == "UserPromptSubmit":
@@ -376,7 +380,7 @@ def handle_hook(tool, data):
         if pids or active_children(pane):
             fields["state"] = "watching"
     if tool == "codex":
-        model, ctx_pct, windows = codex_details(data.get("transcript_path") or "")
+        model, ctx_pct, windows = codex_details(transcript or "")
         fields.update({"model": model or data.get("model"), "ctx_pct": ctx_pct})
         write_quota("codex", windows)
     update_pane(fields)
