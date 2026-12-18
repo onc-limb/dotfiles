@@ -1,13 +1,15 @@
-use serde_json::{Map, Value};
+use crate::sync::recover;
+use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc, Condvar, Mutex, RwLock,
+    Arc, Condvar, Mutex, MutexGuard, RwLock,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::{
     adapters::{
@@ -22,7 +24,7 @@ use crate::{
         ols::list_goals,
         orca::{self, list_worktrees},
         snapshot_store::{last_snapshot_path, read_last_snapshot, write_last_snapshot},
-        takt::{TaskListCache, read_pipeline_runs, read_step_log, read_takt_project},
+        takt::{TaskListCache, read_pipeline_runs, read_step_log, read_takt_project, tell_run},
         takt_launchers::list_launchers,
         tile_memory::{
             clean_number_entries, clean_tile_name, empty_tile_memory, read_tile_memory,
@@ -30,14 +32,17 @@ use crate::{
         },
         transcript::read_pane_transcript,
     },
-    js::{trim, wire},
+    js::{non_blank, trim, wire},
     model::{
         LedgerActivity, TaskInputs, build_tasks, group_and_sort, observe_ledger_activity,
         parse_roots_setting, root_for_path,
     },
+    open_target::{load_board_files, open_target},
     paths::path_key,
     protocol::*,
     requests::*,
+    send::{self, SendInput, Target},
+    terminal_dialog::{self, Answer},
 };
 
 const HISTORY_CONCURRENCY: usize = 2;
@@ -89,6 +94,7 @@ pub struct BoardOptions {
     pub launcher_dir: Option<String>,
     pub now: Arc<dyn Fn() -> f64 + Send + Sync>,
     pub source_timeout_ms: u64,
+    pub mcp_timeout_ms: u64,
     pub github_timeout_ms: u64,
 }
 impl BoardOptions {
@@ -104,6 +110,7 @@ impl BoardOptions {
                 )
             }),
             source_timeout_ms: SOURCE_TIMEOUT,
+            mcp_timeout_ms: SOURCE_TIMEOUT,
             github_timeout_ms: GITHUB_SOURCE_TIMEOUT,
         }
     }
@@ -177,6 +184,49 @@ impl SnapshotWrite {
         self.signature = Some(signature);
         self.pending = Some(snapshot);
         !std::mem::replace(&mut self.writing, true)
+    }
+}
+
+struct RefreshTurn<'a> {
+    state: MutexGuard<'a, RefreshState>,
+    ready: &'a Condvar,
+}
+
+impl Deref for RefreshTurn<'_> {
+    type Target = RefreshState;
+
+    fn deref(&self) -> &Self::Target {
+        &self.state
+    }
+}
+
+impl DerefMut for RefreshTurn<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.state
+    }
+}
+
+impl Drop for RefreshTurn<'_> {
+    fn drop(&mut self) {
+        self.state.completed_refreshes += 1;
+        self.ready.notify_all();
+    }
+}
+
+struct SnapshotWriter<'a> {
+    write: &'a Mutex<SnapshotWrite>,
+    finished: &'a Condvar,
+    armed: bool,
+}
+
+impl Drop for SnapshotWriter<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            let mut state = recover(self.write.lock());
+            state.signature = None;
+            state.writing = false;
+            self.finished.notify_all();
+        }
     }
 }
 
@@ -260,8 +310,31 @@ fn skipped_message(prefix: &str, mut skipped: Vec<String>) -> Option<String> {
     (!skipped.is_empty()).then(|| format!("{prefix}: {}", skipped.join(", ")))
 }
 
-fn non_blank(value: &Value) -> Option<&str> {
-    value.as_str().filter(|value| !trim(value).is_empty())
+fn find_run<'a>(project: &'a TaktProject, path: &str, slug: &str) -> Option<&'a TaktTask> {
+    if project.project_path != path {
+        return None;
+    }
+    project
+        .tasks
+        .iter()
+        .find(|task| task.run_slug.as_deref() == Some(slug))
+}
+
+fn dialog_terminal<'a>(params: &Value, worktrees: &'a [Worktree]) -> Result<&'a str, BoardError> {
+    let invalid = || BoardError::InvalidParams("ボードにない Claude Code のターミナルです");
+    let id = non_blank(&params["orcaSessionId"]).ok_or_else(invalid)?;
+    worktrees
+        .iter()
+        .flat_map(|tree| &tree.agents)
+        .find_map(|agent| {
+            let terminal = agent.terminal_id.as_deref()?;
+            (agent.orca_session_id.as_deref() == Some(id)
+                && agent.agent.as_deref() == Some("claude")
+                && agent.channel == Some(Channel::Terminal)
+                && !trim(terminal).is_empty())
+            .then_some(terminal)
+        })
+        .ok_or_else(invalid)
 }
 
 impl Board {
@@ -288,7 +361,8 @@ impl Board {
             SNAPSHOT => Self::scope(params).map(|_| ()),
             REFRESH_WORKSPACE => Self::target(params).map(|_| ()),
             LAST_SNAPSHOT | CONVERSATION | TAKT_STEPS | TILE_MEMORY | SAVE_TILE_NUMBERS
-            | RENAME_TILE => Ok(()),
+            | RENAME_TILE | SEND | READ_DIALOG | ANSWER_DIALOG | CHECK_BOARD_FILES
+            | OPEN_TARGET => Ok(()),
             _ => Err(BoardError::UnknownMethod),
         }
     }
@@ -324,6 +398,11 @@ impl Board {
             LAST_SNAPSHOT => Ok(self.last_snapshot()),
             CONVERSATION => self.conversation(params, cancelled, read_pane_transcript),
             TAKT_STEPS => self.steps(params),
+            SEND => self.send(params, cancelled),
+            READ_DIALOG => self.read_dialog(params, cancelled),
+            ANSWER_DIALOG => self.answer_dialog(params, cancelled),
+            CHECK_BOARD_FILES => self.check_board_files(),
+            OPEN_TARGET => self.open_board_target(params),
             TILE_MEMORY => Ok(self.change_memory(None::<fn(TileMemory) -> TileMemory>)),
             SAVE_TILE_NUMBERS => self.save_numbers(params),
             RENAME_TILE => self.rename_tile(params),
@@ -331,8 +410,219 @@ impl Board {
         }
     }
 
+    fn check_board_files(&self) -> Result<Value, BoardError> {
+        let settings = self.host.settings_for_request(CHECK_BOARD_FILES)?;
+        match load_board_files(&settings, &self.options.home) {
+            Ok(_) => Ok(Value::Null),
+            Err(message) => Ok(json!({"message": message})),
+        }
+    }
+
+    fn open_board_target(&self, params: &Value) -> Result<Value, BoardError> {
+        let workspaces = params["workspaces"]
+            .as_array()
+            .ok_or(BoardError::InvalidParams("ワークスペースの指定が無効です"))?;
+        let settings = self.host.settings_for_request(OPEN_TARGET)?;
+        Ok(match load_board_files(&settings, &self.options.home) {
+            Ok(files) => open_target(workspaces, params["workspaceId"].as_str(), files),
+            Err(message) => json!({"message": message}),
+        })
+    }
+
+    fn fresh_worktrees(&self) -> AdapterResult<Vec<Worktree>> {
+        let runner = Arc::clone(&self.runner);
+        self.source(ORCA, move || list_worktrees(&*runner)).finish()
+    }
+
+    fn send(&self, params: &Value, cancelled: &AtomicBool) -> Result<Value, BoardError> {
+        let input = SendInput::parse(params)?;
+        let (previous_agent, previous_run) = {
+            let published = recover(self.published.read());
+            match &input.target {
+                Target::Takt { path, slug } => {
+                    let project = published
+                        .projects
+                        .iter()
+                        .find(|project| project.project_path == *path);
+                    if project.is_some_and(|project| project.pipeline.is_some()) {
+                        return Ok(send::result(
+                            "failed",
+                            "takt-wt で動かしている実行には、ボードから指示を送れません",
+                        ));
+                    }
+                    let run = project
+                        .and_then(|project| find_run(project, path, slug))
+                        .ok_or(send::NOT_ON_BOARD)?;
+                    (None, Some(run.name.clone()))
+                }
+                target => {
+                    let previous = published
+                        .worktrees
+                        .iter()
+                        .find_map(|tree| {
+                            let agent = tree.agents.iter().find(|agent| target.matches(agent))?;
+                            Some((
+                                tree.path.clone(),
+                                local_host(&tree.host_id).to_owned(),
+                                agent.orca_session_id.clone(),
+                            ))
+                        })
+                        .ok_or(send::NOT_ON_BOARD)?;
+                    (Some(previous), None)
+                }
+            }
+        };
+
+        let mut sending = false;
+        let outcome = (|| -> Result<Value, BoardError> {
+            check_cancelled(cancelled)?;
+            match &input.target {
+                Target::Takt { path, slug } => {
+                    let runner = Arc::clone(&self.runner);
+                    let owned_path = PathBuf::from(path);
+                    let now = (self.options.now)();
+                    let project = self
+                        .source("takt", move || {
+                            read_takt_project(&owned_path, now, &*runner, None)
+                        })
+                        .finish()?;
+                    let run = project
+                        .as_ref()
+                        .and_then(|project| find_run(project, path, slug));
+                    let Some(run) = run.filter(|run| {
+                        run.kind == "running" && Some(&run.name) == previous_run.as_ref()
+                    }) else {
+                        return Ok(send::result("gone", send::GONE));
+                    };
+                    if run.worktree_path.as_deref().is_none_or(str::is_empty) {
+                        return Ok(send::result(
+                            "failed",
+                            "TAKT のワークツリークローンがありません",
+                        ));
+                    }
+                    check_cancelled(cancelled)?;
+                    sending = true;
+                    tell_run(
+                        &*self.runner,
+                        Path::new(path),
+                        slug,
+                        input.text,
+                        self.options.mcp_timeout_ms,
+                    )?;
+                }
+                Target::Agent {
+                    channel,
+                    session,
+                    terminal,
+                    ..
+                } => {
+                    let (path, host, previous_session) =
+                        previous_agent.expect("validated agent target");
+                    let trees = self.fresh_worktrees()?;
+                    let agent = trees
+                        .iter()
+                        .find(|tree| tree.path == path && local_host(&tree.host_id) == host)
+                        .and_then(|tree| {
+                            tree.agents.iter().find(|agent| {
+                                input.target.matches(agent)
+                                    && agent.orca_session_id == previous_session
+                            })
+                        });
+                    let Some(agent) = agent else {
+                        return Ok(send::result("gone", send::GONE));
+                    };
+                    check_cancelled(cancelled)?;
+                    match channel {
+                        Channel::Terminal => {
+                            sending = true;
+                            let terminal = agent
+                                .terminal_id
+                                .as_deref()
+                                .or(*terminal)
+                                .expect("validated terminal target");
+                            orca::send_to_terminal(&*self.runner, terminal, input.text)?;
+                        }
+                        Channel::Chat => {
+                            if input.now && agent.state != AgentState::Working {
+                                return Ok(send::result(
+                                    "failed",
+                                    "送り先は作業中ではありません。並ぶを選んでください",
+                                ));
+                            }
+                            sending = true;
+                            orca::send_to_chat(
+                                &*self.runner,
+                                session.expect("validated chat target"),
+                                input.text,
+                                input.now,
+                            )?;
+                        }
+                    }
+                }
+            }
+            Ok(send::result("accepted", "送信を受け付けました"))
+        })();
+        Ok(outcome.unwrap_or_else(|error| {
+            let status = if sending
+                && matches!(
+                    error,
+                    BoardError::Adapter(
+                        AdapterError::SendOutcomeUnknown(_) | AdapterError::Timeout(_)
+                    )
+                ) {
+                "unknown"
+            } else {
+                "failed"
+            };
+            send::result(status, &error.to_string())
+        }))
+    }
+
+    fn read_dialog(&self, params: &Value, cancelled: &AtomicBool) -> Result<Value, BoardError> {
+        let terminal =
+            dialog_terminal(params, &recover(self.published.read()).worktrees)?.to_owned();
+        check_cancelled(cancelled)?;
+        let screen = orca::read_terminal_screen(&*self.runner, &terminal)?;
+        Ok(wire(terminal_dialog::parse(&screen)))
+    }
+
+    fn answer_dialog(&self, params: &Value, cancelled: &AtomicBool) -> Result<Value, BoardError> {
+        let invalid = || BoardError::InvalidParams("答えが無効です");
+        let id = non_blank(&params["id"]).ok_or_else(invalid)?;
+        let answer = Answer::parse(&params["answer"]).ok_or_else(invalid)?;
+        dialog_terminal(params, &recover(self.published.read()).worktrees)?;
+        let outcome = (|| {
+            let trees = self.fresh_worktrees()?;
+            let Ok(terminal) = dialog_terminal(params, &trees) else {
+                return Ok(json!({"status": "failed", "message": send::GONE, "dialog": null}));
+            };
+            check_cancelled(cancelled)?;
+            let screen = orca::read_terminal_screen(&*self.runner, terminal)?;
+            let dialog = terminal_dialog::parse(&screen);
+            let Some(current) = dialog.as_ref().filter(|dialog| dialog.id == id) else {
+                return Ok(json!({"status": "changed", "dialog": dialog}));
+            };
+            let keys = answer
+                .keys(current)
+                .ok_or(BoardError::InvalidParams("その選択肢はありません"))?;
+            check_cancelled(cancelled)?;
+            orca::send_terminal_keys(&*self.runner, terminal, &keys)?;
+            thread::sleep(Duration::from_millis(400));
+            let screen = orca::read_terminal_screen(&*self.runner, terminal).unwrap_or_default();
+            Ok(json!({"status": "sent", "dialog": terminal_dialog::parse(&screen)}))
+        })();
+        match outcome {
+            Ok(value) => Ok(value),
+            Err(error @ BoardError::InvalidParams(_)) => Err(error),
+            Err(error) => {
+                Ok(json!({"status": "failed", "message": error.to_string(), "dialog": null}))
+            }
+        }
+    }
+
     fn record_error(&self, source: &str, message: Option<String>) {
-        set_error(&mut self.errors.lock().unwrap(), source, message);
+        let mut locked_errors = recover(self.errors.lock());
+        set_error(&mut locked_errors, source, message);
     }
 
     fn source<T: Send + 'static>(
@@ -355,7 +645,8 @@ impl Board {
             read,
             move |result| {
                 let message = result.as_ref().err().map(ToString::to_string);
-                set_error(&mut errors.lock().unwrap(), name, message);
+                let mut locked_errors = recover(errors.lock());
+                set_error(&mut locked_errors, name, message);
             },
             |_| {},
         )
@@ -373,7 +664,7 @@ impl Board {
             timeout_ms,
             move || Ok(read()),
             move |result| {
-                let mut errors = errors.lock().unwrap();
+                let mut errors = recover(errors.lock());
                 let message = match result {
                     Ok((_, message)) => {
                         errors.shift_remove(name);
@@ -522,7 +813,7 @@ impl Board {
                 }
             }
         }
-        self.published.write().unwrap().worktrees = state.worktrees.clone();
+        recover(self.published.write()).worktrees = state.worktrees.clone();
         let ids = if removed {
             Vec::new()
         } else if let Some(id) = id.filter(|id| !id.is_empty()) {
@@ -559,7 +850,7 @@ impl Board {
                 session
                     .workspace_id
                     .as_ref()
-                    .is_some_and(|id| present.contains(id))
+                    .is_some_and(|id| id.as_ref().is_some_and(|id| present.contains(id)))
             });
             state.history_failures.retain(|id, _| present.contains(id));
         }
@@ -593,7 +884,13 @@ impl Board {
             }
         }
         state.sessions.retain(|session| {
-            !updated.contains(session.workspace_id.as_deref().unwrap_or_default())
+            !updated.contains(
+                session
+                    .workspace_id
+                    .as_ref()
+                    .and_then(Option::as_deref)
+                    .unwrap_or_default(),
+            )
         });
         state.sessions.extend(fresh);
         self.record_error(
@@ -626,7 +923,7 @@ impl Board {
                     Ok((goals, skipped_message("読めないゴールを省いた", skipped)))
                 },
                 move |result| {
-                    let mut errors = errors.lock().unwrap();
+                    let mut errors = recover(errors.lock());
                     if let Ok((_, skipped)) = result {
                         set_error(&mut errors, OLS_GOALS, skipped.clone());
                     }
@@ -637,7 +934,8 @@ impl Board {
                     );
                 },
                 move |(_, skipped)| {
-                    set_error(&mut late_errors.lock().unwrap(), OLS_GOALS, skipped);
+                    let mut locked_errors = recover(late_errors.lock());
+                    set_error(&mut locked_errors, OLS_GOALS, skipped);
                 },
             )
         });
@@ -687,20 +985,25 @@ impl Board {
 
     fn refresh(&self, mut scope: SnapshotScope, mut target: Option<WorkspaceRefresh>) -> Value {
         let sequence = self.refresh_sequence.fetch_add(1, Ordering::Relaxed);
-        let mut state = self
-            .refresh_ready
-            .wait_while(self.refreshing.lock().unwrap(), |state| {
-                state.completed_refreshes != sequence
-            })
-            .unwrap();
-        if self.load_settings(&mut state) || !state.initialized {
+        let state = recover(
+            self.refresh_ready
+                .wait_while(recover(self.refreshing.lock()), |state| {
+                    state.completed_refreshes != sequence
+                }),
+        );
+        let mut turn = RefreshTurn {
+            state,
+            ready: &self.refresh_ready,
+        };
+        let state = &mut *turn;
+        if self.load_settings(state) || !state.initialized {
             scope = SnapshotScope::All;
             target = None;
         }
         let fast = scope != SnapshotScope::Slow;
         let slow = scope != SnapshotScope::Fast;
         if fast {
-            self.refresh_fast(&mut state, target.as_ref());
+            self.refresh_fast(state, target.as_ref());
         }
         let local: Vec<_> = state
             .worktrees
@@ -813,10 +1116,7 @@ impl Board {
             observe_ledger_activity(&state.ledger_activity, &rows, &ledger_paths);
         let updated_at = (self.options.now)();
         let (tiles, pinned, groups) = group_and_sort(rows, updated_at, state.cleanup_days);
-        let errors = self
-            .errors
-            .lock()
-            .unwrap()
+        let errors = recover(self.errors.lock())
             .iter()
             .map(|(source, message)| AdapterErrorEntry {
                 source: source.clone(),
@@ -836,21 +1136,19 @@ impl Board {
             errors,
         });
         {
-            let mut published = self.published.write().unwrap();
+            let mut published = recover(self.published.write());
             published.projects = state.projects.clone();
             published.snapshot = Some(snapshot.clone());
         }
         self.keep_snapshot(snapshot.clone());
-        state.completed_refreshes += 1;
-        self.refresh_ready.notify_all();
         snapshot
     }
 
     fn last_snapshot(&self) -> Value {
-        if let Some(snapshot) = &self.published.read().unwrap().snapshot {
+        if let Some(snapshot) = &recover(self.published.read()).snapshot {
             return snapshot.clone();
         }
-        let mut stored = self.stored.lock().unwrap();
+        let mut stored = recover(self.stored.lock());
         stored
             .get_or_insert_with(|| {
                 read_last_snapshot(&last_snapshot_path(&self.options.home))
@@ -863,7 +1161,7 @@ impl Board {
 
     fn keep_snapshot(&self, snapshot: Value) {
         let (write, _) = &*self.writing;
-        let mut state = write.lock().unwrap();
+        let mut state = recover(write.lock());
         if !state.offer(snapshot) {
             return;
         }
@@ -873,20 +1171,28 @@ impl Board {
         let path = last_snapshot_path(&self.options.home);
         thread::spawn(move || {
             let (write, finished) = &*writing;
+            let mut writer = SnapshotWriter {
+                write,
+                finished,
+                armed: true,
+            };
             loop {
-                let mut state = write.lock().unwrap();
+                let mut state = recover(write.lock());
                 let Some(snapshot) = state.pending.take() else {
+                    // Clear the flag while holding the lock so a new offer cannot be lost.
                     state.writing = false;
                     finished.notify_all();
+                    writer.armed = false;
                     return;
                 };
                 drop(state);
                 let result = write_last_snapshot(&path, &snapshot);
                 if result.is_err() {
-                    write.lock().unwrap().signature = None;
+                    recover(write.lock()).signature = None;
                 }
+                let mut locked_errors = recover(errors.lock());
                 set_error(
-                    &mut errors.lock().unwrap(),
+                    &mut locked_errors,
                     LAST_SNAPSHOT_SOURCE,
                     result
                         .err()
@@ -898,11 +1204,9 @@ impl Board {
 
     pub fn flush(&self) {
         let (write, finished) = &*self.writing;
-        drop(
-            finished
-                .wait_while(write.lock().unwrap(), |state| state.writing)
-                .unwrap(),
-        );
+        drop(recover(
+            finished.wait_while(recover(write.lock()), |state| state.writing),
+        ));
     }
 
     fn conversation(
@@ -919,10 +1223,7 @@ impl Board {
                 limit.fract() == 0.0 && (1.0..=MAX_CONVERSATION_MESSAGES as f64).contains(limit)
             })
             .ok_or_else(invalid)? as usize;
-        let agent = self
-            .published
-            .read()
-            .unwrap()
+        let agent = recover(self.published.read())
             .worktrees
             .iter()
             .flat_map(|tree| &tree.agents)
@@ -948,19 +1249,10 @@ impl Board {
         let invalid = || BoardError::InvalidParams("ボードにない TAKT の実行です");
         let path = non_blank(&params["projectPath"]).ok_or_else(invalid)?;
         let slug = non_blank(&params["runSlug"]).ok_or_else(invalid)?;
-        let run = self
-            .published
-            .read()
-            .unwrap()
+        let run = recover(self.published.read())
             .projects
             .iter()
-            .find(|project| project.project_path == path)
-            .and_then(|project| {
-                project
-                    .tasks
-                    .iter()
-                    .find(|task| task.run_slug.as_deref() == Some(slug))
-            })
+            .find_map(|project| find_run(project, path, slug))
             .and_then(|task| task.run_path.clone())
             .filter(|path| !path.is_empty())
             .ok_or_else(invalid)?;
@@ -969,7 +1261,7 @@ impl Board {
 
     fn change_memory(&self, change: Option<impl FnOnce(TileMemory) -> TileMemory>) -> Value {
         let path = tile_memory_path(&self.options.home);
-        let mut memory = self.memory.lock().unwrap();
+        let mut memory = recover(self.memory.lock());
         let current = memory
             .get_or_insert_with(|| read_tile_memory(&path).unwrap_or_else(|_| empty_tile_memory()));
         if let Some(change) = change {
@@ -1099,7 +1391,7 @@ fn read_github(
         .map(|repo| {
             let runner = Arc::clone(&runner);
             let accounts = Arc::clone(&accounts);
-            let previous = accounts.lock().unwrap().get(&repo).cloned();
+            let previous = recover(accounts.lock()).get(&repo).cloned();
             let preferred = folders.remove(&repo).unwrap_or_default();
             let folders = unique(
                 previous
@@ -1120,7 +1412,7 @@ fn read_github(
                     for folder in folders {
                         match list_pull_requests(&key, folder.as_deref(), &*runner) {
                             Ok(prs) => {
-                                accounts.lock().unwrap().insert(key, folder);
+                                recover(accounts.lock()).insert(key, folder);
                                 return Ok(prs);
                             }
                             Err(error) => {

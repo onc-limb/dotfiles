@@ -1,6 +1,8 @@
+use crate::sync::recover;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -22,7 +24,7 @@ type Output = Arc<Mutex<Box<dyn Write + Send>>>;
 type Pending = HashMap<String, mpsc::Sender<AdapterResult<Value>>>;
 
 fn emit(output: &Output, value: Value) -> io::Result<()> {
-    let mut output = output.lock().unwrap();
+    let mut output = recover(output.lock());
     writeln!(output, "{value}")?;
     output.flush()
 }
@@ -51,7 +53,7 @@ impl BridgeHost {
         let id = format!("host-{}", self.sequence.fetch_add(1, Ordering::Relaxed) + 1);
         let (send, receive) = mpsc::channel();
         {
-            let mut pending = self.pending.lock().unwrap();
+            let mut pending = recover(self.pending.lock());
             if self.closed.load(Ordering::Acquire) {
                 return Err(AdapterError::Host("Host connection closed".into()));
             }
@@ -72,7 +74,7 @@ impl BridgeHost {
                     }
                 })?
         });
-        self.pending.lock().unwrap().remove(&id);
+        recover(self.pending.lock()).remove(&id);
         result
     }
 
@@ -80,7 +82,7 @@ impl BridgeHost {
         let Some(id) = value["id"].as_str() else {
             return;
         };
-        if let Some(send) = self.pending.lock().unwrap().remove(id) {
+        if let Some(send) = recover(self.pending.lock()).remove(id) {
             let result = if let Some(error) = value.get("error") {
                 Err(AdapterError::Host(
                     error["message"]
@@ -100,13 +102,16 @@ impl BridgeHost {
 
     fn close(&self) {
         self.closed.store(true, Ordering::Release);
-        self.pending.lock().unwrap().clear();
+        recover(self.pending.lock()).clear();
     }
 }
 
 impl Host for BridgeHost {
     fn settings(&self) -> AdapterResult<Value> {
         self.ask("host.settings", "settings", json!({}))
+    }
+    fn settings_for_request(&self, request: &str) -> AdapterResult<Value> {
+        self.ask("host.settings", "settings", json!({"request": request}))
     }
     fn workspace_list(&self) -> AdapterResult<Value> {
         self.ask(
@@ -130,24 +135,39 @@ struct Request {
     params: Value,
     token: Arc<AtomicBool>,
 }
-type Requests = Arc<Mutex<HashMap<Value, Arc<AtomicBool>>>>;
+struct ActiveRequest {
+    token: Arc<AtomicBool>,
+    started: bool,
+}
+
+type Requests = Arc<Mutex<HashMap<Value, ActiveRequest>>>;
 
 fn respond(output: &Output, active: &Requests, board: &Board, request: Request) -> io::Result<()> {
-    if request.token.load(Ordering::Acquire) {
-        return Ok(());
+    {
+        let mut active = recover(active.lock());
+        let Some(entry) = active.get_mut(&request.id) else {
+            return Ok(());
+        };
+        if !Arc::ptr_eq(&entry.token, &request.token) {
+            return Ok(());
+        }
+        entry.started = true;
     }
-    let result = board.handle(&request.method, &request.params, &request.token);
-    let mut active = active.lock().unwrap();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        board.handle(&request.method, &request.params, &request.token)
+    }));
+    let mut active = recover(active.lock());
     if !active
         .get(&request.id)
-        .is_some_and(|token| Arc::ptr_eq(token, &request.token))
+        .is_some_and(|entry| Arc::ptr_eq(&entry.token, &request.token))
     {
         return Ok(());
     }
     active.remove(&request.id);
     match result {
-        Ok(result) => emit(output, json!({"id":request.id, "result":result})),
-        Err(reason) => error(output, request.id, reason.code(), reason),
+        Ok(Ok(result)) => emit(output, json!({"id":request.id, "result":result})),
+        Ok(Err(reason)) => error(output, request.id, reason.code(), reason),
+        Err(_) => error(output, request.id, "failed", "Request handler panicked"),
     }
 }
 
@@ -155,6 +175,15 @@ pub fn serve(
     input: impl BufRead,
     output: impl Write + Send + 'static,
     options: BoardOptions,
+) -> io::Result<()> {
+    serve_with_runner(input, output, options, Arc::new(SystemRunner))
+}
+
+fn serve_with_runner(
+    input: impl BufRead,
+    output: impl Write + Send + 'static,
+    options: BoardOptions,
+    runner: Arc<dyn crate::CommandRunner>,
 ) -> io::Result<()> {
     let output: Output = Arc::new(Mutex::new(Box::new(output)));
     let bridge = Arc::new(BridgeHost {
@@ -164,7 +193,7 @@ pub fn serve(
         closed: AtomicBool::new(false),
         timeout: Duration::from_millis(options.source_timeout_ms),
     });
-    let board = Arc::new(Board::new(bridge.clone(), Arc::new(SystemRunner), options));
+    let board = Arc::new(Board::new(bridge.clone(), runner, options));
     let active: Requests = Arc::default();
     let (refresh, refresh_worker) = request_worker(&board, &active, &output);
     let (memory, memory_worker) = request_worker(&board, &active, &output);
@@ -194,9 +223,9 @@ pub fn serve(
             let params = &value["params"];
             if method == "cancel" {
                 if let Some(id) = params.get("id").map(crate::js::wire) {
-                    let mut active = active.lock().unwrap();
+                    let mut active = recover(active.lock());
                     if let Some(request) = active.remove(&id) {
-                        request.store(true, Ordering::Release);
+                        request.token.store(true, Ordering::Release);
                         error(&output, id.clone(), "cancelled", "Request cancelled")?;
                     }
                 } else {
@@ -232,7 +261,7 @@ pub fn serve(
             }
             let token = Arc::new(AtomicBool::new(false));
             {
-                let mut active = active.lock().unwrap();
+                let mut active = recover(active.lock());
                 if active.contains_key(&id) {
                     error(
                         &output,
@@ -242,7 +271,13 @@ pub fn serve(
                     )?;
                     continue;
                 }
-                active.insert(id.clone(), token.clone());
+                active.insert(
+                    id.clone(),
+                    ActiveRequest {
+                        token: token.clone(),
+                        started: false,
+                    },
+                );
             }
             let request = Request {
                 id,
@@ -266,6 +301,19 @@ pub fn serve(
         }
         Ok(())
     })();
+    let cancelled = {
+        let mut active = recover(active.lock());
+        let mut result = Ok(());
+        active.retain(|id, request| {
+            if request.started {
+                return true;
+            }
+            let sent = error(&output, id.clone(), "cancelled", "Request cancelled");
+            result = std::mem::replace(&mut result, Ok(())).and(sent);
+            false
+        });
+        result
+    };
     bridge.close();
     drop(refresh);
     drop(memory);
@@ -277,7 +325,7 @@ pub fn serve(
         reads = reads.and(result);
     }
     board.flush();
-    reading.and(refreshes).and(memory).and(reads)
+    reading.and(cancelled).and(refreshes).and(memory).and(reads)
 }
 
 fn request_worker(
@@ -300,4 +348,80 @@ fn join_worker(worker: thread::JoinHandle<io::Result<()>>) -> io::Result<()> {
     worker
         .join()
         .map_err(|_| io::Error::other("Request worker panicked"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapters::exec::{CommandCompletion, CommandOptions};
+    use std::io::BufReader;
+    use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn a_panicking_runner_fails_one_refresh_and_releases_its_turn() {
+        struct PanicOnce(AtomicBool);
+        impl crate::CommandRunner for PanicOnce {
+            fn start(
+                &self,
+                file: &str,
+                args: &[&str],
+                _: &CommandOptions,
+                complete: CommandCompletion,
+            ) {
+                assert_eq!(file, "orca");
+                assert_eq!(args, ["worktree", "ps", "--json"]);
+                assert!(self.0.swap(true, Ordering::Relaxed), "test runner panic");
+                complete(Ok(json!({"result": {"worktrees": []}}).to_string()));
+            }
+        }
+        let home = crate::adapters::files::private_temp_dir(&std::env::temp_dir()).unwrap();
+        let (mut client, server) = UnixStream::pair().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut answers = BufReader::new(client.try_clone().unwrap());
+        let options = BoardOptions::new(home.clone());
+        let output = server.try_clone().unwrap();
+        let worker = thread::spawn(move || {
+            serve_with_runner(
+                BufReader::new(server),
+                output,
+                options,
+                Arc::new(PanicOnce(AtomicBool::new(false))),
+            )
+        });
+
+        for id in [1, 2] {
+            writeln!(
+                client,
+                "{}",
+                json!({"id": id, "method": SNAPSHOT, "params": {"scope": "fast"}})
+            )
+            .unwrap();
+            loop {
+                let mut line = String::new();
+                assert_ne!(answers.read_line(&mut line).unwrap(), 0);
+                let value: Value = serde_json::from_str(&line).unwrap();
+                if let Some(method) = value["method"].as_str() {
+                    let result = match method {
+                        "host.settings" => json!({"roots": "example | work | ~/example"}),
+                        "host.workspaceList" => json!({"workspaces": []}),
+                        _ => panic!("unexpected host method: {method}"),
+                    };
+                    writeln!(client, "{}", json!({"id": value["id"], "result": result})).unwrap();
+                } else {
+                    assert_eq!(value["id"], id);
+                    if id == 1 {
+                        assert_eq!(value["error"]["code"], "failed");
+                    } else {
+                        assert!(value["result"]["tiles"].is_array(), "{value}");
+                    }
+                    break;
+                }
+            }
+        }
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        worker.join().unwrap().unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+    }
 }

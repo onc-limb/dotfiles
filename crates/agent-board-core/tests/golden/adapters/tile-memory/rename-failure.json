@@ -1,0 +1,35 @@
+{
+  "description": "Report both paths in a failed rename",
+  "target": "adapter",
+  "input": {
+    "files": {
+      "memory.json": {
+        "directory": true
+      }
+    },
+    "calls": [
+      [
+        "writeTileMemory",
+        [
+          "{{base}}/memory.json",
+          {
+            "numbers": {},
+            "names": {}
+          }
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "error": {
+          "name": "Error",
+          "message": "EISDIR: illegal operation on a directory, rename '{{base}}/memory.json.PID.SEQUENCE.tmp' -> '{{base}}/memory.json'"
+        }
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

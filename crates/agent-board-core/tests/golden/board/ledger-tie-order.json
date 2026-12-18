@@ -1,0 +1,395 @@
+{
+  "description": "Number simultaneous ledger entries in localeCompare order",
+  "target": "board",
+  "input": {
+    "settings": {
+      "roots": "example | work | ~/src/example"
+    },
+    "ledgerDir": "{{base}}/ledgers",
+    "files": {
+      "ledgers/tab-10:leaf-1.json": {
+        "json": {
+          "paneKey": "tab-10:leaf-1",
+          "terminalHandle": "term",
+          "root": "{{base}}/src/example",
+          "project": "app",
+          "slug": "task",
+          "name": "Task",
+          "worktreePath": "{{base}}/src/example/app",
+          "branch": null,
+          "agent": "claude",
+          "createdAt": "2026-01-15T00:00:00Z",
+          "endedAt": null
+        }
+      },
+      "ledgers/tab-1:leaf-1.json": {
+        "json": {
+          "paneKey": "tab-1:leaf-1",
+          "terminalHandle": "term",
+          "root": "{{base}}/src/example",
+          "project": "app",
+          "slug": "task",
+          "name": "Task",
+          "worktreePath": "{{base}}/src/example/app",
+          "branch": null,
+          "agent": "claude",
+          "createdAt": "2026-01-15T00:00:00Z",
+          "endedAt": null
+        }
+      },
+      "ledgers/tab-2:leaf-1.json": {
+        "json": {
+          "paneKey": "tab-2:leaf-1",
+          "terminalHandle": "term",
+          "root": "{{base}}/src/example",
+          "project": "app",
+          "slug": "task",
+          "name": "Task",
+          "worktreePath": "{{base}}/src/example/app",
+          "branch": null,
+          "agent": "claude",
+          "createdAt": "2026-01-15T00:00:00Z",
+          "endedAt": null
+        }
+      },
+      "src/example/app": {
+        "directory": true
+      }
+    },
+    "steps": [
+      {
+        "method": "board.snapshot",
+        "params": {
+          "scope": "all"
+        }
+      }
+    ],
+    "commands": [
+      {
+        "file": "orca",
+        "args": [
+          "worktree",
+          "ps"
+        ],
+        "stdout": {
+          "result": {
+            "worktrees": [
+              {
+                "repo": "",
+                "displayName": "example",
+                "path": "{{base}}/src/example",
+                "workspaceKind": "folder-workspace",
+                "agents": [
+                  {
+                    "agentType": "claude",
+                    "state": "working",
+                    "paneKey": "tab-10:leaf-1",
+                    "orcaSessionId": "session-0"
+                  },
+                  {
+                    "agentType": "claude",
+                    "state": "working",
+                    "paneKey": "tab-1:leaf-1",
+                    "orcaSessionId": "session-1"
+                  },
+                  {
+                    "agentType": "claude",
+                    "state": "working",
+                    "paneKey": "tab-2:leaf-1",
+                    "orcaSessionId": "session-2"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "expected": [
+    {
+      "result": {
+        "tiles": [
+          {
+            "row": {
+              "key": "tab-10:leaf-1",
+              "path": "{{base}}/src/example/app",
+              "name": "Task（2）",
+              "kind": "work",
+              "branch": null,
+              "isRoot": false,
+              "isMainWorktree": false,
+              "workspaceStatus": null,
+              "agents": [
+                {
+                  "agent": "claude",
+                  "state": "working",
+                  "title": null,
+                  "message": null,
+                  "updatedAt": null,
+                  "orcaSessionId": "session-0",
+                  "paneKey": "tab-10:leaf-1",
+                  "channel": "terminal"
+                }
+              ],
+              "lastActivityAt": null,
+              "sessions": [],
+              "taktRuns": [],
+              "goals": [],
+              "children": [],
+              "tileRoot": "{{base}}/src/example",
+              "git": {
+                "dirty": false,
+                "unpushed": 0
+              },
+              "pr": null,
+              "prKnown": true,
+              "completedAt": null
+            },
+            "group": "active",
+            "summary": {
+              "agent": {
+                "agent": "claude",
+                "state": "working",
+                "title": null,
+                "message": null,
+                "updatedAt": null,
+                "orcaSessionId": "session-0",
+                "paneKey": "tab-10:leaf-1",
+                "channel": "terminal"
+              },
+              "goalCount": 0,
+              "runCount": 0,
+              "run": null
+            },
+            "cleanupCandidate": false
+          },
+          {
+            "row": {
+              "key": "tab-1:leaf-1",
+              "path": "{{base}}/src/example/app",
+              "name": "Task",
+              "kind": "work",
+              "branch": null,
+              "isRoot": false,
+              "isMainWorktree": false,
+              "workspaceStatus": null,
+              "agents": [
+                {
+                  "agent": "claude",
+                  "state": "working",
+                  "title": null,
+                  "message": null,
+                  "updatedAt": null,
+                  "orcaSessionId": "session-1",
+                  "paneKey": "tab-1:leaf-1",
+                  "channel": "terminal"
+                }
+              ],
+              "lastActivityAt": null,
+              "sessions": [],
+              "taktRuns": [],
+              "goals": [],
+              "children": [],
+              "tileRoot": "{{base}}/src/example",
+              "git": {
+                "dirty": false,
+                "unpushed": 0
+              },
+              "pr": null,
+              "prKnown": true,
+              "completedAt": null
+            },
+            "group": "active",
+            "summary": {
+              "agent": {
+                "agent": "claude",
+                "state": "working",
+                "title": null,
+                "message": null,
+                "updatedAt": null,
+                "orcaSessionId": "session-1",
+                "paneKey": "tab-1:leaf-1",
+                "channel": "terminal"
+              },
+              "goalCount": 0,
+              "runCount": 0,
+              "run": null
+            },
+            "cleanupCandidate": false
+          },
+          {
+            "row": {
+              "key": "tab-2:leaf-1",
+              "path": "{{base}}/src/example/app",
+              "name": "Task（3）",
+              "kind": "work",
+              "branch": null,
+              "isRoot": false,
+              "isMainWorktree": false,
+              "workspaceStatus": null,
+              "agents": [
+                {
+                  "agent": "claude",
+                  "state": "working",
+                  "title": null,
+                  "message": null,
+                  "updatedAt": null,
+                  "orcaSessionId": "session-2",
+                  "paneKey": "tab-2:leaf-1",
+                  "channel": "terminal"
+                }
+              ],
+              "lastActivityAt": null,
+              "sessions": [],
+              "taktRuns": [],
+              "goals": [],
+              "children": [],
+              "tileRoot": "{{base}}/src/example",
+              "git": {
+                "dirty": false,
+                "unpushed": 0
+              },
+              "pr": null,
+              "prKnown": true,
+              "completedAt": null
+            },
+            "group": "active",
+            "summary": {
+              "agent": {
+                "agent": "claude",
+                "state": "working",
+                "title": null,
+                "message": null,
+                "updatedAt": null,
+                "orcaSessionId": "session-2",
+                "paneKey": "tab-2:leaf-1",
+                "channel": "terminal"
+              },
+              "goalCount": 0,
+              "runCount": 0,
+              "run": null
+            },
+            "cleanupCandidate": false
+          }
+        ],
+        "pinned": [
+          {
+            "row": {
+              "key": "{{base}}/src/example",
+              "path": "{{base}}/src/example",
+              "branch": null,
+              "workspaceStatus": null,
+              "isRoot": true,
+              "isMainWorktree": false,
+              "name": "example",
+              "kind": "work",
+              "agents": [],
+              "lastActivityAt": null,
+              "sessions": [],
+              "taktRuns": [],
+              "goals": [],
+              "children": [],
+              "tileRoot": null,
+              "git": null,
+              "pr": null,
+              "prKnown": false,
+              "completedAt": null
+            },
+            "group": "idle",
+            "summary": {
+              "agent": null,
+              "goalCount": 0,
+              "runCount": 0,
+              "run": null
+            },
+            "cleanupCandidate": false
+          }
+        ],
+        "groups": [
+          {
+            "group": "attention",
+            "rows": []
+          },
+          {
+            "group": "active",
+            "rows": []
+          },
+          {
+            "group": "recent",
+            "rows": []
+          },
+          {
+            "group": "idle",
+            "rows": []
+          }
+        ],
+        "roots": [
+          {
+            "name": "example",
+            "kind": "work",
+            "path": "{{base}}/src/example"
+          }
+        ],
+        "appearance": "app",
+        "updatedAt": 1768435200000,
+        "errors": []
+      },
+      "calls": {
+        "[\"orca\",[\"worktree\",\"ps\",\"--json\"],null]": [
+          {
+            "file": "orca",
+            "args": [
+              "worktree",
+              "ps",
+              "--json"
+            ],
+            "cwd": null,
+            "timeoutMs": 8000,
+            "env": {},
+            "stdoutToFile": false
+          }
+        ],
+        "[\"git\",[\"config\",\"--get\",\"remote.origin.url\"],\"{{base}}/src/example/app\"]": [
+          {
+            "file": "git",
+            "args": [
+              "config",
+              "--get",
+              "remote.origin.url"
+            ],
+            "cwd": "{{base}}/src/example/app",
+            "timeoutMs": 8000,
+            "env": {},
+            "stdoutToFile": false
+          }
+        ],
+        "[\"git\",[\"--no-optional-locks\",\"-c\",\"core.fsmonitor=false\",\"status\",\"--porcelain=v2\",\"--branch\"],\"{{base}}/src/example/app\"]": [
+          {
+            "file": "git",
+            "args": [
+              "--no-optional-locks",
+              "-c",
+              "core.fsmonitor=false",
+              "status",
+              "--porcelain=v2",
+              "--branch"
+            ],
+            "cwd": "{{base}}/src/example/app",
+            "timeoutMs": 8000,
+            "env": {},
+            "stdoutToFile": false
+          }
+        ]
+      },
+      "hostCalls": [
+        {
+          "method": "workspace.list",
+          "params": {
+            "includeStatus": true
+          }
+        }
+      ]
+    }
+  ]
+}

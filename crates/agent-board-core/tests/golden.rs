@@ -1,19 +1,20 @@
 mod support;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use agent_board_core::{
     Board, BoardOptions, Host, SystemRunner,
     adapters::{
         exec::{
-            AdapterError, AdapterResult, CommandCompletion, CommandOptions, CommandRunner, ExitCode,
+            AdapterError, AdapterResult, CommandCompletion, CommandOptions, CommandRunner,
+            ExitCode, PipedProcess,
         },
         git, github, host, ledger, ols, orca, snapshot_store, takt, takt_launchers, tile_memory,
         transcript,
@@ -111,12 +112,16 @@ struct Commands {
 struct FixtureRunner {
     board: bool,
     commands: Mutex<Commands>,
+    process: Mutex<Value>,
+    spawned: Arc<Mutex<Vec<Value>>>,
 }
 impl FixtureRunner {
     fn new(board: bool) -> Self {
         Self {
             board,
             commands: Mutex::default(),
+            process: Mutex::default(),
+            spawned: Arc::default(),
         }
     }
     fn reset(&self, rules: &Value) {
@@ -131,6 +136,25 @@ impl FixtureRunner {
 }
 
 impl CommandRunner for FixtureRunner {
+    fn spawn_piped(
+        &self,
+        file: &str,
+        args: &[&str],
+        cwd: &Path,
+    ) -> AdapterResult<Box<dyn PipedProcess>> {
+        assert_eq!(file, "takt-mcp");
+        let mut spawned = self.spawned.lock().unwrap();
+        let index = spawned.len();
+        spawned
+            .push(json!({"file": file, "args": args, "cwd": cwd, "received": [], "killed": false}));
+        Ok(Box::new(FixtureProcess {
+            index,
+            spawned: Arc::clone(&self.spawned),
+            replies: self.process.lock().unwrap().clone(),
+            output: VecDeque::new(),
+        }))
+    }
+
     fn start(
         &self,
         file: &str,
@@ -148,6 +172,43 @@ impl CommandRunner for FixtureRunner {
                 complete(result);
             });
         }
+    }
+}
+
+struct FixtureProcess {
+    index: usize,
+    spawned: Arc<Mutex<Vec<Value>>>,
+    replies: Value,
+    output: VecDeque<Vec<u8>>,
+}
+
+impl PipedProcess for FixtureProcess {
+    fn write(&mut self, line: String, _: Instant) -> AdapterResult<()> {
+        let message: Value = serde_json::from_str(&line).unwrap();
+        self.output.extend(
+            slice(&self.replies["replies"][string(&message["method"])])
+                .iter()
+                .map(|reply| format!("{reply}\n").into_bytes()),
+        );
+        self.spawned.lock().unwrap()[self.index]["received"]
+            .as_array_mut()
+            .unwrap()
+            .push(message);
+        Ok(())
+    }
+
+    fn read(&mut self, deadline: Instant) -> AdapterResult<Vec<u8>> {
+        if let Some(reply) = self.output.pop_front() {
+            return Ok(reply);
+        }
+        thread::sleep(deadline.saturating_duration_since(Instant::now()));
+        Err(AdapterError::Timeout("takt-mcp".into()))
+    }
+}
+
+impl Drop for FixtureProcess {
+    fn drop(&mut self) {
+        self.spawned.lock().unwrap()[self.index]["killed"] = json!(true);
     }
 }
 
@@ -241,6 +302,15 @@ struct HostState {
 #[derive(Default)]
 struct FixtureHost(Mutex<HostState>);
 
+impl FixtureHost {
+    fn new(input: &Value) -> Self {
+        Self(Mutex::new(HostState {
+            input: input.clone(),
+            calls: Vec::new(),
+        }))
+    }
+}
+
 fn host_reply(value: Value) -> AdapterResult<Value> {
     if value["hang"] == true {
         thread::sleep(Duration::from_millis(400));
@@ -291,12 +361,10 @@ impl Host for FixtureHost {
     }
 }
 
-fn read_board(
-    input: &Value,
-    base: &Path,
-    runner: Arc<FixtureRunner>,
-    host: Arc<FixtureHost>,
-) -> Value {
+fn read_board(input: &Value, base: &Path) -> Value {
+    apply_files(base, &input["files"]);
+    let runner = Arc::new(FixtureRunner::new(true));
+    let host = Arc::new(FixtureHost::new(input));
     let now = Arc::new(AtomicU64::new(input["now"].as_u64().unwrap_or(NOW)));
     let mut options = BoardOptions::new(base.into());
     options.ledger_dir = input["ledgerDir"].as_str().map(str::to_owned);
@@ -306,6 +374,9 @@ fn read_board(
     }
     if let Some(timeout) = input["githubTimeoutMs"].as_u64() {
         options.github_timeout_ms = timeout;
+    }
+    if let Some(timeout) = input["mcpTimeoutMs"].as_u64() {
+        options.mcp_timeout_ms = timeout;
     }
     let clock = Arc::clone(&now);
     options.now = Arc::new(move || clock.load(Ordering::Relaxed) as f64);
@@ -326,6 +397,8 @@ fn read_board(
         }
         apply_files(base, &step["files"]);
         runner.reset(step.get("commands").unwrap_or(&input["commands"]));
+        *runner.process.lock().unwrap() = step["process"].clone();
+        runner.spawned.lock().unwrap().clear();
         let method = string(&step["method"]);
         let mut output = match board.handle(method, &step["params"], &cancelled) {
             Ok(value) => json!({"result":value}),
@@ -333,6 +406,10 @@ fn read_board(
         };
         board.flush();
         output["calls"] = runner.calls();
+        let processes = runner.spawned.lock().unwrap();
+        if !processes.is_empty() {
+            output["processes"] = json!(*processes);
+        }
         let mut calls = host.0.lock().unwrap().calls.clone();
         calls.sort_by_key(Value::to_string);
         output["hostCalls"] = json!(calls);
@@ -637,25 +714,48 @@ fn golden_path(relative: &str) -> PathBuf {
         .join(relative)
 }
 
-fn verify(relative: &str) {
-    let golden = golden_path(relative);
-    let fixture: Value = serde_json::from_str(&fs::read_to_string(&golden).unwrap()).unwrap();
+fn read_golden(relative: &str) -> Value {
+    serde_json::from_str(&fs::read_to_string(golden_path(relative)).unwrap()).unwrap()
+}
+
+fn resolve_fixture_input(fixture: &Value, base: &Path) -> Value {
+    serde_json::from_str(
+        &fixture["input"]
+            .to_string()
+            .replace("{{base}}", &base.to_string_lossy()),
+    )
+    .unwrap()
+}
+
+fn verify(name: &str, relative: &str) {
+    let fixture = read_golden(relative);
+    if let Some(zone) = fixture["input"]["timeZone"].as_str()
+        && std::env::var("AGENT_BOARD_GOLDEN_TZ").as_deref() != Ok(zone)
+    {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env("TZ", zone)
+            .env("AGENT_BOARD_GOLDEN_TZ", zone)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        return;
+    }
     let description = string(&fixture["description"]);
     let temp = Temp::new();
     let base = temp.path().to_string_lossy();
-    let input: Value =
-        serde_json::from_str(&fixture["input"].to_string().replace("{{base}}", &base)).unwrap();
-    let is_board = fixture["target"] == "board";
-    let runner = Arc::new(FixtureRunner::new(is_board));
-    runner.reset(&input["commands"]);
-    let host = Arc::new(FixtureHost(Mutex::new(HostState {
-        input: input.clone(),
-        calls: Vec::new(),
-    })));
-    apply_files(temp.path(), &input["files"]);
-    let actual = if is_board {
-        read_board(&input, temp.path(), runner, host)
+    let input = resolve_fixture_input(&fixture, temp.path());
+    let actual = if fixture["target"] == "board" {
+        read_board(&input, temp.path())
     } else {
+        let runner = Arc::new(FixtureRunner::new(false));
+        runner.reset(&input["commands"]);
+        let host = Arc::new(FixtureHost::new(&input));
+        apply_files(temp.path(), &input["files"]);
         let mut adapter = AdapterFixture {
             base: temp.path(),
             runner,
@@ -678,6 +778,7 @@ fn verify(relative: &str) {
     let actual_json = serde_json::to_string(&actual)
         .unwrap()
         .replace(base.as_ref(), "{{base}}");
+    let actual_json = normalize_temporary_paths(&actual_json);
     if let Some(expected_json) = fixture.get("expectedJson") {
         assert!(
             fixture["knownDifference"]
@@ -715,12 +816,135 @@ fn verify(relative: &str) {
 
 macro_rules! golden_tests {
     ($($name:ident => $path:literal),+ $(,)?) => {
-        $(#[test] fn $name() { verify($path); })+
+        $(#[test] fn $name() { verify(stringify!($name), $path); })+
         const REGISTERED: &[&str] = &[$($path),+];
     }
 }
 
 include!("support/golden_scenarios.rs");
+
+fn run_board_variant(file: &str, change: impl FnOnce(&mut Value)) -> Value {
+    let fixture = read_golden(file);
+    assert_eq!(fixture["target"], "board");
+    let temp = Temp::new();
+    let mut input = resolve_fixture_input(&fixture, temp.path());
+    change(&mut input);
+    read_board(&input, temp.path())
+}
+
+fn fail_terminal_send(input: &mut Value, error: Value) {
+    let command = input["steps"][1]["commands"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|rule| rule["file"] == "orca" && rule["args"] == json!(["terminal", "send"]))
+        .expect("terminal send command");
+    command["error"] = error;
+}
+
+#[test]
+fn terminal_send_timeout_has_an_unknown_outcome() {
+    let steps = run_board_variant("board/send-terminal-fresh-handle.json", |input| {
+        fail_terminal_send(input, json!({"timeout": true}));
+    });
+    assert_eq!(
+        steps[1]["result"],
+        json!({"status": "unknown", "message": "応答が時間内に返らなかった"})
+    );
+}
+
+fn append_slow_snapshot(input: &mut Value) {
+    input["steps"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"method": "board.snapshot", "params": {"scope": "slow"}}));
+}
+
+fn assert_clean_snapshots(steps: &Value) {
+    let steps = steps.as_array().unwrap();
+    for snapshot in [&steps[0], steps.last().unwrap()] {
+        assert_eq!(snapshot["result"]["errors"], json!([]), "{snapshot}");
+    }
+}
+
+fn assert_send_failure_is_request_local(steps: &Value, message: &str) {
+    assert_eq!(
+        steps[1]["result"],
+        json!({"status": "failed", "message": message}),
+        "{}",
+        steps[1]
+    );
+    assert_clean_snapshots(steps);
+}
+
+#[test]
+fn chat_send_refusal_does_not_add_a_snapshot_error() {
+    let steps = run_board_variant("board/send-not-found.json", append_slow_snapshot);
+    assert_send_failure_is_request_local(&steps, "send failed: ［本文省略］");
+}
+
+#[test]
+fn send_worktree_lookup_failure_does_not_add_a_snapshot_error() {
+    let steps = run_board_variant("board/send-list-failure.json", append_slow_snapshot);
+    assert_send_failure_is_request_local(&steps, "orca failed (1)");
+    assert_eq!(steps[1]["calls"].as_object().unwrap().len(), 1);
+    assert_eq!(
+        steps[1]["calls"]
+            .as_object()
+            .unwrap()
+            .values()
+            .next()
+            .unwrap()[0]["args"],
+        json!(["worktree", "ps", "--json"])
+    );
+}
+
+#[test]
+fn terminal_send_refusal_does_not_add_a_snapshot_error() {
+    let steps = run_board_variant("board/send-terminal-fresh-handle.json", |input| {
+        let stdout = json!({"error": {"code": "not_found", "message": "terminal not found"}});
+        fail_terminal_send(input, json!({"code": 1, "stdout": stdout.to_string()}));
+        append_slow_snapshot(input);
+    });
+    assert_send_failure_is_request_local(&steps, "terminal not found");
+}
+
+#[test]
+fn takt_tool_error_does_not_add_a_snapshot_error() {
+    let steps = run_board_variant("board/send-takt-tool-error.json", append_slow_snapshot);
+    assert_send_failure_is_request_local(&steps, "run is not running");
+}
+
+#[test]
+fn conversation_read_failure_rejects_only_that_request() {
+    let steps = run_board_variant("board/conversation.json", |input| {
+        input["steps"].as_array_mut().unwrap().truncate(3);
+        input["steps"][2]["commands"][0]["error"] = json!({"code": 1});
+        append_slow_snapshot(input);
+    });
+    assert_eq!(steps[1]["result"]["source"], "transcript");
+    assert_eq!(
+        steps[2]["error"],
+        json!({"code": "failed", "message": "orca failed (1)"})
+    );
+    assert!(steps[2].get("result").is_none());
+    assert_clean_snapshots(&steps);
+}
+
+#[test]
+fn a_takt_run_slug_from_an_unlisted_project_is_rejected_before_starting_commands() {
+    let steps = run_board_variant("board/send-takt-accepted.json", |input| {
+        input["steps"][1]["params"]["target"]["projectPath"] = json!("/home/example/unlisted");
+    });
+    let run = &steps[0]["result"]["pinned"][0]["row"]["taktRuns"][0];
+    assert_eq!(run["runSlug"], "20260115-000000-ols-g001-e1-abc123");
+    assert_eq!(
+        steps[1]["error"],
+        json!({"code": "invalid_params", "message": "ボードにない送り先です"})
+    );
+    assert_eq!(steps[1]["calls"], json!({}));
+    assert!(steps[1].get("processes").is_none(), "{}", steps[1]);
+}
 
 fn registered_files(directory: &Path, root: &Path, paths: &mut HashSet<String>) {
     for entry in fs::read_dir(directory).unwrap() {
@@ -766,5 +990,52 @@ fn every_golden_is_registered_and_each_layer_has_its_minimum() {
                 >= 2,
             "{prefix}"
         );
+    }
+}
+
+fn normalize_temporary_paths(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, suffix)) = rest.split_once(".json.") {
+        out.push_str(before);
+        out.push_str(".json.");
+        rest = suffix;
+        if let Some((pid, tail)) = suffix.split_once('.')
+            && !pid.is_empty()
+            && pid.bytes().all(|byte| byte.is_ascii_digit())
+            && let Some((seq, tail)) = tail.split_once(".tmp")
+            && !seq.is_empty()
+            && seq.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            out.push_str("PID.SEQUENCE.tmp");
+            rest = tail;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn screen_test_data_matches_the_core() {
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../orca/plugins/agent-board/src/test-data");
+    for file in [
+        "agent-tiles",
+        "board-markup",
+        "board-view",
+        "tiles",
+        "tile-numbers",
+    ] {
+        let data: Value = serde_json::from_str(
+            &fs::read_to_string(directory.join(format!("{file}.json"))).unwrap(),
+        )
+        .unwrap();
+        for (index, entry) in slice(&data).iter().enumerate() {
+            let operation = string(&entry["operation"]);
+            let actual = model_operation(operation, slice(&entry["args"])).unwrap();
+            if let Err(error) = compare_json(&actual, &entry["output"], "$") {
+                panic!("{file}, input {index} ({operation}): {error}");
+            }
+        }
     }
 }

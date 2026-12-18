@@ -2,11 +2,13 @@
 // number decides the slot a tile is drawn in, and the keys choose tiles by number. Also the one-line views of a tied TAKT run and of a child agent.
 // Pure functions over made-up keys and rows; no Orca and no files.
 import { assert, describe, test } from 'orca/testing'
-import { buildRunProgress } from './model'
+import { modelFixture } from './test-data/model-fixture'
 import type { Agent, GoalEntry, GroupedRow, TaktRun } from './protocol'
 import { mainlinePosition } from './run-state.js'
 import { boardShortcut, KEEP_NUMBER_MS, numberTiles as numberAt, tileNumberForKey, tileSlots } from './tiles.js'
 import { childAgentLine, gitLabel, linkedRunLine, runSegments } from './tile-view.js'
+
+const { buildRunProgress } = modelFixture('tile-numbers')
 
 const MINUTE = 60 * 1000
 const NOW = Date.UTC(2026, 0, 15, 12, 0, 0)

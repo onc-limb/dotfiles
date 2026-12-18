@@ -14,7 +14,12 @@ fn optional<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
-fn file_error(error: io::Error, operation: &str, path: &Path) -> io::Error {
+fn file_error(
+    error: io::Error,
+    operation: &str,
+    path: &Path,
+    destination: Option<&Path>,
+) -> io::Error {
     let (code, message) = match error.kind() {
         io::ErrorKind::NotFound => ("ENOENT", "no such file or directory"),
         io::ErrorKind::NotADirectory => ("ENOTDIR", "not a directory"),
@@ -24,29 +29,37 @@ fn file_error(error: io::Error, operation: &str, path: &Path) -> io::Error {
             ("EPERM", "operation not permitted")
         }
         io::ErrorKind::PermissionDenied => ("EACCES", "permission denied"),
+        io::ErrorKind::StorageFull => ("ENOSPC", "no space left on device"),
+        io::ErrorKind::ReadOnlyFilesystem => ("EROFS", "read-only file system"),
+        io::ErrorKind::DirectoryNotEmpty => ("ENOTEMPTY", "directory not empty"),
+        io::ErrorKind::CrossesDevices => ("EXDEV", "cross-device link not permitted"),
+        io::ErrorKind::FileTooLarge => ("EFBIG", "file too large"),
+        io::ErrorKind::ResourceBusy => ("EBUSY", "resource busy or locked"),
+        io::ErrorKind::NotSeekable => ("ESPIPE", "invalid seek"),
         _ => return error,
     };
-    io::Error::new(
-        error.kind(),
-        format!("{code}: {message}, {operation} '{}'", path.display()),
-    )
+    let mut message = format!("{code}: {message}, {operation} '{}'", path.display());
+    if let Some(destination) = destination {
+        message.push_str(&format!(" -> '{}'", destination.display()));
+    }
+    io::Error::new(error.kind(), message)
 }
 
 pub fn read_optional(path: &Path) -> io::Result<Option<String>> {
     optional(fs::read(path))
-        .map_err(|error| file_error(error, "open", path))
+        .map_err(|error| file_error(error, "open", path, None))
         .map(|bytes| bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
 }
 pub fn stat_optional(path: &Path) -> io::Result<Option<Metadata>> {
-    optional(fs::metadata(path)).map_err(|error| file_error(error, "stat", path))
+    optional(fs::metadata(path)).map_err(|error| file_error(error, "stat", path, None))
 }
 pub fn lstat_optional(path: &Path) -> io::Result<Option<Metadata>> {
-    optional(fs::symlink_metadata(path)).map_err(|error| file_error(error, "lstat", path))
+    optional(fs::symlink_metadata(path)).map_err(|error| file_error(error, "lstat", path, None))
 }
 
 pub fn read_directory(path: &Path) -> io::Result<Vec<DirEntry>> {
     let mut entries = optional(fs::read_dir(path))
-        .map_err(|error| file_error(error, "scandir", path))?
+        .map_err(|error| file_error(error, "scandir", path, None))?
         .into_iter()
         .flatten()
         .collect::<io::Result<Vec<_>>>()?;
@@ -79,7 +92,7 @@ pub fn replace_private_file(path: &Path, text: &str) -> io::Result<()> {
         .recursive(true)
         .mode(0o700)
         .create(parent)
-        .map_err(|error| file_error(error, "mkdir", parent))?;
+        .map_err(|error| file_error(error, "mkdir", parent, None))?;
     let temporary = parent.join(format!(
         "{}.{}.{}.tmp",
         path.file_name().unwrap_or_default().to_string_lossy(),
@@ -91,10 +104,14 @@ pub fn replace_private_file(path: &Path, text: &str) -> io::Result<()> {
         .write(true)
         .mode(0o600)
         .open(&temporary)
-        .map_err(|error| file_error(error, "open", &temporary))?;
+        .map_err(|error| file_error(error, "open", &temporary, None))?;
     let result = file
         .write_all(text.as_bytes())
-        .and_then(|()| fs::rename(&temporary, path));
+        .map_err(|error| file_error(error, "write", &temporary, None))
+        .and_then(|()| {
+            fs::rename(&temporary, path)
+                .map_err(|error| file_error(error, "rename", &temporary, Some(path)))
+        });
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
     }

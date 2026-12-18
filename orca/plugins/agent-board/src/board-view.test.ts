@@ -5,11 +5,13 @@ import {
   rememberTileHeadingScroll, restoreTileHeadingScroll, syncChildren, visibleRows, visibleTiles
 } from './board-view.js'
 import { parseBoardScope } from './board-scope.js'
-import { buildTasks, groupAndSort } from './model'
+import { modelFixture } from './test-data/model-fixture'
 import type { OrcaFrameApi } from 'orca/frame'
 import type { Agent, BoardSnapshot, Group, GroupedRow, Root, Worktree } from './protocol'
 import { LAST_SNAPSHOT, REFRESH_WORKSPACE, SNAPSHOT } from './requests.js'
 import { numberTiles, placeChildren, targetCandidates } from './tiles.js'
+
+const { buildTasks, groupAndSort } = modelFixture('board-view')
 
 const NOW = 20 * 86_400_000
 const WORK = '/home/example/work/example-root'

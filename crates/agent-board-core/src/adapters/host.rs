@@ -7,6 +7,9 @@ pub const SESSION_LIMIT: usize = 200;
 
 pub trait Host: Send + Sync {
     fn settings(&self) -> AdapterResult<Value>;
+    fn settings_for_request(&self, _request: &str) -> AdapterResult<Value> {
+        self.settings()
+    }
     fn workspace_list(&self) -> AdapterResult<Value>;
     fn list_sessions(&self, workspace_id: &str) -> AdapterResult<Value>;
 }

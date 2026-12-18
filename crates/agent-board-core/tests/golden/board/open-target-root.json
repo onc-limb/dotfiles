@@ -1,0 +1,56 @@
+{
+  "description": "Open target: root",
+  "target": "board",
+  "input": {
+    "files": {
+      "src/example/work.agentboard": {
+        "text": "work"
+      },
+      "src/example/app/root.agentboard": {
+        "text": " Example \r\nnotes"
+      },
+      "private/all.agentboard": {
+        "text": "\nexample"
+      },
+      "outside.agentboard": {
+        "text": "work"
+      }
+    },
+    "settings": {
+      "roots": "example | work | ~/src/example\nother | private | ~/private",
+      "boardFile": "~/src/example/work.agentboard\n~/src/example/app/root.agentboard"
+    },
+    "steps": [
+      {
+        "method": "board.openTarget",
+        "params": {
+          "workspaces": [
+            {
+              "id": "ws-work",
+              "path": "{{base}}/src/example"
+            },
+            {
+              "id": "ws-app",
+              "path": "{{base}}/src/example/app"
+            },
+            {
+              "id": "ws-private",
+              "path": "{{base}}/private"
+            }
+          ],
+          "workspaceId": "ws-work"
+        }
+      }
+    ]
+  },
+  "expected": [
+    {
+      "result": {
+        "workspaceId": "ws-app",
+        "path": "root.agentboard"
+      },
+      "calls": {},
+      "hostCalls": []
+    }
+  ]
+}

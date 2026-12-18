@@ -300,14 +300,9 @@ fn extract_tiles(rows: &mut Rows, input: &TaskInputs<'_>) -> (Rows, HashSet<Stri
             tiles.insert(tile);
         }
     }
-    // ASSUMPTION: Approximate localeCompare for ASCII pane keys, as planned.
     tied.sort_by(|(a, x), (b, y)| {
-        compare(x.unwrap_or(f64::NAN), y.unwrap_or(f64::NAN)).then_with(|| {
-            tiles.items[*a]
-                .key
-                .to_ascii_lowercase()
-                .cmp(&tiles.items[*b].key.to_ascii_lowercase())
-        })
+        compare(x.unwrap_or(f64::NAN), y.unwrap_or(f64::NAN))
+            .then_with(|| crate::js::compare_pane_keys(&tiles.items[*a].key, &tiles.items[*b].key))
     });
     let mut counts = HashMap::new();
     for (index, _) in tied {
@@ -684,12 +679,14 @@ pub fn build_tasks(input: &TaskInputs<'_>) -> Vec<TaskRow> {
     for session in input.sessions {
         let row = session
             .workspace_id
-            .as_deref()
+            .as_ref()
+            .and_then(Option::as_deref)
             .filter(|id| !id.is_empty())
             .and_then(|id| workspace_rows.get(id).copied().flatten());
         let task = session
             .branch
-            .as_deref()
+            .as_ref()
+            .and_then(Option::as_deref)
             .and_then(|branch| branch.strip_prefix("ols/"))
             .filter(|id| !id.is_empty() && !id.contains(['\r', '\n', '\u{2028}', '\u{2029}']))
             .map(|id| format!("ols-{id}"));
@@ -748,7 +745,11 @@ pub fn build_tasks(input: &TaskInputs<'_>) -> Vec<TaskRow> {
                 observed.last_activity_at,
             ]
             .into_iter()
-            .chain(row.sessions.iter().map(|session| Some(session.updated_at)))
+            .chain(
+                row.sessions
+                    .iter()
+                    .map(|session| session.updated_at.flatten()),
+            )
             .chain(
                 row.takt_runs
                     .iter()

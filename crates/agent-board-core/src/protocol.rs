@@ -94,7 +94,22 @@ object!(WorkspaceStatus {
 object!(Workspace { id: String, path: String,
     #[serde(default, deserialize_with = "present_nullable", skip_serializing_if = "Option::is_none")] host_id: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")] status: Option<WorkspaceStatus> });
-object!(Session { session_id: String, agent: String, title: String, workspace_id: Option<String>, branch: Option<String>, updated_at: f64, running: bool });
+object!(Session {
+    #[serde(default, deserialize_with = "present_nullable", skip_serializing_if = "Option::is_none")]
+    session_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present_nullable", skip_serializing_if = "Option::is_none")]
+    agent: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present_nullable", skip_serializing_if = "Option::is_none")]
+    title: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present_nullable", skip_serializing_if = "Option::is_none")]
+    workspace_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present_nullable", skip_serializing_if = "Option::is_none")]
+    branch: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present_nullable", skip_serializing_if = "Option::is_none")]
+    updated_at: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "present_nullable", skip_serializing_if = "Option::is_none")]
+    running: Option<Option<bool>>,
+});
 object!(PullRequest { branch: String, url: String, state: PullRequestState, draft: bool, checks: Checks, changes_requested: bool, completed_at: Option<f64> });
 object!(GitStatus { dirty: bool, unpushed: Option<f64> });
 object!(Step {
