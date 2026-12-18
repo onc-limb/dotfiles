@@ -553,9 +553,17 @@ function M.cleanup_agents()
 	end
 end
 
--- エージェント一覧タブで動かすコマンド (session.lua がウィンドウを作るときにも使う)
+-- Keep the dashboard tab open while the ols launcher is unavailable so ensure_dashboard does not recreate it.
 function M.dashboard_args()
-	return M.zsh(set_var_cmd("role", "dashboard") .. "; exec " .. BIN .. "/agent-dashboard", wezterm.home_dir)
+	local dashboard = shell_quote(wezterm.home_dir .. "/.local/bin/agent-dashboard")
+	return M.zsh(
+		set_var_cmd("role", "dashboard")
+			.. "; while [[ ! -f " .. dashboard .. " || ! -x " .. dashboard .. " ]]; do "
+			.. [[printf '%s\n' 'エージェント一覧を起動できません。ols の board/install.sh で入れてください。' 'Enter でやり直します。' >&2; ]]
+			.. "read -r _ || sleep 86400; done"
+			.. "; AGENT_DASHBOARD_BIN_DIR=" .. shell_quote(BIN) .. " exec " .. dashboard,
+		wezterm.home_dir
+	)
 end
 
 -- エージェント一覧タブを作る

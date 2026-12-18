@@ -240,7 +240,7 @@ nvim 側:
 | ファイル | 役割 |
 |---|---|
 | `bin/agent-state` | hook / ステータスラインから状態ファイルと利用制限を書く |
-| `bin/agent-dashboard` | エージェント一覧タブの中身（`--sidebar` の状態カードは今は使っていない） |
+| ols の `board/tui/` | エージェント一覧タブの中身（`--sidebar` の状態カードは今は使っていない） |
 | `bin/agent-view` | エージェントを作業環境の右の列に積む / 見えないワークスペースに戻す |
 | `wezterm/palette.lua` | 配色パターン（nvim も読む） |
 | `wezterm/theme.lua` | 配色パターン・ライト / ダークの切り替え、ウィンドウの見た目、palette.json の書き出し |

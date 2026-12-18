@@ -4,7 +4,7 @@
 -- ターミナルではなく普通のデスクトップアプリのように見せる。
 -- 選んだパターンとモードは ~/.local/state/wezterm/scheme / theme に保存し、次の起動でも使う。
 -- 切り替えると WezTerm は設定を読み直し、nvim (plugin.lua) はこれらのファイルの変化を見て配色を変える。
--- エージェント一覧・状態カード (bin/agent-dashboard) 用に、今の配色を palette.json に書き出す
+-- エージェント一覧・状態カード (ols の board/tui/) 用に、今の配色を palette.json に書き出す
 local wezterm = require("wezterm")
 local palette = require("palette")
 

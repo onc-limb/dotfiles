@@ -258,8 +258,9 @@ def moving_panes():
     """Run one agent-view at a time, and mark it as running for WezTerm.
 
     agent-view is started from WezTerm's Lua (LEADER+c, the once-a-second ensure_agent_shown) and from
-    outside it (bin/agent-spawn, bin/agent-dashboard). Two of them arranging the same tab from their own
-    snapshot of the panes would move the same agent twice, so they take a lock and read the panes after it.
+    outside it (bin/agent-spawn and the Agent Board TUI in ols's board/tui/). Two of them arranging the same
+    tab from their own snapshot of the panes would move the same agent twice, so they take a lock and read
+    the panes after it.
     While one runs, BUSY_FILE holds its start time: wezterm/workspace.lua panes_busy() reads it and skips
     its once-a-second ensure_agent_shown / apply_layout (it only counts the agent-views it started itself)."""
     os.makedirs(STATE_DIR, exist_ok=True)
