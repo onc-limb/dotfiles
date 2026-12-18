@@ -1,0 +1,193 @@
+{
+  "description": "Git porcelain, detached upstream and GitHub origin formats",
+  "target": "adapter",
+  "input": {
+    "calls": [
+      [
+        "readGitStatus",
+        [
+          "{{base}}/project"
+        ]
+      ],
+      [
+        "readGitStatus",
+        [
+          "{{base}}/project"
+        ]
+      ],
+      [
+        "readGitHubRepository",
+        [
+          "{{base}}/project"
+        ]
+      ],
+      [
+        "readGitHubRepository",
+        [
+          "{{base}}/project"
+        ]
+      ],
+      [
+        "readGitHubRepository",
+        [
+          "{{base}}/project"
+        ]
+      ],
+      [
+        "readGitHubRepository",
+        [
+          "{{base}}/project"
+        ]
+      ]
+    ],
+    "commands": [
+      {
+        "file": "git",
+        "args": [
+          "status"
+        ],
+        "replies": [
+          {
+            "stdout": "# branch.upstream origin/main\n# branch.ab +2 -1\n? file\n"
+          },
+          {
+            "stdout": "# branch.head main\n"
+          }
+        ]
+      },
+      {
+        "file": "git",
+        "args": [
+          "remote.origin.url"
+        ],
+        "replies": [
+          {
+            "stdout": "git@github.com:Example/Repo.git\n"
+          },
+          {
+            "stdout": "HTTPS://GITHUB.COM/Example/Repo/"
+          },
+          {
+            "stdout": "ssh://git@github.com/example/repo.git"
+          },
+          {
+            "stdout": "https://example.com/example/repo"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": {
+          "dirty": true,
+          "unpushed": 2
+        }
+      },
+      {
+        "result": {
+          "dirty": false,
+          "unpushed": null
+        }
+      },
+      {
+        "result": "example/repo"
+      },
+      {
+        "result": "example/repo"
+      },
+      {
+        "result": "example/repo"
+      },
+      {
+        "result": null
+      }
+    ],
+    "calls": {
+      "[\"git\",[\"--no-optional-locks\",\"-c\",\"core.fsmonitor=false\",\"status\",\"--porcelain=v2\",\"--branch\"],\"{{base}}/project\"]": [
+        {
+          "file": "git",
+          "args": [
+            "--no-optional-locks",
+            "-c",
+            "core.fsmonitor=false",
+            "status",
+            "--porcelain=v2",
+            "--branch"
+          ],
+          "cwd": "{{base}}/project",
+          "timeoutMs": 8000,
+          "env": {},
+          "stdoutToFile": false
+        },
+        {
+          "file": "git",
+          "args": [
+            "--no-optional-locks",
+            "-c",
+            "core.fsmonitor=false",
+            "status",
+            "--porcelain=v2",
+            "--branch"
+          ],
+          "cwd": "{{base}}/project",
+          "timeoutMs": 8000,
+          "env": {},
+          "stdoutToFile": false
+        }
+      ],
+      "[\"git\",[\"config\",\"--get\",\"remote.origin.url\"],\"{{base}}/project\"]": [
+        {
+          "file": "git",
+          "args": [
+            "config",
+            "--get",
+            "remote.origin.url"
+          ],
+          "cwd": "{{base}}/project",
+          "timeoutMs": 8000,
+          "env": {},
+          "stdoutToFile": false
+        },
+        {
+          "file": "git",
+          "args": [
+            "config",
+            "--get",
+            "remote.origin.url"
+          ],
+          "cwd": "{{base}}/project",
+          "timeoutMs": 8000,
+          "env": {},
+          "stdoutToFile": false
+        },
+        {
+          "file": "git",
+          "args": [
+            "config",
+            "--get",
+            "remote.origin.url"
+          ],
+          "cwd": "{{base}}/project",
+          "timeoutMs": 8000,
+          "env": {},
+          "stdoutToFile": false
+        },
+        {
+          "file": "git",
+          "args": [
+            "config",
+            "--get",
+            "remote.origin.url"
+          ],
+          "cwd": "{{base}}/project",
+          "timeoutMs": 8000,
+          "env": {},
+          "stdoutToFile": false
+        }
+      ]
+    },
+    "skipped": []
+  }
+}

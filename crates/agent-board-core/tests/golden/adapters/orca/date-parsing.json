@@ -1,0 +1,140 @@
+{
+  "description": "Non-ISO date acceptance differs from the planned ISO date parser",
+  "target": "adapter",
+  "input": {
+    "calls": [
+      [
+        "listWorktrees",
+        []
+      ]
+    ],
+    "commands": [
+      {
+        "file": "orca",
+        "args": [
+          "worktree"
+        ],
+        "stdout": {
+          "result": {
+            "worktrees": [
+              {
+                "repo": "project",
+                "displayName": "project",
+                "path": "{{base}}/project",
+                "branch": "refs/heads/ols/g001-e1",
+                "workspaceKind": "git",
+                "lastActivityAt": 10,
+                "agents": [
+                  {
+                    "agentType": "claude",
+                    "state": "working",
+                    "conversationName": "Example",
+                    "prompt": "work",
+                    "updatedAt": "Thu, 15 Jan 2026 00:00:00 GMT",
+                    "paneKey": "pane",
+                    "orcaSessionId": "session"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "knownDifference": "V8 Date.parse accepts an RFC 1123 timestamp. The Rust adapter only implements the planned ISO date parser.",
+  "expected": {
+    "results": [
+      {
+        "result": [
+          {
+            "repo": "project",
+            "displayName": "project",
+            "path": "{{base}}/project",
+            "kind": "git",
+            "branch": "ols/g001-e1",
+            "hostId": null,
+            "lastActivityAt": 10,
+            "agents": [
+              {
+                "agent": "claude",
+                "state": "working",
+                "title": "Example",
+                "message": "work",
+                "updatedAt": 1768435200000,
+                "orcaSessionId": "session",
+                "paneKey": "pane",
+                "channel": "terminal"
+              }
+            ],
+            "isMainWorktree": false
+          }
+        ]
+      }
+    ],
+    "calls": {
+      "[\"orca\",[\"worktree\",\"ps\",\"--json\"],null]": [
+        {
+          "file": "orca",
+          "args": [
+            "worktree",
+            "ps",
+            "--json"
+          ],
+          "cwd": null,
+          "timeoutMs": 8000,
+          "env": {},
+          "stdoutToFile": false
+        }
+      ]
+    },
+    "skipped": []
+  },
+  "rustExpected": {
+    "results": [
+      {
+        "result": [
+          {
+            "repo": "project",
+            "displayName": "project",
+            "path": "{{base}}/project",
+            "kind": "git",
+            "branch": "ols/g001-e1",
+            "hostId": null,
+            "lastActivityAt": 10,
+            "agents": [
+              {
+                "agent": "claude",
+                "state": "working",
+                "title": "Example",
+                "message": "work",
+                "updatedAt": null,
+                "orcaSessionId": "session",
+                "paneKey": "pane",
+                "channel": "terminal"
+              }
+            ],
+            "isMainWorktree": false
+          }
+        ]
+      }
+    ],
+    "calls": {
+      "[\"orca\",[\"worktree\",\"ps\",\"--json\"],null]": [
+        {
+          "file": "orca",
+          "args": [
+            "worktree",
+            "ps",
+            "--json"
+          ],
+          "cwd": null,
+          "timeoutMs": 8000,
+          "env": {},
+          "stdoutToFile": false
+        }
+      ]
+    },
+    "skipped": []
+  }
+}

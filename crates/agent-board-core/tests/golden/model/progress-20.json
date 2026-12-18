@@ -1,0 +1,116 @@
+{
+  "description": "completed: no step is current and the elapsed time stops at the end",
+  "target": "model",
+  "input": {
+    "calls": [
+      [
+        "buildRunProgress",
+        [
+          {
+            "status": "completed",
+            "currentIteration": 12,
+            "startTime": "2026-01-15T10:00:00.000Z",
+            "updatedAt": "2026-01-15T10:25:00.000Z",
+            "endTime": "2026-01-15T10:20:00.000Z",
+            "currentStep": "develop",
+            "stepExecutions": [
+              {
+                "workflow": "agora-default",
+                "step": "develop",
+                "count": 1
+              },
+              {
+                "workflow": "agora-development-core",
+                "step": "plan",
+                "count": 1
+              },
+              {
+                "workflow": "agora-development-core",
+                "step": "plan-review",
+                "count": 1
+              },
+              {
+                "workflow": "agora-development-core",
+                "step": "write_tests",
+                "count": 1
+              },
+              {
+                "workflow": "agora-development-core",
+                "step": "implement",
+                "count": 1
+              },
+              {
+                "workflow": "agora-development-core",
+                "step": "peer-review",
+                "count": 1
+              },
+              {
+                "workflow": "agora-peer-review",
+                "step": "final-gate",
+                "count": 1
+              }
+            ]
+          },
+          1768473000000
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": {
+          "mainline": [
+            {
+              "workflow": "agora-development-core",
+              "step": "plan",
+              "mark": "done",
+              "count": 1,
+              "children": []
+            },
+            {
+              "workflow": "agora-development-core",
+              "step": "plan-review",
+              "mark": "done",
+              "count": 1,
+              "children": []
+            },
+            {
+              "workflow": "agora-development-core",
+              "step": "write_tests",
+              "mark": "done",
+              "count": 1,
+              "children": []
+            },
+            {
+              "workflow": "agora-development-core",
+              "step": "implement",
+              "mark": "done",
+              "count": 1,
+              "children": []
+            },
+            {
+              "workflow": "agora-development-core",
+              "step": "peer-review",
+              "mark": "done",
+              "count": 1,
+              "children": [
+                {
+                  "workflow": "agora-peer-review",
+                  "step": "final-gate",
+                  "count": 1
+                }
+              ]
+            }
+          ],
+          "current": null,
+          "status": "completed",
+          "iteration": 12,
+          "elapsedMs": 1200000
+        }
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

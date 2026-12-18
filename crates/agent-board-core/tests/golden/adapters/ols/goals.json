@@ -1,0 +1,57 @@
+{
+  "description": "OLS goal, state and evaluation files are joined",
+  "target": "adapter",
+  "input": {
+    "calls": [
+      [
+        "listGoals",
+        []
+      ]
+    ],
+    "files": {
+      ".ol-soldiers/goals/g001/goal.json": {
+        "json": {
+          "title": "Example goal"
+        }
+      },
+      ".ol-soldiers/goals/g001/state.json": {
+        "json": {
+          "status": "confirmed"
+        }
+      },
+      ".ol-soldiers/goals/g001/executions/g001-e1/evaluation/evaluation.json": {
+        "json": {
+          "conclusion": "not_achieved"
+        }
+      },
+      ".ol-soldiers/goals/g001/executions/g001-e2": {
+        "directory": true
+      }
+    }
+  },
+  "expected": {
+    "results": [
+      {
+        "result": [
+          {
+            "gid": "g001",
+            "title": "Example goal",
+            "status": "confirmed",
+            "executions": [
+              {
+                "eid": "g001-e1",
+                "conclusion": "not_achieved"
+              },
+              {
+                "eid": "g001-e2",
+                "conclusion": null
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

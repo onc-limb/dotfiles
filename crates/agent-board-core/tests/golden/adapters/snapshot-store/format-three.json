@@ -1,0 +1,58 @@
+{
+  "description": "Format three snapshots round-trip through private files",
+  "target": "adapter",
+  "input": {
+    "calls": [
+      [
+        "writeLastSnapshot",
+        [
+          "{{base}}/state/last.json",
+          {
+            "tiles": [],
+            "roots": [],
+            "pinned": [],
+            "groups": [],
+            "appearance": "dark",
+            "updatedAt": 5,
+            "errors": []
+          }
+        ]
+      ],
+      [
+        "readLastSnapshot",
+        [
+          "{{base}}/state/last.json"
+        ]
+      ],
+      [
+        "permissions",
+        [
+          "{{base}}/state/last.json"
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": null
+      },
+      {
+        "result": {
+          "tiles": [],
+          "roots": [],
+          "pinned": [],
+          "groups": [],
+          "appearance": "dark",
+          "updatedAt": 5,
+          "errors": []
+        }
+      },
+      {
+        "result": 384
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

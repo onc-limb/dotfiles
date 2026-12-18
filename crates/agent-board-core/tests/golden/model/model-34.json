@@ -1,0 +1,564 @@
+{
+  "description": "groups repeated ols executions and summarizes the most urgent run with its current step",
+  "target": "model",
+  "input": {
+    "calls": [
+      [
+        "buildTasks",
+        [
+          {
+            "roots": [],
+            "worktrees": [
+              {
+                "path": "/home/example/src/example-root/projects/sample-app",
+                "repo": "sample-app",
+                "kind": "git",
+                "displayName": "sample-app",
+                "branch": "main",
+                "agents": [],
+                "lastActivityAt": 1768478400000
+              }
+            ],
+            "workspaces": [],
+            "sessions": [],
+            "taktProjects": [
+              {
+                "projectPath": "/home/example/src/example-root/projects/sample-app",
+                "tasks": [
+                  {
+                    "name": "ols-g001-e1",
+                    "kind": "completed",
+                    "branch": "ols/g001-e1",
+                    "worktreePath": null,
+                    "prUrl": null,
+                    "startedAt": 1768478400000,
+                    "completedAt": 1768474800000
+                  },
+                  {
+                    "name": "ols-g001-e2",
+                    "kind": "running",
+                    "branch": "ols/g001-e2",
+                    "worktreePath": null,
+                    "prUrl": null,
+                    "startedAt": 1768478400000,
+                    "completedAt": null,
+                    "progress": {
+                      "mainline": [
+                        {
+                          "workflow": "example-workflow",
+                          "step": "plan",
+                          "mark": "done",
+                          "count": 1,
+                          "children": []
+                        },
+                        {
+                          "workflow": "example-workflow",
+                          "step": "verify",
+                          "mark": "current",
+                          "count": 1,
+                          "children": []
+                        }
+                      ],
+                      "current": {
+                        "workflow": "example-workflow",
+                        "step": "verify"
+                      },
+                      "status": "running",
+                      "iteration": 2,
+                      "elapsedMs": 10
+                    }
+                  }
+                ]
+              }
+            ],
+            "goals": [
+              {
+                "gid": "g001",
+                "title": "Example goal",
+                "status": "confirmed",
+                "executions": [
+                  {
+                    "eid": "g001-e1",
+                    "conclusion": "not_achieved"
+                  },
+                  {
+                    "eid": "g001-e2",
+                    "conclusion": null
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      ],
+      [
+        "groupAndSort",
+        [
+          [
+            {
+              "key": "/home/example/src/example-root/projects/sample-app",
+              "path": "/home/example/src/example-root/projects/sample-app",
+              "branch": "main",
+              "workspaceStatus": null,
+              "isRoot": false,
+              "isMainWorktree": false,
+              "name": "sample-app",
+              "kind": null,
+              "agents": [],
+              "lastActivityAt": 1768478400000,
+              "sessions": [],
+              "taktRuns": [
+                {
+                  "name": "ols-g001-e1",
+                  "kind": "completed",
+                  "branch": "ols/g001-e1",
+                  "worktreePath": null,
+                  "prUrl": null,
+                  "startedAt": 1768478400000,
+                  "completedAt": 1768474800000,
+                  "key": "[\"/home/example/src/example-root/projects/sample-app\",\"ols-g001-e1\"]",
+                  "sessions": [],
+                  "pr": null
+                },
+                {
+                  "name": "ols-g001-e2",
+                  "kind": "running",
+                  "branch": "ols/g001-e2",
+                  "worktreePath": null,
+                  "prUrl": null,
+                  "startedAt": 1768478400000,
+                  "completedAt": null,
+                  "progress": {
+                    "mainline": [
+                      {
+                        "workflow": "example-workflow",
+                        "step": "plan",
+                        "mark": "done",
+                        "count": 1,
+                        "children": []
+                      },
+                      {
+                        "workflow": "example-workflow",
+                        "step": "verify",
+                        "mark": "current",
+                        "count": 1,
+                        "children": []
+                      }
+                    ],
+                    "current": {
+                      "workflow": "example-workflow",
+                      "step": "verify"
+                    },
+                    "status": "running",
+                    "iteration": 2,
+                    "elapsedMs": 10
+                  },
+                  "key": "[\"/home/example/src/example-root/projects/sample-app\",\"ols-g001-e2\"]",
+                  "sessions": [],
+                  "pr": null
+                }
+              ],
+              "goals": [
+                {
+                  "gid": "g001",
+                  "title": "Example goal",
+                  "status": "confirmed",
+                  "executions": [
+                    {
+                      "eid": "g001-e1",
+                      "conclusion": "not_achieved",
+                      "run": {
+                        "name": "ols-g001-e1",
+                        "kind": "completed",
+                        "branch": "ols/g001-e1",
+                        "worktreePath": null,
+                        "prUrl": null,
+                        "startedAt": 1768478400000,
+                        "completedAt": 1768474800000,
+                        "key": "[\"/home/example/src/example-root/projects/sample-app\",\"ols-g001-e1\"]",
+                        "sessions": [],
+                        "pr": null
+                      }
+                    },
+                    {
+                      "eid": "g001-e2",
+                      "conclusion": null,
+                      "run": {
+                        "name": "ols-g001-e2",
+                        "kind": "running",
+                        "branch": "ols/g001-e2",
+                        "worktreePath": null,
+                        "prUrl": null,
+                        "startedAt": 1768478400000,
+                        "completedAt": null,
+                        "progress": {
+                          "mainline": [
+                            {
+                              "workflow": "example-workflow",
+                              "step": "plan",
+                              "mark": "done",
+                              "count": 1,
+                              "children": []
+                            },
+                            {
+                              "workflow": "example-workflow",
+                              "step": "verify",
+                              "mark": "current",
+                              "count": 1,
+                              "children": []
+                            }
+                          ],
+                          "current": {
+                            "workflow": "example-workflow",
+                            "step": "verify"
+                          },
+                          "status": "running",
+                          "iteration": 2,
+                          "elapsedMs": 10
+                        },
+                        "key": "[\"/home/example/src/example-root/projects/sample-app\",\"ols-g001-e2\"]",
+                        "sessions": [],
+                        "pr": null
+                      }
+                    }
+                  ]
+                }
+              ],
+              "children": [],
+              "tileRoot": null,
+              "git": null,
+              "pr": null,
+              "prKnown": false,
+              "completedAt": 1768474800000
+            }
+          ],
+          1768478400000,
+          7
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": [
+          {
+            "key": "/home/example/src/example-root/projects/sample-app",
+            "path": "/home/example/src/example-root/projects/sample-app",
+            "branch": "main",
+            "workspaceStatus": null,
+            "isRoot": false,
+            "isMainWorktree": false,
+            "name": "sample-app",
+            "kind": null,
+            "agents": [],
+            "lastActivityAt": 1768478400000,
+            "sessions": [],
+            "taktRuns": [
+              {
+                "name": "ols-g001-e1",
+                "kind": "completed",
+                "branch": "ols/g001-e1",
+                "worktreePath": null,
+                "prUrl": null,
+                "startedAt": 1768478400000,
+                "completedAt": 1768474800000,
+                "key": "[\"/home/example/src/example-root/projects/sample-app\",\"ols-g001-e1\"]",
+                "sessions": [],
+                "pr": null
+              },
+              {
+                "name": "ols-g001-e2",
+                "kind": "running",
+                "branch": "ols/g001-e2",
+                "worktreePath": null,
+                "prUrl": null,
+                "startedAt": 1768478400000,
+                "completedAt": null,
+                "progress": {
+                  "mainline": [
+                    {
+                      "workflow": "example-workflow",
+                      "step": "plan",
+                      "mark": "done",
+                      "count": 1,
+                      "children": []
+                    },
+                    {
+                      "workflow": "example-workflow",
+                      "step": "verify",
+                      "mark": "current",
+                      "count": 1,
+                      "children": []
+                    }
+                  ],
+                  "current": {
+                    "workflow": "example-workflow",
+                    "step": "verify"
+                  },
+                  "status": "running",
+                  "iteration": 2,
+                  "elapsedMs": 10
+                },
+                "key": "[\"/home/example/src/example-root/projects/sample-app\",\"ols-g001-e2\"]",
+                "sessions": [],
+                "pr": null
+              }
+            ],
+            "goals": [
+              {
+                "gid": "g001",
+                "title": "Example goal",
+                "status": "confirmed",
+                "executions": [
+                  {
+                    "eid": "g001-e1",
+                    "conclusion": "not_achieved",
+                    "run": {
+                      "name": "ols-g001-e1",
+                      "kind": "completed",
+                      "branch": "ols/g001-e1",
+                      "worktreePath": null,
+                      "prUrl": null,
+                      "startedAt": 1768478400000,
+                      "completedAt": 1768474800000,
+                      "key": "[\"/home/example/src/example-root/projects/sample-app\",\"ols-g001-e1\"]",
+                      "sessions": [],
+                      "pr": null
+                    }
+                  },
+                  {
+                    "eid": "g001-e2",
+                    "conclusion": null,
+                    "run": {
+                      "name": "ols-g001-e2",
+                      "kind": "running",
+                      "branch": "ols/g001-e2",
+                      "worktreePath": null,
+                      "prUrl": null,
+                      "startedAt": 1768478400000,
+                      "completedAt": null,
+                      "progress": {
+                        "mainline": [
+                          {
+                            "workflow": "example-workflow",
+                            "step": "plan",
+                            "mark": "done",
+                            "count": 1,
+                            "children": []
+                          },
+                          {
+                            "workflow": "example-workflow",
+                            "step": "verify",
+                            "mark": "current",
+                            "count": 1,
+                            "children": []
+                          }
+                        ],
+                        "current": {
+                          "workflow": "example-workflow",
+                          "step": "verify"
+                        },
+                        "status": "running",
+                        "iteration": 2,
+                        "elapsedMs": 10
+                      },
+                      "key": "[\"/home/example/src/example-root/projects/sample-app\",\"ols-g001-e2\"]",
+                      "sessions": [],
+                      "pr": null
+                    }
+                  }
+                ]
+              }
+            ],
+            "children": [],
+            "tileRoot": null,
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": 1768474800000
+          }
+        ]
+      },
+      {
+        "result": {
+          "tiles": [],
+          "pinned": [],
+          "groups": [
+            {
+              "group": "attention",
+              "rows": []
+            },
+            {
+              "group": "active",
+              "rows": [
+                {
+                  "row": {
+                    "key": "/home/example/src/example-root/projects/sample-app",
+                    "path": "/home/example/src/example-root/projects/sample-app",
+                    "branch": "main",
+                    "workspaceStatus": null,
+                    "isRoot": false,
+                    "isMainWorktree": false,
+                    "name": "sample-app",
+                    "kind": null,
+                    "agents": [],
+                    "lastActivityAt": 1768478400000,
+                    "sessions": [],
+                    "taktRuns": [
+                      {
+                        "name": "ols-g001-e1",
+                        "kind": "completed",
+                        "branch": "ols/g001-e1",
+                        "worktreePath": null,
+                        "prUrl": null,
+                        "startedAt": 1768478400000,
+                        "completedAt": 1768474800000,
+                        "key": "[\"/home/example/src/example-root/projects/sample-app\",\"ols-g001-e1\"]",
+                        "sessions": [],
+                        "pr": null
+                      },
+                      {
+                        "name": "ols-g001-e2",
+                        "kind": "running",
+                        "branch": "ols/g001-e2",
+                        "worktreePath": null,
+                        "prUrl": null,
+                        "startedAt": 1768478400000,
+                        "completedAt": null,
+                        "progress": {
+                          "mainline": [
+                            {
+                              "workflow": "example-workflow",
+                              "step": "plan",
+                              "mark": "done",
+                              "count": 1,
+                              "children": []
+                            },
+                            {
+                              "workflow": "example-workflow",
+                              "step": "verify",
+                              "mark": "current",
+                              "count": 1,
+                              "children": []
+                            }
+                          ],
+                          "current": {
+                            "workflow": "example-workflow",
+                            "step": "verify"
+                          },
+                          "status": "running",
+                          "iteration": 2,
+                          "elapsedMs": 10
+                        },
+                        "key": "[\"/home/example/src/example-root/projects/sample-app\",\"ols-g001-e2\"]",
+                        "sessions": [],
+                        "pr": null
+                      }
+                    ],
+                    "goals": [
+                      {
+                        "gid": "g001",
+                        "title": "Example goal",
+                        "status": "confirmed",
+                        "executions": [
+                          {
+                            "eid": "g001-e1",
+                            "conclusion": "not_achieved",
+                            "run": {
+                              "name": "ols-g001-e1",
+                              "kind": "completed",
+                              "branch": "ols/g001-e1",
+                              "worktreePath": null,
+                              "prUrl": null,
+                              "startedAt": 1768478400000,
+                              "completedAt": 1768474800000,
+                              "key": "[\"/home/example/src/example-root/projects/sample-app\",\"ols-g001-e1\"]",
+                              "sessions": [],
+                              "pr": null
+                            }
+                          },
+                          {
+                            "eid": "g001-e2",
+                            "conclusion": null,
+                            "run": {
+                              "name": "ols-g001-e2",
+                              "kind": "running",
+                              "branch": "ols/g001-e2",
+                              "worktreePath": null,
+                              "prUrl": null,
+                              "startedAt": 1768478400000,
+                              "completedAt": null,
+                              "progress": {
+                                "mainline": [
+                                  {
+                                    "workflow": "example-workflow",
+                                    "step": "plan",
+                                    "mark": "done",
+                                    "count": 1,
+                                    "children": []
+                                  },
+                                  {
+                                    "workflow": "example-workflow",
+                                    "step": "verify",
+                                    "mark": "current",
+                                    "count": 1,
+                                    "children": []
+                                  }
+                                ],
+                                "current": {
+                                  "workflow": "example-workflow",
+                                  "step": "verify"
+                                },
+                                "status": "running",
+                                "iteration": 2,
+                                "elapsedMs": 10
+                              },
+                              "key": "[\"/home/example/src/example-root/projects/sample-app\",\"ols-g001-e2\"]",
+                              "sessions": [],
+                              "pr": null
+                            }
+                          }
+                        ]
+                      }
+                    ],
+                    "children": [],
+                    "tileRoot": null,
+                    "git": null,
+                    "pr": null,
+                    "prKnown": false,
+                    "completedAt": 1768474800000
+                  },
+                  "group": "active",
+                  "summary": {
+                    "agent": null,
+                    "goalCount": 1,
+                    "runCount": 2,
+                    "run": {
+                      "name": "ols-g001-e2",
+                      "kind": "running",
+                      "step": "verify",
+                      "position": 2,
+                      "total": 2
+                    }
+                  },
+                  "cleanupCandidate": false
+                }
+              ]
+            },
+            {
+              "group": "recent",
+              "rows": []
+            },
+            {
+              "group": "idle",
+              "rows": []
+            }
+          ]
+        }
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

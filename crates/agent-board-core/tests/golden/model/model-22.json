@@ -1,0 +1,119 @@
+{
+  "description": "only idle rows are candidates",
+  "target": "model",
+  "input": {
+    "calls": [
+      [
+        "isCleanupCandidate",
+        [
+          {
+            "key": "/home/example/src/example-root/worktrees/sample-app/t1",
+            "path": "/home/example/src/example-root/worktrees/sample-app/t1",
+            "name": "t1",
+            "kind": "private",
+            "isRoot": false,
+            "isMainWorktree": false,
+            "branch": "feature/t1",
+            "workspaceStatus": null,
+            "agents": [],
+            "children": [],
+            "tileRoot": null,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "pr": null,
+            "prKnown": true,
+            "git": {
+              "dirty": false,
+              "unpushed": 0
+            },
+            "lastActivityAt": 1767873599999,
+            "completedAt": null
+          },
+          "recent",
+          1768478400000,
+          7
+        ]
+      ],
+      [
+        "isCleanupCandidate",
+        [
+          {
+            "key": "/home/example/src/example-root/worktrees/sample-app/t1",
+            "path": "/home/example/src/example-root/worktrees/sample-app/t1",
+            "name": "t1",
+            "kind": "private",
+            "isRoot": false,
+            "isMainWorktree": false,
+            "branch": "feature/t1",
+            "workspaceStatus": null,
+            "agents": [],
+            "children": [],
+            "tileRoot": null,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "pr": null,
+            "prKnown": true,
+            "git": {
+              "dirty": false,
+              "unpushed": 0
+            },
+            "lastActivityAt": 1767873599999,
+            "completedAt": null
+          },
+          "active",
+          1768478400000,
+          7
+        ]
+      ],
+      [
+        "isCleanupCandidate",
+        [
+          {
+            "key": "/home/example/src/example-root/worktrees/sample-app/t1",
+            "path": "/home/example/src/example-root/worktrees/sample-app/t1",
+            "name": "t1",
+            "kind": "private",
+            "isRoot": false,
+            "isMainWorktree": false,
+            "branch": "feature/t1",
+            "workspaceStatus": null,
+            "agents": [],
+            "children": [],
+            "tileRoot": null,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "pr": null,
+            "prKnown": true,
+            "git": {
+              "dirty": false,
+              "unpushed": 0
+            },
+            "lastActivityAt": 1767873599999,
+            "completedAt": null
+          },
+          "attention",
+          1768478400000,
+          7
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": false
+      },
+      {
+        "result": false
+      },
+      {
+        "result": false
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

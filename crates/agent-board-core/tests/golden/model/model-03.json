@@ -1,0 +1,41 @@
+{
+  "description": "an optional fourth column names the gh config folder, which must be absolute or start with ~",
+  "target": "model",
+  "input": {
+    "calls": [
+      [
+        "parseRootsSetting",
+        [
+          "a | work | ~/src/a | ~/.config/gh-example\nb | work | ~/src/b | relative/gh\nc | work | ~/src/c | /x | extra",
+          "/home/example"
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": {
+          "roots": [
+            {
+              "name": "a",
+              "kind": "work",
+              "path": "/home/example/src/a",
+              "ghConfigDir": "/home/example/.config/gh-example"
+            }
+          ],
+          "errors": [
+            {
+              "line": 2
+            },
+            {
+              "line": 3
+            }
+          ]
+        }
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

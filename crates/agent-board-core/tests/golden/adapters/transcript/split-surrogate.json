@@ -1,0 +1,19 @@
+{
+  "description": "records the split surrogate in the serialized transcript output",
+  "target": "adapter",
+  "input": {
+    "calls": [
+      [
+        "parseTranscript",
+        [
+          [
+            "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"bash-1\",\"name\":\"Bash\",\"input\":{\"command\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀x\"}}]}}"
+          ]
+        ]
+      ]
+    ]
+  },
+  "knownDifference": "TypeScript truncates UTF-16 at a high surrogate and serializes it as an escape. Rust replaces the unpaired surrogate with U+FFFD.",
+  "expectedJson": "{\"results\":[{\"result\":{\"messages\":[{\"role\":\"assistant\",\"text\":\"\",\"steps\":[{\"name\":\"Bash\",\"detail\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\ud83d…\",\"result\":null}],\"tools\":[\"Bash\"]}],\"state\":\"working\",\"activity\":{\"running\":[{\"label\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\",\"since\":null}],\"background\":[],\"wakeup\":null}}}],\"calls\":{},\"skipped\":[]}",
+  "rustExpectedJson": "{\"results\":[{\"result\":{\"messages\":[{\"role\":\"assistant\",\"text\":\"\",\"steps\":[{\"name\":\"Bash\",\"detail\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx�…\",\"result\":null}],\"tools\":[\"Bash\"]}],\"state\":\"working\",\"activity\":{\"running\":[{\"label\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\",\"since\":null}],\"background\":[],\"wakeup\":null}}}],\"calls\":{},\"skipped\":[]}"
+}

@@ -177,6 +177,15 @@ main() {
         warn "cargo unavailable; skipping agent-dashboard build"
     fi
 
+    if command -v cargo >/dev/null 2>&1; then
+        local board_core="$DOTFILES_DIR/crates/agent-board-core"
+        if ! CARGO_TARGET_DIR="$board_core/target" cargo build --release --locked --manifest-path "$board_core/Cargo.toml"; then
+            warn "Could not build agent-board-core"
+        fi
+    else
+        warn "cargo unavailable; skipping agent-board-core build"
+    fi
+
     echo "========================================"
     echo "  Installation Complete!"
     echo "========================================"

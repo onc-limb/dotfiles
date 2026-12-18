@@ -1,0 +1,27 @@
+{
+  "description": "issued, delivered and unconsumed instructions are counted apart",
+  "target": "model",
+  "input": {
+    "calls": [
+      [
+        "countInterventions",
+        [
+          "{\"type\":\"issued\",\"instructionId\":1,\"issuedAt\":\"2026-01-15T10:00:00.000Z\",\"content\":\"a\"}\n{\"type\":\"issued\",\"instructionId\":2,\"issuedAt\":\"2026-01-15T10:00:00.000Z\",\"content\":\"b\"}\n{\"type\":\"issued\",\"instructionId\":3,\"issuedAt\":\"2026-01-15T10:00:00.000Z\",\"content\":\"c\"}\n{\"type\":\"delivered\",\"instructionIds\":[1],\"deliveredAt\":\"2026-01-15T10:00:00.000Z\",\"mode\":\"next_step\",\"step\":\"implement\",\"phase\":1}\n"
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": {
+          "pending": 2,
+          "delivered": 1,
+          "unconsumed": 0
+        }
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

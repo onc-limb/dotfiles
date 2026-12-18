@@ -1,0 +1,40 @@
+{
+  "description": "malformed lines become errors with their line numbers and blank lines are skipped",
+  "target": "model",
+  "input": {
+    "calls": [
+      [
+        "parseRootsSetting",
+        [
+          "a | work | ~/src/a\nb | personal | ~/src/b\nc | ~/src/c\n",
+          "/home/example"
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": {
+          "roots": [
+            {
+              "name": "a",
+              "kind": "work",
+              "path": "/home/example/src/a"
+            }
+          ],
+          "errors": [
+            {
+              "line": 2
+            },
+            {
+              "line": 3
+            }
+          ]
+        }
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

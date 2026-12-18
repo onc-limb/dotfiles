@@ -1,0 +1,158 @@
+{
+  "description": "GitHub open results replace all results and account is passed",
+  "target": "adapter",
+  "input": {
+    "calls": [
+      [
+        "listPullRequests",
+        [
+          "example/project",
+          "{{base}}/gh"
+        ]
+      ]
+    ],
+    "commands": [
+      {
+        "file": "gh",
+        "args": [
+          "open"
+        ],
+        "stdout": [
+          {
+            "headRefName": "ols/g001-e1",
+            "url": "https://github.com/example/project/pull/1",
+            "state": "OPEN",
+            "isDraft": false,
+            "statusCheckRollup": [
+              {
+                "conclusion": "FAILURE"
+              }
+            ],
+            "reviewDecision": "CHANGES_REQUESTED"
+          },
+          {
+            "headRefName": "ols/g001-e1",
+            "url": "https://github.com/example/project/pull/3",
+            "state": "OPEN",
+            "isDraft": false,
+            "statusCheckRollup": [
+              {
+                "status": "IN_PROGRESS"
+              }
+            ],
+            "reviewDecision": "CHANGES_REQUESTED"
+          }
+        ]
+      },
+      {
+        "file": "gh",
+        "args": [
+          "all"
+        ],
+        "stdout": [
+          {
+            "headRefName": "old",
+            "url": "https://github.com/example/project/pull/2",
+            "state": "MERGED",
+            "isDraft": false,
+            "mergedAt": "2026-01-15T00:00:00.000Z"
+          },
+          {
+            "headRefName": "ols/g001-e1",
+            "url": "https://github.com/example/project/pull/1",
+            "state": "OPEN",
+            "isDraft": false,
+            "statusCheckRollup": null,
+            "reviewDecision": "CHANGES_REQUESTED"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": [
+          {
+            "branch": "ols/g001-e1",
+            "url": "https://github.com/example/project/pull/1",
+            "state": "open",
+            "draft": false,
+            "checks": "failure",
+            "changesRequested": true,
+            "completedAt": null
+          },
+          {
+            "branch": "ols/g001-e1",
+            "url": "https://github.com/example/project/pull/3",
+            "state": "open",
+            "draft": false,
+            "checks": "pending",
+            "changesRequested": true,
+            "completedAt": null
+          },
+          {
+            "branch": "old",
+            "url": "https://github.com/example/project/pull/2",
+            "state": "merged",
+            "draft": false,
+            "checks": "none",
+            "changesRequested": false,
+            "completedAt": 1768435200000
+          }
+        ]
+      }
+    ],
+    "calls": {
+      "[\"gh\",[\"pr\",\"list\",\"--repo\",\"github.com/example/project\",\"--state\",\"open\",\"--limit\",\"200\",\"--json\",\"headRefName,url,state,isDraft,statusCheckRollup,reviewDecision\"],null]": [
+        {
+          "file": "gh",
+          "args": [
+            "pr",
+            "list",
+            "--repo",
+            "github.com/example/project",
+            "--state",
+            "open",
+            "--limit",
+            "200",
+            "--json",
+            "headRefName,url,state,isDraft,statusCheckRollup,reviewDecision"
+          ],
+          "cwd": null,
+          "timeoutMs": 20000,
+          "env": {
+            "GH_CONFIG_DIR": "{{base}}/gh",
+            "GH_PROMPT_DISABLED": "1"
+          },
+          "stdoutToFile": false
+        }
+      ],
+      "[\"gh\",[\"pr\",\"list\",\"--repo\",\"github.com/example/project\",\"--state\",\"all\",\"--limit\",\"200\",\"--json\",\"headRefName,url,state,isDraft,closedAt,mergedAt\"],null]": [
+        {
+          "file": "gh",
+          "args": [
+            "pr",
+            "list",
+            "--repo",
+            "github.com/example/project",
+            "--state",
+            "all",
+            "--limit",
+            "200",
+            "--json",
+            "headRefName,url,state,isDraft,closedAt,mergedAt"
+          ],
+          "cwd": null,
+          "timeoutMs": 20000,
+          "env": {
+            "GH_CONFIG_DIR": "{{base}}/gh",
+            "GH_PROMPT_DISABLED": "1"
+          },
+          "stdoutToFile": false
+        }
+      ]
+    },
+    "skipped": []
+  }
+}

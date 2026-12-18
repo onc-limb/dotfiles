@@ -1,0 +1,306 @@
+{
+  "description": "without ledgers the rows are as before",
+  "target": "model",
+  "input": {
+    "calls": [
+      [
+        "buildTasks",
+        [
+          {
+            "roots": [
+              {
+                "name": "example",
+                "kind": "private",
+                "path": "/home/example/src/example-root"
+              }
+            ],
+            "worktrees": [
+              {
+                "repo": "example-root",
+                "kind": "folder",
+                "displayName": "example-root",
+                "path": "/home/example/src/example-root",
+                "branch": null,
+                "lastActivityAt": 1768474800000,
+                "agents": [
+                  {
+                    "agent": "claude",
+                    "state": "working",
+                    "title": null,
+                    "message": null,
+                    "updatedAt": 1768474800000,
+                    "paneKey": "tab-1:leaf-1",
+                    "channel": "terminal",
+                    "parentPaneKey": null
+                  }
+                ]
+              }
+            ],
+            "workspaces": [],
+            "sessions": [],
+            "taktProjects": [],
+            "goals": [],
+            "ledgers": []
+          }
+        ]
+      ],
+      [
+        "buildTasks",
+        [
+          {
+            "roots": [
+              {
+                "name": "example",
+                "kind": "private",
+                "path": "/home/example/src/example-root"
+              }
+            ],
+            "worktrees": [
+              {
+                "repo": "example-root",
+                "kind": "folder",
+                "displayName": "example-root",
+                "path": "/home/example/src/example-root",
+                "branch": null,
+                "lastActivityAt": 1768474800000,
+                "agents": [
+                  {
+                    "agent": "claude",
+                    "state": "working",
+                    "title": null,
+                    "message": null,
+                    "updatedAt": 1768474800000,
+                    "paneKey": "tab-1:leaf-1",
+                    "channel": "terminal",
+                    "parentPaneKey": null
+                  }
+                ]
+              }
+            ],
+            "workspaces": [],
+            "sessions": [],
+            "taktProjects": [],
+            "goals": []
+          }
+        ]
+      ],
+      [
+        "buildTasks",
+        [
+          {
+            "roots": [
+              {
+                "name": "example",
+                "kind": "private",
+                "path": "/home/example/src/example-root"
+              }
+            ],
+            "worktrees": [
+              {
+                "repo": "example-root",
+                "kind": "folder",
+                "displayName": "example-root",
+                "path": "/home/example/src/example-root",
+                "branch": null,
+                "lastActivityAt": 1768474800000,
+                "agents": [
+                  {
+                    "agent": "claude",
+                    "state": "working",
+                    "title": null,
+                    "message": null,
+                    "updatedAt": 1768474800000,
+                    "paneKey": "tab-1:leaf-1",
+                    "channel": "terminal",
+                    "parentPaneKey": null
+                  }
+                ]
+              }
+            ],
+            "workspaces": [],
+            "sessions": [],
+            "taktProjects": [],
+            "goals": []
+          }
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": [
+          {
+            "key": "/home/example/src/example-root",
+            "path": "/home/example/src/example-root",
+            "branch": null,
+            "workspaceStatus": null,
+            "isRoot": true,
+            "isMainWorktree": false,
+            "name": "example",
+            "kind": "private",
+            "agents": [],
+            "lastActivityAt": 1768474800000,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": null,
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": null
+          },
+          {
+            "key": "tab-1:leaf-1",
+            "path": "/home/example/src/example-root",
+            "name": "エージェント",
+            "kind": "private",
+            "branch": null,
+            "isRoot": false,
+            "isMainWorktree": false,
+            "workspaceStatus": null,
+            "agents": [
+              {
+                "agent": "claude",
+                "state": "working",
+                "title": null,
+                "message": null,
+                "updatedAt": 1768474800000,
+                "paneKey": "tab-1:leaf-1",
+                "channel": "terminal",
+                "parentPaneKey": null
+              }
+            ],
+            "lastActivityAt": 1768474800000,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": "/home/example/src/example-root",
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": null
+          }
+        ]
+      },
+      {
+        "result": [
+          {
+            "key": "/home/example/src/example-root",
+            "path": "/home/example/src/example-root",
+            "branch": null,
+            "workspaceStatus": null,
+            "isRoot": true,
+            "isMainWorktree": false,
+            "name": "example",
+            "kind": "private",
+            "agents": [],
+            "lastActivityAt": 1768474800000,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": null,
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": null
+          },
+          {
+            "key": "tab-1:leaf-1",
+            "path": "/home/example/src/example-root",
+            "name": "エージェント",
+            "kind": "private",
+            "branch": null,
+            "isRoot": false,
+            "isMainWorktree": false,
+            "workspaceStatus": null,
+            "agents": [
+              {
+                "agent": "claude",
+                "state": "working",
+                "title": null,
+                "message": null,
+                "updatedAt": 1768474800000,
+                "paneKey": "tab-1:leaf-1",
+                "channel": "terminal",
+                "parentPaneKey": null
+              }
+            ],
+            "lastActivityAt": 1768474800000,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": "/home/example/src/example-root",
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": null
+          }
+        ]
+      },
+      {
+        "result": [
+          {
+            "key": "/home/example/src/example-root",
+            "path": "/home/example/src/example-root",
+            "branch": null,
+            "workspaceStatus": null,
+            "isRoot": true,
+            "isMainWorktree": false,
+            "name": "example",
+            "kind": "private",
+            "agents": [],
+            "lastActivityAt": 1768474800000,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": null,
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": null
+          },
+          {
+            "key": "tab-1:leaf-1",
+            "path": "/home/example/src/example-root",
+            "name": "エージェント",
+            "kind": "private",
+            "branch": null,
+            "isRoot": false,
+            "isMainWorktree": false,
+            "workspaceStatus": null,
+            "agents": [
+              {
+                "agent": "claude",
+                "state": "working",
+                "title": null,
+                "message": null,
+                "updatedAt": 1768474800000,
+                "paneKey": "tab-1:leaf-1",
+                "channel": "terminal",
+                "parentPaneKey": null
+              }
+            ],
+            "lastActivityAt": 1768474800000,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": "/home/example/src/example-root",
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": null
+          }
+        ]
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

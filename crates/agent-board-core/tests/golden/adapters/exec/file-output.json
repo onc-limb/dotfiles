@@ -1,0 +1,36 @@
+{
+  "description": "File capture keeps output after immediate exit",
+  "target": "adapter",
+  "input": {
+    "calls": [
+      [
+        "exec",
+        [
+          "x=x; i=0; while [ \"$i\" -lt 20 ]; do x=\"$x$x\"; i=$((i+1)); done; printf \"%s\" \"$x\"",
+          8000,
+          true
+        ]
+      ],
+      [
+        "exec",
+        [
+          "printf ok",
+          8000,
+          false
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": 1048576
+      },
+      {
+        "result": 2
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

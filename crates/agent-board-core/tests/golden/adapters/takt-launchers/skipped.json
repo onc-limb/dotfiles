@@ -1,0 +1,151 @@
+{
+  "description": "Malformed and unreadable launcher records are skipped or reported",
+  "target": "adapter",
+  "input": {
+    "calls": [
+      [
+        "parseLauncher",
+        [
+          "{"
+        ]
+      ],
+      [
+        "parseLauncher",
+        [
+          "{}"
+        ]
+      ],
+      [
+        "parseLauncher",
+        [
+          "{\"paneKey\": \"pane\", \"terminalHandle\": null, \"projectPath\": \"{{base}}/project\", \"pid\": 0, \"startedAt\": \"2026-01-15T00:00:00.000Z\", \"endedAt\": null}"
+        ]
+      ],
+      [
+        "listDirectory",
+        [
+          "{{base}}/.local/state/agent-board/takt-launchers"
+        ]
+      ],
+      [
+        "listLaunchers",
+        []
+      ],
+      [
+        "listDirectory",
+        [
+          "{{base}}/.local/state/agent-board/takt-launchers"
+        ]
+      ],
+      [
+        "listLaunchers",
+        [
+          "{{base}}/missing"
+        ]
+      ],
+      [
+        "listLaunchers",
+        [
+          "{{base}}/file"
+        ]
+      ]
+    ],
+    "files": {
+      ".local/state/agent-board/takt-launchers/.hidden.json": {
+        "json": {
+          "paneKey": "pane",
+          "terminalHandle": null,
+          "projectPath": "{{base}}/project",
+          "pid": 10,
+          "startedAt": "2026-01-15T00:00:00.000Z",
+          "endedAt": null
+        }
+      },
+      ".local/state/agent-board/takt-launchers/good.json": {
+        "json": {
+          "paneKey": "pane",
+          "terminalHandle": null,
+          "projectPath": "{{base}}/project",
+          "pid": 10,
+          "startedAt": "2026-01-15T00:00:00.000Z",
+          "endedAt": null
+        }
+      },
+      ".local/state/agent-board/takt-launchers/bad.json": {
+        "text": "{"
+      },
+      ".local/state/agent-board/takt-launchers/missing.json": {
+        "json": {
+          "paneKey": "pane"
+        }
+      },
+      "file": {
+        "text": "not a directory"
+      }
+    }
+  },
+  "expected": {
+    "results": [
+      {
+        "error": {
+          "name": "JsonParseError",
+          "message": "TAKT launcher record returned invalid JSON"
+        }
+      },
+      {
+        "error": {
+          "name": "InvalidLauncherFieldsError",
+          "message": "TAKT launcher record has missing or invalid fields"
+        }
+      },
+      {
+        "error": {
+          "name": "InvalidLauncherFieldsError",
+          "message": "TAKT launcher record has missing or invalid fields"
+        }
+      },
+      {
+        "result": [
+          ".hidden.json",
+          "bad.json",
+          "good.json",
+          "missing.json"
+        ]
+      },
+      {
+        "result": [
+          {
+            "paneKey": "pane",
+            "terminalHandle": null,
+            "projectPath": "{{base}}/project",
+            "pid": 10,
+            "startedAt": "2026-01-15T00:00:00.000Z",
+            "endedAt": null
+          }
+        ]
+      },
+      {
+        "result": [
+          ".hidden.json",
+          "bad.json",
+          "good.json",
+          "missing.json"
+        ]
+      },
+      {
+        "result": []
+      },
+      {
+        "error": {
+          "name": "Error",
+          "message": "ENOTDIR: not a directory, scandir '{{base}}/file'"
+        }
+      }
+    ],
+    "calls": {},
+    "skipped": [
+      "bad.json",
+      "missing.json"
+    ]
+  }
+}

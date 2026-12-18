@@ -1,0 +1,58 @@
+{
+  "description": "shows what the user typed and leaves out what Claude Code adds",
+  "target": "adapter",
+  "input": {
+    "calls": [
+      [
+        "parseTranscript",
+        [
+          [
+            "{\"type\":\"user\",\"timestamp\":\"2026-01-15T10:00:00.000Z\",\"cwd\":\"/work/example-app\",\"message\":{\"role\":\"user\",\"content\":\"<bash-input>git status</bash-input>\"}}",
+            "{\"type\":\"user\",\"timestamp\":\"2026-01-15T10:00:00.000Z\",\"cwd\":\"/work/example-app\",\"message\":{\"role\":\"user\",\"content\":\"<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>\"}}",
+            "{\"type\":\"user\",\"timestamp\":\"2026-01-15T10:00:00.000Z\",\"cwd\":\"/work/example-app\",\"message\":{\"role\":\"user\",\"content\":\"<command-name>/review</command-name>\\n<command-args>high</command-args>\"}}",
+            "{\"type\":\"user\",\"timestamp\":\"2026-01-15T10:00:00.000Z\",\"cwd\":\"/work/example-app\",\"message\":{\"role\":\"user\",\"content\":\"<local-command-stdout>done</local-command-stdout>\"}}",
+            "{\"type\":\"user\",\"timestamp\":\"2026-01-15T10:00:00.000Z\",\"cwd\":\"/work/example-app\",\"message\":{\"role\":\"user\",\"content\":\"reminder\"},\"isMeta\":true}",
+            "{\"type\":\"user\",\"timestamp\":\"2026-01-15T10:00:00.000Z\",\"cwd\":\"/work/example-app\",\"message\":{\"role\":\"user\",\"content\":\"subagent\"},\"isSidechain\":true}",
+            "{\"type\":\"user\",\"timestamp\":\"2026-01-15T10:00:00.000Z\",\"cwd\":\"/work/example-app\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"この画面を見て\"},{\"type\":\"image\",\"source\":{}}]}}",
+            "not json",
+            "{\"type\":\"summary\"}",
+            "{broken"
+          ]
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": {
+          "messages": [
+            {
+              "role": "user",
+              "text": "! git status",
+              "at": 1768471200000
+            },
+            {
+              "role": "user",
+              "text": "/review high",
+              "at": 1768471200000
+            },
+            {
+              "role": "user",
+              "text": "この画面を見て\n［画像］",
+              "at": 1768471200000
+            }
+          ],
+          "state": "working",
+          "activity": {
+            "running": [],
+            "background": [],
+            "wakeup": null
+          }
+        }
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

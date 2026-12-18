@@ -1,0 +1,84 @@
+{
+  "description": "the number of days comes from the argument",
+  "target": "model",
+  "input": {
+    "calls": [
+      [
+        "isCleanupCandidate",
+        [
+          {
+            "key": "/home/example/src/example-root/worktrees/sample-app/t1",
+            "path": "/home/example/src/example-root/worktrees/sample-app/t1",
+            "name": "t1",
+            "kind": "private",
+            "isRoot": false,
+            "isMainWorktree": false,
+            "branch": "feature/t1",
+            "workspaceStatus": null,
+            "agents": [],
+            "children": [],
+            "tileRoot": null,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "pr": null,
+            "prKnown": true,
+            "git": {
+              "dirty": false,
+              "unpushed": 0
+            },
+            "lastActivityAt": 1768219199999,
+            "completedAt": null
+          },
+          "idle",
+          1768478400000,
+          3
+        ]
+      ],
+      [
+        "isCleanupCandidate",
+        [
+          {
+            "key": "/home/example/src/example-root/worktrees/sample-app/t1",
+            "path": "/home/example/src/example-root/worktrees/sample-app/t1",
+            "name": "t1",
+            "kind": "private",
+            "isRoot": false,
+            "isMainWorktree": false,
+            "branch": "feature/t1",
+            "workspaceStatus": null,
+            "agents": [],
+            "children": [],
+            "tileRoot": null,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "pr": null,
+            "prKnown": true,
+            "git": {
+              "dirty": false,
+              "unpushed": 0
+            },
+            "lastActivityAt": 1768219199999,
+            "completedAt": null
+          },
+          "idle",
+          1768478400000,
+          7
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": true
+      },
+      {
+        "result": false
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

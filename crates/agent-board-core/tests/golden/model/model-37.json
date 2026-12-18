@@ -1,0 +1,275 @@
+{
+  "description": "two tied agents have separate tiles while the Orca worktree keeps its own agent",
+  "target": "model",
+  "input": {
+    "calls": [
+      [
+        "buildTasks",
+        [
+          {
+            "roots": [
+              {
+                "name": "example",
+                "kind": "private",
+                "path": "/home/example/src/example-root"
+              }
+            ],
+            "worktrees": [
+              {
+                "repo": "example-root",
+                "kind": "folder",
+                "displayName": "example-root",
+                "path": "/home/example/src/example-root",
+                "branch": null,
+                "lastActivityAt": 1768474800000,
+                "agents": [
+                  {
+                    "agent": "claude",
+                    "state": "working",
+                    "title": null,
+                    "message": null,
+                    "updatedAt": 1768474800000,
+                    "paneKey": "tab-1:leaf-1",
+                    "channel": "terminal",
+                    "parentPaneKey": null
+                  },
+                  {
+                    "agent": "claude",
+                    "state": "working",
+                    "title": null,
+                    "message": null,
+                    "updatedAt": 1768474800000,
+                    "paneKey": "tab-1:leaf-2",
+                    "channel": "terminal",
+                    "parentPaneKey": null
+                  },
+                  {
+                    "agent": "claude",
+                    "state": "working",
+                    "title": null,
+                    "message": null,
+                    "updatedAt": 1768474800000,
+                    "paneKey": "tab-1:leaf-9",
+                    "channel": "terminal",
+                    "parentPaneKey": null
+                  }
+                ]
+              },
+              {
+                "repo": "example-project",
+                "kind": "git",
+                "displayName": "login-fix",
+                "path": "/home/example/src/example-root/worktrees/example-project/login-fix",
+                "branch": "login-fix",
+                "lastActivityAt": 1768467600000,
+                "agents": [
+                  {
+                    "agent": "claude",
+                    "state": "working",
+                    "title": null,
+                    "message": null,
+                    "updatedAt": 1768474800000,
+                    "paneKey": "tab-3:leaf-5",
+                    "channel": "terminal",
+                    "parentPaneKey": null
+                  }
+                ]
+              }
+            ],
+            "workspaces": [],
+            "sessions": [],
+            "taktProjects": [],
+            "goals": [],
+            "ledgers": [
+              {
+                "paneKey": "tab-1:leaf-1",
+                "terminalHandle": "term_tab-1:leaf-1",
+                "root": "/home/example/src/example-root",
+                "project": "example-project",
+                "slug": "login-fix",
+                "name": "Old name",
+                "worktreePath": "/home/example/src/example-root/worktrees/example-project/login-fix",
+                "branch": "old-login-fix",
+                "agent": "claude",
+                "createdAt": "2026-01-15T07:00:00.000Z",
+                "endedAt": null
+              },
+              {
+                "paneKey": "tab-1:leaf-2",
+                "terminalHandle": "term_tab-1:leaf-2",
+                "root": "/home/example/src/example-root",
+                "project": "example-project",
+                "slug": "login-fix",
+                "name": "New name",
+                "worktreePath": "/home/example/src/example-root/worktrees/example-project/login-fix",
+                "branch": "login-fix",
+                "agent": "claude",
+                "createdAt": "2026-01-15T11:00:00.000Z",
+                "endedAt": null
+              }
+            ]
+          }
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": [
+          {
+            "key": "/home/example/src/example-root",
+            "path": "/home/example/src/example-root",
+            "branch": null,
+            "workspaceStatus": null,
+            "isRoot": true,
+            "isMainWorktree": false,
+            "name": "example",
+            "kind": "private",
+            "agents": [],
+            "lastActivityAt": 1768474800000,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": null,
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": null
+          },
+          {
+            "key": "/home/example/src/example-root/worktrees/example-project/login-fix",
+            "path": "/home/example/src/example-root/worktrees/example-project/login-fix",
+            "name": "New name",
+            "kind": "private",
+            "branch": "login-fix",
+            "isRoot": false,
+            "isMainWorktree": false,
+            "workspaceStatus": null,
+            "agents": [
+              {
+                "agent": "claude",
+                "state": "working",
+                "title": null,
+                "message": null,
+                "updatedAt": 1768474800000,
+                "paneKey": "tab-3:leaf-5",
+                "channel": "terminal",
+                "parentPaneKey": null
+              }
+            ],
+            "lastActivityAt": 1768474800000,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": null,
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": null
+          },
+          {
+            "key": "tab-1:leaf-1",
+            "path": "/home/example/src/example-root/worktrees/example-project/login-fix",
+            "name": "Old name",
+            "kind": "private",
+            "branch": "login-fix",
+            "isRoot": false,
+            "isMainWorktree": false,
+            "workspaceStatus": null,
+            "agents": [
+              {
+                "agent": "claude",
+                "state": "working",
+                "title": null,
+                "message": null,
+                "updatedAt": 1768474800000,
+                "paneKey": "tab-1:leaf-1",
+                "channel": "terminal",
+                "parentPaneKey": null
+              }
+            ],
+            "lastActivityAt": 1768474800000,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": "/home/example/src/example-root",
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": null
+          },
+          {
+            "key": "tab-1:leaf-2",
+            "path": "/home/example/src/example-root/worktrees/example-project/login-fix",
+            "name": "New name（2）",
+            "kind": "private",
+            "branch": "login-fix",
+            "isRoot": false,
+            "isMainWorktree": false,
+            "workspaceStatus": null,
+            "agents": [
+              {
+                "agent": "claude",
+                "state": "working",
+                "title": null,
+                "message": null,
+                "updatedAt": 1768474800000,
+                "paneKey": "tab-1:leaf-2",
+                "channel": "terminal",
+                "parentPaneKey": null
+              }
+            ],
+            "lastActivityAt": 1768474800000,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": "/home/example/src/example-root",
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": null
+          },
+          {
+            "key": "tab-1:leaf-9",
+            "path": "/home/example/src/example-root",
+            "name": "エージェント",
+            "kind": "private",
+            "branch": null,
+            "isRoot": false,
+            "isMainWorktree": false,
+            "workspaceStatus": null,
+            "agents": [
+              {
+                "agent": "claude",
+                "state": "working",
+                "title": null,
+                "message": null,
+                "updatedAt": 1768474800000,
+                "paneKey": "tab-1:leaf-9",
+                "channel": "terminal",
+                "parentPaneKey": null
+              }
+            ],
+            "lastActivityAt": 1768474800000,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": "/home/example/src/example-root",
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": null
+          }
+        ]
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

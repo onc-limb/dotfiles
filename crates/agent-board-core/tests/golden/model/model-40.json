@@ -1,0 +1,176 @@
+{
+  "description": "ledger activity keeps the latest agent timestamps and drops removed ledger paths",
+  "target": "model",
+  "input": {
+    "calls": [
+      [
+        "observeLedgerActivity",
+        [
+          {
+            "$map": [
+              [
+                "/home/example/src/example-root/worktrees/example-project/login-fix",
+                {
+                  "lastActivityAt": 1768471200000,
+                  "completedAt": 1768471200000
+                }
+              ],
+              [
+                "/home/example/src/example-root/worktrees/sample-app/t1",
+                {
+                  "lastActivityAt": 1768471200000,
+                  "completedAt": 1768471200000
+                }
+              ]
+            ]
+          },
+          [
+            {
+              "key": "/home/example/src/example-root/worktrees/example-project/login-fix",
+              "path": "/home/example/src/example-root/worktrees/example-project/login-fix",
+              "name": "t1",
+              "kind": "private",
+              "isRoot": false,
+              "isMainWorktree": false,
+              "branch": "feature/t1",
+              "workspaceStatus": null,
+              "agents": [
+                {
+                  "agent": "claude",
+                  "state": "working",
+                  "title": null,
+                  "message": null,
+                  "updatedAt": 1768478400000,
+                  "paneKey": "tab-1:leaf-2",
+                  "channel": "terminal",
+                  "parentPaneKey": null
+                },
+                {
+                  "agent": "claude",
+                  "state": "done",
+                  "title": null,
+                  "message": null,
+                  "updatedAt": 1768474800000,
+                  "paneKey": "tab-1:leaf-1",
+                  "channel": "terminal",
+                  "parentPaneKey": null
+                }
+              ],
+              "children": [],
+              "tileRoot": null,
+              "sessions": [],
+              "taktRuns": [],
+              "goals": [],
+              "pr": null,
+              "prKnown": true,
+              "git": {
+                "dirty": false,
+                "unpushed": 0
+              },
+              "lastActivityAt": 1765886400000,
+              "completedAt": null
+            },
+            {
+              "key": "/home/example/src/example-root/worktrees/sample-app/t1",
+              "path": "/home/example/src/example-root/worktrees/sample-app/t1",
+              "name": "t1",
+              "kind": "private",
+              "isRoot": false,
+              "isMainWorktree": false,
+              "branch": "feature/t1",
+              "workspaceStatus": null,
+              "agents": [],
+              "children": [],
+              "tileRoot": null,
+              "sessions": [],
+              "taktRuns": [],
+              "goals": [],
+              "pr": null,
+              "prKnown": true,
+              "git": {
+                "dirty": false,
+                "unpushed": 0
+              },
+              "lastActivityAt": 1765886400000,
+              "completedAt": null
+            }
+          ],
+          {
+            "$set": [
+              "/home/example/src/example-root/worktrees/example-project/login-fix"
+            ]
+          }
+        ]
+      ],
+      [
+        "observeLedgerActivity",
+        [
+          {
+            "$map": [
+              [
+                "/home/example/src/example-root/worktrees/example-project/login-fix",
+                {
+                  "lastActivityAt": 1768478400000,
+                  "completedAt": 1768474800000
+                }
+              ]
+            ]
+          },
+          [
+            {
+              "key": "/home/example/src/example-root/worktrees/example-project/login-fix",
+              "path": "/home/example/src/example-root/worktrees/example-project/login-fix",
+              "name": "t1",
+              "kind": "private",
+              "isRoot": false,
+              "isMainWorktree": false,
+              "branch": "feature/t1",
+              "workspaceStatus": null,
+              "agents": [],
+              "children": [],
+              "tileRoot": null,
+              "sessions": [],
+              "taktRuns": [],
+              "goals": [],
+              "pr": null,
+              "prKnown": true,
+              "git": {
+                "dirty": false,
+                "unpushed": 0
+              },
+              "lastActivityAt": 1765886400000,
+              "completedAt": null
+            }
+          ],
+          {
+            "$set": [
+              "/home/example/src/example-root/worktrees/example-project/login-fix"
+            ]
+          }
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": {
+          "/home/example/src/example-root/worktrees/example-project/login-fix": {
+            "lastActivityAt": 1768478400000,
+            "completedAt": 1768474800000
+          }
+        }
+      },
+      {
+        "result": {
+          "/home/example/src/example-root/worktrees/example-project/login-fix": {
+            "lastActivityAt": 1768478400000,
+            "completedAt": 1768474800000
+          }
+        }
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

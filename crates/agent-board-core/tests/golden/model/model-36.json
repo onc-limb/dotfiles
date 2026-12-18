@@ -1,0 +1,120 @@
+{
+  "description": "the task row takes the work or private kind of its root from the roots setting",
+  "target": "model",
+  "input": {
+    "calls": [
+      [
+        "buildTasks",
+        [
+          {
+            "roots": [
+              {
+                "name": "example",
+                "kind": "private",
+                "path": "/home/example/src/example-root"
+              },
+              {
+                "name": "work",
+                "kind": "work",
+                "path": "/home/example/src/example-work"
+              }
+            ],
+            "worktrees": [],
+            "workspaces": [],
+            "sessions": [],
+            "taktProjects": [],
+            "goals": [],
+            "ledgers": [
+              {
+                "paneKey": "tab-2:leaf-1",
+                "terminalHandle": "term_tab-2:leaf-1",
+                "root": "/home/example/src/example-work",
+                "project": "example-project",
+                "slug": "login-fix",
+                "name": "Login fix",
+                "worktreePath": "/home/example/src/example-work/worktrees/example-project/login-fix",
+                "branch": "login-fix",
+                "agent": "claude",
+                "createdAt": "2026-01-15T10:00:00.000Z",
+                "endedAt": null
+              }
+            ]
+          }
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": [
+          {
+            "key": "/home/example/src/example-root",
+            "path": "/home/example/src/example-root",
+            "branch": null,
+            "workspaceStatus": null,
+            "isRoot": true,
+            "isMainWorktree": false,
+            "name": "example",
+            "kind": "private",
+            "agents": [],
+            "lastActivityAt": null,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": null,
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": null
+          },
+          {
+            "key": "/home/example/src/example-work",
+            "path": "/home/example/src/example-work",
+            "branch": null,
+            "workspaceStatus": null,
+            "isRoot": true,
+            "isMainWorktree": false,
+            "name": "work",
+            "kind": "work",
+            "agents": [],
+            "lastActivityAt": null,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": null,
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": null
+          },
+          {
+            "key": "/home/example/src/example-work/worktrees/example-project/login-fix",
+            "path": "/home/example/src/example-work/worktrees/example-project/login-fix",
+            "name": "Login fix",
+            "kind": "work",
+            "branch": "login-fix",
+            "isRoot": false,
+            "isMainWorktree": false,
+            "workspaceStatus": null,
+            "agents": [],
+            "lastActivityAt": 1768471200000,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": null,
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": null
+          }
+        ]
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}
