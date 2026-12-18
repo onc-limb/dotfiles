@@ -1,9 +1,9 @@
 """Tests for bin/agent-state: where it records the transcript of an agent.
 
 BoardTranscriptLinkTest covers the link it writes for the Orca Agent Board (no WEZTERM_PANE);
-PaneTranscriptTest covers the transcript field of the WezTerm pane state file read by bin/agent-dashboard
-(a made-up WEZTERM_PANE). Each test runs the script with a temporary HOME and without AGENT_HOME, so nothing
-reaches the real state files.
+PaneTranscriptTest covers the transcript field of the WezTerm pane state file read by the Agent Board TUI
+in ols's board/tui/ (a made-up WEZTERM_PANE). Each test runs the script with a temporary HOME and without
+AGENT_HOME, so nothing reaches the real state files.
 """
 import hashlib
 import json

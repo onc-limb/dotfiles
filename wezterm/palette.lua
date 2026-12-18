@@ -1,6 +1,6 @@
 -- WezTerm と nvim で共有する配色 (配色パターン × ライト / ダーク)
 -- nvim からも dofile で読むため、wezterm モジュールには依存しないこと (純粋な Lua だけで書く)。
--- bin/agent-dashboard は WezTerm が書き出す ~/.local/state/wezterm/palette.json を読む (theme.lua)。
+-- ols の board/tui/ は WezTerm が書き出す ~/.local/state/wezterm/palette.json を読む (theme.lua)。
 --
 -- ターミナルらしさを抑え、普通のデスクトップアプリのように見せる:
 --   背景は透過させずに塗りつぶし、タブバーや nvim のツリーは本文より一段沈んだ色 (chrome)、
@@ -102,7 +102,7 @@ function M.build(c, mode)
 	-- 装飾の色 (エージェント一覧タブとタブバーだけで使う): パターンの色を色相の順に並べたもの。
 	-- 濃い地に文字を載せると読みにくいので、札の地 (deco) はその色を背景に寄せた淡い色にし、
 	-- 文字 (deco_ink) は同じ色相を文字の色に寄せた色 (ライトでは濃く、ダークでは明るく) にする。
-	-- tint / ink は任意の色 (状態・使用率など) を札にするときにも使う (agent-dashboard も同じ式)
+	-- tint / ink は任意の色 (状態・使用率など) を札にするときにも使う (ols の board/tui/ も同じ式)
 	p.tint = function(col)
 		return mix(col, c.bg, dark and 0.6 or 0.65)
 	end

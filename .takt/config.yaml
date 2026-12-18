@@ -1,7 +1,6 @@
-# Command gates for TAKT runs in dotfiles. TAKT runs them in the task worktree
-# at the end of each step that edits files and sends the step back on failure.
-# The takt gates run only when the task changed takt/ or bin/takt: the step
-# name fix is shared by workflow-maker and agora-default.
+# Command gates for the create and fix steps in dotfiles. A failed gate sends
+# the step back. The commands check for changes to takt/ or bin/takt before
+# running the TAKT checks in the task worktree.
 # Reviewers cannot run commands (TAKT drops Bash from steps without edit), so
 # workflow checks live here instead of in a reviewer's instructions.
 workflow_overrides:
@@ -25,31 +24,10 @@ workflow_overrides:
           type: command
           name: takt-build-runtime-tests
           command: bash -c '[ -z "$(git status --porcelain -- takt bin/takt)" ] || { python3 -m unittest discover -s takt/tests -p '\''test_*.py'\''; }'
-    # Orca plugins under orca/plugins/: validate, run their own tests and
-    # statically check their custom editors after every step that edits code.
-    # Rust crates under crates/ and tui/: format, lint and test each one after every step that edits code.
-    implement:
-      quality_gates: &orca_plugins
-        - &orca_plugin_gate
-          type: command
-          name: orca-plugins
-          command: bash -c 'for d in orca/plugins/*/; do [ -f "$d/orca-plugin.json" ] || continue; orca plugin validate "$d" >/dev/null && orca plugin test "$d" && orca plugin check "$d" || exit 1; done'
-          timeout_ms: 600000
-        - &rust_crates_gate
-          type: command
-          name: rust-crates
-          command: bash -c 'for m in crates/*/Cargo.toml tui/*/Cargo.toml; do [ -f "$m" ] || continue; cargo fmt --manifest-path "$m" --check && cargo clippy --locked --manifest-path "$m" --all-targets -- -D warnings && cargo test --locked --manifest-path "$m" || exit 1; done'
-          timeout_ms: 900000
-    reimplement:
-      quality_gates: *orca_plugins
-    fix-retry:
-      quality_gates: *orca_plugins
-    # fix is shared by workflow-maker and agora-default, so it runs both sets.
+    # fix is shared by workflow-maker and agora-default.
     fix:
       quality_gates:
         - *takt_workflow_doctor
         - *takt_wrapper_syntax
         - *takt_wrapper_tests
         - *takt_build_runtime_tests
-        - *orca_plugin_gate
-        - *rust_crates_gate

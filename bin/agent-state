@@ -75,7 +75,7 @@ def read_json(path):
 
 def record_board_transcript(tool, data):
     """Remember which transcript the Claude Code session in this Orca pane writes (read by the Agent Board,
-    orca/plugins/agent-board/src/adapters/transcript.ts; change both together)."""
+    board/core/src/adapters/transcript.rs in the ols repository; change both together)."""
     pane = os.environ.get("ORCA_PANE_KEY")
     path = data.get("transcript_path")
     session = data.get("session_id")

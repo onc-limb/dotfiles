@@ -88,31 +88,6 @@ install_takt_dir() {
     fi
 }
 
-install_agent_board_core() {
-    local crate="$DOTFILES_DIR/crates/agent-board-core"
-    local destination="$HOME/.local/bin"
-    local temporary
-    if ! command -v cargo >/dev/null 2>&1; then
-        warn "cargo unavailable; skipping agent-board-core build"
-        return
-    fi
-    if ! CARGO_TARGET_DIR="$crate/target" cargo build --release --locked --manifest-path "$crate/Cargo.toml"; then
-        warn "Could not build agent-board-core"
-        return
-    fi
-    if ! mkdir -p "$destination" || ! temporary="$(mktemp "$destination/.agent-board-core.XXXXXX")"; then
-        warn "Could not prepare agent-board-core installation"
-        return
-    fi
-    if install -m 755 "$crate/target/release/agent-board-core" "$temporary" &&
-        mv -f "$temporary" "$destination/agent-board-core"; then
-        info "Installed agent-board-core at $destination/agent-board-core"
-    else
-        rm -f "$temporary" || true
-        warn "Could not install agent-board-core"
-    fi
-}
-
 main() {
     echo "========================================"
     echo "  Dotfiles Installation Script"
@@ -193,16 +168,7 @@ main() {
     info "  Use /install-template skill to install templates to your projects"
 
     echo ""
-    if command -v cargo >/dev/null 2>&1; then
-        local crate="$DOTFILES_DIR/tui/agent-dashboard"
-        if ! ( cd "$crate" && CARGO_TARGET_DIR="$crate/target" cargo build --release --locked --manifest-path "$crate/Cargo.toml" ); then
-            warn "Could not build agent-dashboard"
-        fi
-    else
-        warn "cargo unavailable; skipping agent-dashboard build"
-    fi
-
-    install_agent_board_core
+    info "Agent Board is installed separately with board/install.sh in the ols repository"
 
     echo "========================================"
     echo "  Installation Complete!"
