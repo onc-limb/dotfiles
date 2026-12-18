@@ -27,6 +27,7 @@ workflow_overrides:
           command: bash -c '[ -z "$(git status --porcelain -- takt bin/takt)" ] || { python3 -m unittest discover -s takt/tests -p '\''test_*.py'\''; }'
     # Orca plugins under orca/plugins/: validate, run their own tests and
     # statically check their custom editors after every step that edits code.
+    # Rust crates under crates/ and tui/: format, lint and test each one after every step that edits code.
     implement:
       quality_gates: &orca_plugins
         - &orca_plugin_gate
@@ -34,6 +35,11 @@ workflow_overrides:
           name: orca-plugins
           command: bash -c 'for d in orca/plugins/*/; do [ -f "$d/orca-plugin.json" ] || continue; orca plugin validate "$d" >/dev/null && orca plugin test "$d" && orca plugin check "$d" || exit 1; done'
           timeout_ms: 600000
+        - &rust_crates_gate
+          type: command
+          name: rust-crates
+          command: bash -c 'for m in crates/*/Cargo.toml tui/*/Cargo.toml; do [ -f "$m" ] || continue; cargo fmt --manifest-path "$m" --check && cargo clippy --locked --manifest-path "$m" --all-targets -- -D warnings && cargo test --locked --manifest-path "$m" || exit 1; done'
+          timeout_ms: 900000
     reimplement:
       quality_gates: *orca_plugins
     fix-retry:
@@ -46,3 +52,4 @@ workflow_overrides:
         - *takt_wrapper_tests
         - *takt_build_runtime_tests
         - *orca_plugin_gate
+        - *rust_crates_gate
