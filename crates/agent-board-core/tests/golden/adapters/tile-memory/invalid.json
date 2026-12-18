@@ -1,0 +1,163 @@
+{
+  "description": "Broken tile memory entries are dropped and malformed lists are rejected",
+  "target": "adapter",
+  "input": {
+    "calls": [
+      [
+        "readTileMemory",
+        [
+          "{{base}}/wrong"
+        ]
+      ],
+      [
+        "readTileMemory",
+        [
+          "{{base}}/partial"
+        ]
+      ],
+      [
+        "readTileMemory",
+        [
+          "{{base}}/bad"
+        ]
+      ],
+      [
+        "cleanNumberEntries",
+        [
+          [
+            [
+              "id",
+              1,
+              2
+            ],
+            [
+              "bad",
+              0,
+              2
+            ]
+          ]
+        ]
+      ],
+      [
+        "cleanNumberEntries",
+        [
+          [
+            [
+              "id",
+              1,
+              2,
+              3
+            ]
+          ]
+        ]
+      ],
+      [
+        "cleanTileName",
+        [
+          "  "
+        ]
+      ]
+    ],
+    "files": {
+      "wrong": {
+        "json": {
+          "numbers": {
+            "all": [
+              [
+                "pane",
+                1,
+                1
+              ]
+            ]
+          },
+          "names": {
+            "pane": {
+              "name": "example",
+              "savedAt": 5
+            }
+          },
+          "format": 3
+        }
+      },
+      "bad": {
+        "text": "{"
+      },
+      "partial": {
+        "json": {
+          "format": 1,
+          "numbers": {
+            "all": [
+              [
+                "x",
+                1,
+                4
+              ]
+            ],
+            "bad": [
+              [
+                "x",
+                100,
+                4
+              ]
+            ]
+          },
+          "names": {
+            "x": {
+              "name": "  yes  ",
+              "savedAt": 0
+            },
+            "bad": {
+              "name": "no"
+            }
+          }
+        }
+      }
+    }
+  },
+  "expected": {
+    "results": [
+      {
+        "result": {
+          "numbers": {},
+          "names": {}
+        }
+      },
+      {
+        "result": {
+          "numbers": {
+            "all": [
+              [
+                "x",
+                1,
+                4
+              ]
+            ]
+          },
+          "names": {
+            "x": {
+              "name": "yes",
+              "savedAt": 0
+            }
+          }
+        }
+      },
+      {
+        "result": {
+          "numbers": {},
+          "names": {}
+        }
+      },
+      {
+        "result": null
+      },
+      {
+        "result": null
+      },
+      {
+        "result": null
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

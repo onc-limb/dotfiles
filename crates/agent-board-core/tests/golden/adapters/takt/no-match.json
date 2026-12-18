@@ -1,0 +1,118 @@
+{
+  "description": "TAKT ignores earlier candidates and longer execution IDs",
+  "target": "adapter",
+  "input": {
+    "calls": [
+      [
+        "readTaktProject",
+        [
+          "{{base}}/project",
+          1768435200000
+        ]
+      ]
+    ],
+    "commands": [
+      {
+        "file": "takt",
+        "args": [
+          "list"
+        ],
+        "stdout": {
+          "tasks": [
+            {
+              "name": "ols-g001-e1",
+              "kind": "running",
+              "branch": "ols/g001-e1",
+              "startedAt": "2026-01-15T00:00:00.000Z",
+              "data": {
+                "task": "Example task"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "files": {
+      "project/.takt/tasks.yaml": {
+        "text": "tasks"
+      },
+      "project/.takt/runs/20260114-235959-ols-g001-e1-abc123/meta.json": {
+        "json": {
+          "task": "Example task",
+          "startTime": "2026-01-15T00:00:00.000Z",
+          "updatedAt": "2026-01-15T00:00:00.000Z",
+          "status": "running",
+          "currentIteration": 2,
+          "stepExecutions": [
+            {
+              "workflow": "agora-development-core",
+              "step": "plan",
+              "count": 1
+            }
+          ]
+        }
+      },
+      "project/.takt/runs/20260115-000000-ols-g001-e10-abc123/meta.json": {
+        "json": {
+          "task": "Example task",
+          "startTime": "2026-01-15T00:00:00.000Z",
+          "updatedAt": "2026-01-15T00:00:00.000Z",
+          "status": "running",
+          "currentIteration": 2,
+          "stepExecutions": [
+            {
+              "workflow": "agora-development-core",
+              "step": "plan",
+              "count": 1
+            }
+          ]
+        }
+      }
+    }
+  },
+  "expected": {
+    "results": [
+      {
+        "result": {
+          "projectPath": "{{base}}/project",
+          "tasks": [
+            {
+              "name": "ols-g001-e1",
+              "kind": "running",
+              "branch": "ols/g001-e1",
+              "worktreePath": null,
+              "prUrl": null,
+              "startedAt": 1768435200000,
+              "completedAt": null,
+              "instructions": {
+                "pending": 0,
+                "delivered": 0,
+                "unconsumed": 0
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "calls": {
+      "[\"takt\",[\"list\",\"--non-interactive\",\"--format\",\"json\"],\"{{base}}/project\"]": [
+        {
+          "file": "takt",
+          "args": [
+            "list",
+            "--non-interactive",
+            "--format",
+            "json"
+          ],
+          "cwd": "{{base}}/project",
+          "timeoutMs": 8000,
+          "env": {
+            "TAKT_NO_ARCHIVE": "1"
+          },
+          "stdoutToFile": true
+        }
+      ]
+    },
+    "skipped": []
+  }
+}

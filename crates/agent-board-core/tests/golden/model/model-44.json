@@ -1,0 +1,272 @@
+{
+  "description": "merging a ledger into a main checkout keeps it out of the cleanup candidates",
+  "target": "model",
+  "input": {
+    "calls": [
+      [
+        "buildTasks",
+        [
+          {
+            "roots": [
+              {
+                "name": "example",
+                "kind": "private",
+                "path": "/home/example/src/example-root"
+              }
+            ],
+            "worktrees": [
+              {
+                "repo": "example-project",
+                "kind": "git",
+                "displayName": "Example project",
+                "path": "/home/example/src/example-root/worktrees/example-project/login-fix",
+                "branch": "login-fix",
+                "lastActivityAt": 1765886400000,
+                "agents": [],
+                "isMainWorktree": true
+              }
+            ],
+            "workspaces": [],
+            "sessions": [],
+            "taktProjects": [],
+            "goals": [],
+            "ledgers": [
+              {
+                "paneKey": "tab-1:leaf-1",
+                "terminalHandle": "term_tab-1:leaf-1",
+                "root": "/home/example/src/example-root",
+                "project": "example-project",
+                "slug": "login-fix",
+                "name": "Login fix",
+                "worktreePath": "/home/example/src/example-root/worktrees/example-project/login-fix",
+                "branch": "login-fix",
+                "agent": "claude",
+                "createdAt": "2025-12-16T12:00:00.000Z",
+                "endedAt": null
+              }
+            ],
+            "prsByPath": {
+              "$map": [
+                [
+                  "/home/example/src/example-root/worktrees/example-project/login-fix",
+                  []
+                ]
+              ]
+            },
+            "gitByPath": {
+              "$map": [
+                [
+                  "/home/example/src/example-root/worktrees/example-project/login-fix",
+                  {
+                    "dirty": false,
+                    "unpushed": 0
+                  }
+                ]
+              ]
+            }
+          }
+        ]
+      ],
+      [
+        "groupAndSort",
+        [
+          [
+            {
+              "key": "/home/example/src/example-root",
+              "path": "/home/example/src/example-root",
+              "branch": null,
+              "workspaceStatus": null,
+              "isRoot": true,
+              "isMainWorktree": false,
+              "name": "example",
+              "kind": "private",
+              "agents": [],
+              "lastActivityAt": null,
+              "sessions": [],
+              "taktRuns": [],
+              "goals": [],
+              "children": [],
+              "tileRoot": null,
+              "git": null,
+              "pr": null,
+              "prKnown": false,
+              "completedAt": null
+            },
+            {
+              "key": "/home/example/src/example-root/worktrees/example-project/login-fix",
+              "path": "/home/example/src/example-root/worktrees/example-project/login-fix",
+              "name": "Login fix",
+              "kind": "private",
+              "branch": "login-fix",
+              "isRoot": false,
+              "isMainWorktree": true,
+              "workspaceStatus": null,
+              "agents": [],
+              "lastActivityAt": 1765886400000,
+              "sessions": [],
+              "taktRuns": [],
+              "goals": [],
+              "children": [],
+              "tileRoot": null,
+              "git": {
+                "dirty": false,
+                "unpushed": 0
+              },
+              "pr": null,
+              "prKnown": true,
+              "completedAt": null
+            }
+          ],
+          1768478400000,
+          7
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": [
+          {
+            "key": "/home/example/src/example-root",
+            "path": "/home/example/src/example-root",
+            "branch": null,
+            "workspaceStatus": null,
+            "isRoot": true,
+            "isMainWorktree": false,
+            "name": "example",
+            "kind": "private",
+            "agents": [],
+            "lastActivityAt": null,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": null,
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": null
+          },
+          {
+            "key": "/home/example/src/example-root/worktrees/example-project/login-fix",
+            "path": "/home/example/src/example-root/worktrees/example-project/login-fix",
+            "name": "Login fix",
+            "kind": "private",
+            "branch": "login-fix",
+            "isRoot": false,
+            "isMainWorktree": true,
+            "workspaceStatus": null,
+            "agents": [],
+            "lastActivityAt": 1765886400000,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": null,
+            "git": {
+              "dirty": false,
+              "unpushed": 0
+            },
+            "pr": null,
+            "prKnown": true,
+            "completedAt": null
+          }
+        ]
+      },
+      {
+        "result": {
+          "tiles": [],
+          "pinned": [
+            {
+              "row": {
+                "key": "/home/example/src/example-root",
+                "path": "/home/example/src/example-root",
+                "branch": null,
+                "workspaceStatus": null,
+                "isRoot": true,
+                "isMainWorktree": false,
+                "name": "example",
+                "kind": "private",
+                "agents": [],
+                "lastActivityAt": null,
+                "sessions": [],
+                "taktRuns": [],
+                "goals": [],
+                "children": [],
+                "tileRoot": null,
+                "git": null,
+                "pr": null,
+                "prKnown": false,
+                "completedAt": null
+              },
+              "group": "idle",
+              "summary": {
+                "agent": null,
+                "goalCount": 0,
+                "runCount": 0,
+                "run": null
+              },
+              "cleanupCandidate": false
+            }
+          ],
+          "groups": [
+            {
+              "group": "attention",
+              "rows": []
+            },
+            {
+              "group": "active",
+              "rows": []
+            },
+            {
+              "group": "recent",
+              "rows": []
+            },
+            {
+              "group": "idle",
+              "rows": [
+                {
+                  "row": {
+                    "key": "/home/example/src/example-root/worktrees/example-project/login-fix",
+                    "path": "/home/example/src/example-root/worktrees/example-project/login-fix",
+                    "name": "Login fix",
+                    "kind": "private",
+                    "branch": "login-fix",
+                    "isRoot": false,
+                    "isMainWorktree": true,
+                    "workspaceStatus": null,
+                    "agents": [],
+                    "lastActivityAt": 1765886400000,
+                    "sessions": [],
+                    "taktRuns": [],
+                    "goals": [],
+                    "children": [],
+                    "tileRoot": null,
+                    "git": {
+                      "dirty": false,
+                      "unpushed": 0
+                    },
+                    "pr": null,
+                    "prKnown": true,
+                    "completedAt": null
+                  },
+                  "group": "idle",
+                  "summary": {
+                    "agent": null,
+                    "goalCount": 0,
+                    "runCount": 0,
+                    "run": null
+                  },
+                  "cleanupCandidate": false
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

@@ -1,0 +1,1420 @@
+{
+  "description": "Deleting a workspace with a history error clears its cached sessions in both refresh paths",
+  "target": "board",
+  "input": {
+    "settings": {
+      "roots": "example | work | ~/project"
+    },
+    "commands": [
+      {
+        "file": "orca",
+        "args": [
+          "worktree"
+        ],
+        "stdout": {
+          "result": {
+            "worktrees": [
+              {
+                "repo": "project",
+                "displayName": "main",
+                "path": "{{base}}/project/main",
+                "branch": "refs/heads/main",
+                "workspaceKind": "git",
+                "lastActivityAt": 10,
+                "agents": []
+              },
+              {
+                "repo": "project",
+                "displayName": "other",
+                "path": "{{base}}/project/other",
+                "branch": "refs/heads/main",
+                "workspaceKind": "git",
+                "lastActivityAt": 10,
+                "agents": []
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "steps": [
+      {
+        "method": "board.snapshot",
+        "params": {
+          "scope": "all"
+        },
+        "workspaces": [
+          {
+            "id": "list-main",
+            "path": "{{base}}/project/main",
+            "hostId": "local",
+            "kind": "worktree",
+            "name": "Example",
+            "branch": "main"
+          },
+          {
+            "id": "list-other",
+            "path": "{{base}}/project/other",
+            "hostId": "local",
+            "kind": "worktree",
+            "name": "Example",
+            "branch": "main"
+          }
+        ],
+        "sessions": {
+          "list-main": {
+            "sessions": [
+              {
+                "sessionId": "list-main-session",
+                "agent": "claude",
+                "title": "Example list-main",
+                "workspaceId": "list-main",
+                "branch": "main",
+                "updatedAt": 30,
+                "running": false,
+                "hostId": "local",
+                "createdAt": 10,
+                "messageCount": 2,
+                "totalTokens": 10
+              }
+            ],
+            "truncated": false
+          },
+          "list-other": {
+            "sessions": [
+              {
+                "sessionId": "list-other-session",
+                "agent": "claude",
+                "title": "Example list-other",
+                "workspaceId": "list-other",
+                "branch": "main",
+                "updatedAt": 30,
+                "running": false,
+                "hostId": "local",
+                "createdAt": 10,
+                "messageCount": 2,
+                "totalTokens": 10
+              }
+            ],
+            "truncated": false
+          }
+        }
+      },
+      {
+        "method": "board.refreshWorkspace",
+        "params": {
+          "workspaceId": "list-main",
+          "path": "{{base}}/project/main"
+        },
+        "sessions": {
+          "list-main": {
+            "error": {
+              "code": "action_failed",
+              "message": "example history unavailable"
+            }
+          },
+          "list-other": {
+            "sessions": [
+              {
+                "sessionId": "list-other-session",
+                "agent": "claude",
+                "title": "Example list-other",
+                "workspaceId": "list-other",
+                "branch": "main",
+                "updatedAt": 30,
+                "running": false,
+                "hostId": "local",
+                "createdAt": 10,
+                "messageCount": 2,
+                "totalTokens": 10
+              }
+            ],
+            "truncated": false
+          }
+        }
+      },
+      {
+        "method": "board.refreshWorkspace",
+        "params": {
+          "workspaceId": "list-main"
+        },
+        "workspaces": [
+          {
+            "id": "list-other",
+            "path": "{{base}}/project/other",
+            "hostId": "local",
+            "kind": "worktree",
+            "name": "Example",
+            "branch": "main"
+          }
+        ],
+        "commands": [
+          {
+            "file": "orca",
+            "args": [
+              "worktree"
+            ],
+            "stdout": {
+              "result": {
+                "worktrees": [
+                  {
+                    "repo": "project",
+                    "displayName": "other",
+                    "path": "{{base}}/project/other",
+                    "branch": "refs/heads/main",
+                    "workspaceKind": "git",
+                    "lastActivityAt": 10,
+                    "agents": []
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "method": "board.snapshot",
+        "params": {
+          "scope": "fast"
+        },
+        "workspaces": [
+          {
+            "id": "list-main",
+            "path": "{{base}}/project/main",
+            "hostId": "local",
+            "kind": "worktree",
+            "name": "Example",
+            "branch": "main"
+          },
+          {
+            "id": "list-other",
+            "path": "{{base}}/project/other",
+            "hostId": "local",
+            "kind": "worktree",
+            "name": "Example",
+            "branch": "main"
+          }
+        ],
+        "sessions": {
+          "list-main": {
+            "sessions": [
+              {
+                "sessionId": "list-main-session",
+                "agent": "claude",
+                "title": "Example list-main",
+                "workspaceId": "list-main",
+                "branch": "main",
+                "updatedAt": 30,
+                "running": false,
+                "hostId": "local",
+                "createdAt": 10,
+                "messageCount": 2,
+                "totalTokens": 10
+              }
+            ],
+            "truncated": false
+          },
+          "list-other": {
+            "sessions": [
+              {
+                "sessionId": "list-other-session",
+                "agent": "claude",
+                "title": "Example list-other",
+                "workspaceId": "list-other",
+                "branch": "main",
+                "updatedAt": 30,
+                "running": false,
+                "hostId": "local",
+                "createdAt": 10,
+                "messageCount": 2,
+                "totalTokens": 10
+              }
+            ],
+            "truncated": false
+          }
+        }
+      },
+      {
+        "method": "board.refreshWorkspace",
+        "params": {
+          "workspaceId": "list-main",
+          "path": "{{base}}/project/main"
+        },
+        "sessions": {
+          "list-main": {
+            "error": {
+              "code": "action_failed",
+              "message": "example history unavailable"
+            }
+          },
+          "list-other": {
+            "sessions": [
+              {
+                "sessionId": "list-other-session",
+                "agent": "claude",
+                "title": "Example list-other",
+                "workspaceId": "list-other",
+                "branch": "main",
+                "updatedAt": 30,
+                "running": false,
+                "hostId": "local",
+                "createdAt": 10,
+                "messageCount": 2,
+                "totalTokens": 10
+              }
+            ],
+            "truncated": false
+          }
+        }
+      },
+      {
+        "method": "board.snapshot",
+        "params": {
+          "scope": "fast"
+        },
+        "workspaces": [
+          {
+            "id": "list-other",
+            "path": "{{base}}/project/other",
+            "hostId": "local",
+            "kind": "worktree",
+            "name": "Example",
+            "branch": "main"
+          }
+        ],
+        "commands": [
+          {
+            "file": "orca",
+            "args": [
+              "worktree"
+            ],
+            "stdout": {
+              "result": {
+                "worktrees": [
+                  {
+                    "repo": "project",
+                    "displayName": "other",
+                    "path": "{{base}}/project/other",
+                    "branch": "refs/heads/main",
+                    "workspaceKind": "git",
+                    "lastActivityAt": 10,
+                    "agents": []
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "result": {
+        "tiles": [],
+        "pinned": [
+          {
+            "row": {
+              "key": "{{base}}/project",
+              "path": "{{base}}/project",
+              "branch": null,
+              "workspaceStatus": null,
+              "isRoot": true,
+              "isMainWorktree": false,
+              "name": "example",
+              "kind": "work",
+              "agents": [],
+              "lastActivityAt": null,
+              "sessions": [],
+              "taktRuns": [],
+              "goals": [],
+              "children": [],
+              "tileRoot": null,
+              "git": null,
+              "pr": null,
+              "prKnown": false,
+              "completedAt": null
+            },
+            "group": "idle",
+            "summary": {
+              "agent": null,
+              "goalCount": 0,
+              "runCount": 0,
+              "run": null
+            },
+            "cleanupCandidate": false
+          }
+        ],
+        "groups": [
+          {
+            "group": "attention",
+            "rows": []
+          },
+          {
+            "group": "active",
+            "rows": []
+          },
+          {
+            "group": "recent",
+            "rows": []
+          },
+          {
+            "group": "idle",
+            "rows": [
+              {
+                "row": {
+                  "key": "{{base}}/project/main",
+                  "path": "{{base}}/project/main",
+                  "branch": "main",
+                  "workspaceStatus": null,
+                  "isRoot": false,
+                  "isMainWorktree": false,
+                  "name": "main",
+                  "kind": "work",
+                  "agents": [],
+                  "lastActivityAt": 30,
+                  "sessions": [
+                    {
+                      "sessionId": "list-main-session",
+                      "agent": "claude",
+                      "title": "Example list-main",
+                      "workspaceId": "list-main",
+                      "branch": "main",
+                      "updatedAt": 30,
+                      "running": false
+                    }
+                  ],
+                  "taktRuns": [],
+                  "goals": [],
+                  "children": [],
+                  "tileRoot": null,
+                  "git": {
+                    "dirty": false,
+                    "unpushed": 0
+                  },
+                  "pr": null,
+                  "prKnown": true,
+                  "completedAt": null
+                },
+                "group": "idle",
+                "summary": {
+                  "agent": null,
+                  "goalCount": 0,
+                  "runCount": 0,
+                  "run": null
+                },
+                "cleanupCandidate": true
+              },
+              {
+                "row": {
+                  "key": "{{base}}/project/other",
+                  "path": "{{base}}/project/other",
+                  "branch": "main",
+                  "workspaceStatus": null,
+                  "isRoot": false,
+                  "isMainWorktree": false,
+                  "name": "other",
+                  "kind": "work",
+                  "agents": [],
+                  "lastActivityAt": 30,
+                  "sessions": [
+                    {
+                      "sessionId": "list-other-session",
+                      "agent": "claude",
+                      "title": "Example list-other",
+                      "workspaceId": "list-other",
+                      "branch": "main",
+                      "updatedAt": 30,
+                      "running": false
+                    }
+                  ],
+                  "taktRuns": [],
+                  "goals": [],
+                  "children": [],
+                  "tileRoot": null,
+                  "git": {
+                    "dirty": false,
+                    "unpushed": 0
+                  },
+                  "pr": null,
+                  "prKnown": true,
+                  "completedAt": null
+                },
+                "group": "idle",
+                "summary": {
+                  "agent": null,
+                  "goalCount": 0,
+                  "runCount": 0,
+                  "run": null
+                },
+                "cleanupCandidate": true
+              }
+            ]
+          }
+        ],
+        "roots": [
+          {
+            "name": "example",
+            "kind": "work",
+            "path": "{{base}}/project"
+          }
+        ],
+        "appearance": "app",
+        "updatedAt": 1768435200000,
+        "errors": []
+      },
+      "calls": {
+        "[\"orca\",[\"worktree\",\"ps\",\"--json\"],null]": [
+          {
+            "file": "orca",
+            "args": [
+              "worktree",
+              "ps",
+              "--json"
+            ],
+            "cwd": null,
+            "timeoutMs": 8000,
+            "env": {},
+            "stdoutToFile": false
+          }
+        ],
+        "[\"git\",[\"config\",\"--get\",\"remote.origin.url\"],\"{{base}}/project/main\"]": [
+          {
+            "file": "git",
+            "args": [
+              "config",
+              "--get",
+              "remote.origin.url"
+            ],
+            "cwd": "{{base}}/project/main",
+            "timeoutMs": 8000,
+            "env": {},
+            "stdoutToFile": false
+          }
+        ],
+        "[\"git\",[\"config\",\"--get\",\"remote.origin.url\"],\"{{base}}/project/other\"]": [
+          {
+            "file": "git",
+            "args": [
+              "config",
+              "--get",
+              "remote.origin.url"
+            ],
+            "cwd": "{{base}}/project/other",
+            "timeoutMs": 8000,
+            "env": {},
+            "stdoutToFile": false
+          }
+        ],
+        "[\"git\",[\"--no-optional-locks\",\"-c\",\"core.fsmonitor=false\",\"status\",\"--porcelain=v2\",\"--branch\"],\"{{base}}/project/main\"]": [
+          {
+            "file": "git",
+            "args": [
+              "--no-optional-locks",
+              "-c",
+              "core.fsmonitor=false",
+              "status",
+              "--porcelain=v2",
+              "--branch"
+            ],
+            "cwd": "{{base}}/project/main",
+            "timeoutMs": 8000,
+            "env": {},
+            "stdoutToFile": false
+          }
+        ],
+        "[\"git\",[\"--no-optional-locks\",\"-c\",\"core.fsmonitor=false\",\"status\",\"--porcelain=v2\",\"--branch\"],\"{{base}}/project/other\"]": [
+          {
+            "file": "git",
+            "args": [
+              "--no-optional-locks",
+              "-c",
+              "core.fsmonitor=false",
+              "status",
+              "--porcelain=v2",
+              "--branch"
+            ],
+            "cwd": "{{base}}/project/other",
+            "timeoutMs": 8000,
+            "env": {},
+            "stdoutToFile": false
+          }
+        ]
+      },
+      "hostCalls": [
+        {
+          "method": "agent.listSessions",
+          "params": {
+            "workspaceId": "list-main",
+            "limit": 200
+          }
+        },
+        {
+          "method": "agent.listSessions",
+          "params": {
+            "workspaceId": "list-other",
+            "limit": 200
+          }
+        },
+        {
+          "method": "workspace.list",
+          "params": {
+            "includeStatus": true
+          }
+        }
+      ]
+    },
+    {
+      "result": {
+        "tiles": [],
+        "pinned": [
+          {
+            "row": {
+              "key": "{{base}}/project",
+              "path": "{{base}}/project",
+              "branch": null,
+              "workspaceStatus": null,
+              "isRoot": true,
+              "isMainWorktree": false,
+              "name": "example",
+              "kind": "work",
+              "agents": [],
+              "lastActivityAt": null,
+              "sessions": [],
+              "taktRuns": [],
+              "goals": [],
+              "children": [],
+              "tileRoot": null,
+              "git": null,
+              "pr": null,
+              "prKnown": false,
+              "completedAt": null
+            },
+            "group": "idle",
+            "summary": {
+              "agent": null,
+              "goalCount": 0,
+              "runCount": 0,
+              "run": null
+            },
+            "cleanupCandidate": false
+          }
+        ],
+        "groups": [
+          {
+            "group": "attention",
+            "rows": []
+          },
+          {
+            "group": "active",
+            "rows": []
+          },
+          {
+            "group": "recent",
+            "rows": []
+          },
+          {
+            "group": "idle",
+            "rows": [
+              {
+                "row": {
+                  "key": "{{base}}/project/other",
+                  "path": "{{base}}/project/other",
+                  "branch": "main",
+                  "workspaceStatus": null,
+                  "isRoot": false,
+                  "isMainWorktree": false,
+                  "name": "other",
+                  "kind": "work",
+                  "agents": [],
+                  "lastActivityAt": 30,
+                  "sessions": [
+                    {
+                      "sessionId": "list-other-session",
+                      "agent": "claude",
+                      "title": "Example list-other",
+                      "workspaceId": "list-other",
+                      "branch": "main",
+                      "updatedAt": 30,
+                      "running": false
+                    }
+                  ],
+                  "taktRuns": [],
+                  "goals": [],
+                  "children": [],
+                  "tileRoot": null,
+                  "git": {
+                    "dirty": false,
+                    "unpushed": 0
+                  },
+                  "pr": null,
+                  "prKnown": true,
+                  "completedAt": null
+                },
+                "group": "idle",
+                "summary": {
+                  "agent": null,
+                  "goalCount": 0,
+                  "runCount": 0,
+                  "run": null
+                },
+                "cleanupCandidate": true
+              },
+              {
+                "row": {
+                  "key": "{{base}}/project/main",
+                  "path": "{{base}}/project/main",
+                  "branch": "main",
+                  "workspaceStatus": null,
+                  "isRoot": false,
+                  "isMainWorktree": false,
+                  "name": "main",
+                  "kind": "work",
+                  "agents": [],
+                  "lastActivityAt": 30,
+                  "sessions": [
+                    {
+                      "sessionId": "list-main-session",
+                      "agent": "claude",
+                      "title": "Example list-main",
+                      "workspaceId": "list-main",
+                      "branch": "main",
+                      "updatedAt": 30,
+                      "running": false
+                    }
+                  ],
+                  "taktRuns": [],
+                  "goals": [],
+                  "children": [],
+                  "tileRoot": null,
+                  "git": {
+                    "dirty": false,
+                    "unpushed": 0
+                  },
+                  "pr": null,
+                  "prKnown": true,
+                  "completedAt": null
+                },
+                "group": "idle",
+                "summary": {
+                  "agent": null,
+                  "goalCount": 0,
+                  "runCount": 0,
+                  "run": null
+                },
+                "cleanupCandidate": true
+              }
+            ]
+          }
+        ],
+        "roots": [
+          {
+            "name": "example",
+            "kind": "work",
+            "path": "{{base}}/project"
+          }
+        ],
+        "appearance": "app",
+        "updatedAt": 1768435200000,
+        "errors": [
+          {
+            "source": "history",
+            "message": "example history unavailable"
+          }
+        ]
+      },
+      "calls": {
+        "[\"orca\",[\"worktree\",\"ps\",\"--json\"],null]": [
+          {
+            "file": "orca",
+            "args": [
+              "worktree",
+              "ps",
+              "--json"
+            ],
+            "cwd": null,
+            "timeoutMs": 8000,
+            "env": {},
+            "stdoutToFile": false
+          }
+        ]
+      },
+      "hostCalls": [
+        {
+          "method": "agent.listSessions",
+          "params": {
+            "workspaceId": "list-main",
+            "limit": 200
+          }
+        },
+        {
+          "method": "workspace.list",
+          "params": {
+            "includeStatus": true
+          }
+        }
+      ]
+    },
+    {
+      "result": {
+        "tiles": [],
+        "pinned": [
+          {
+            "row": {
+              "key": "{{base}}/project",
+              "path": "{{base}}/project",
+              "branch": null,
+              "workspaceStatus": null,
+              "isRoot": true,
+              "isMainWorktree": false,
+              "name": "example",
+              "kind": "work",
+              "agents": [],
+              "lastActivityAt": null,
+              "sessions": [],
+              "taktRuns": [],
+              "goals": [],
+              "children": [],
+              "tileRoot": null,
+              "git": null,
+              "pr": null,
+              "prKnown": false,
+              "completedAt": null
+            },
+            "group": "idle",
+            "summary": {
+              "agent": null,
+              "goalCount": 0,
+              "runCount": 0,
+              "run": null
+            },
+            "cleanupCandidate": false
+          }
+        ],
+        "groups": [
+          {
+            "group": "attention",
+            "rows": []
+          },
+          {
+            "group": "active",
+            "rows": []
+          },
+          {
+            "group": "recent",
+            "rows": []
+          },
+          {
+            "group": "idle",
+            "rows": [
+              {
+                "row": {
+                  "key": "{{base}}/project/other",
+                  "path": "{{base}}/project/other",
+                  "branch": "main",
+                  "workspaceStatus": null,
+                  "isRoot": false,
+                  "isMainWorktree": false,
+                  "name": "other",
+                  "kind": "work",
+                  "agents": [],
+                  "lastActivityAt": 30,
+                  "sessions": [
+                    {
+                      "sessionId": "list-other-session",
+                      "agent": "claude",
+                      "title": "Example list-other",
+                      "workspaceId": "list-other",
+                      "branch": "main",
+                      "updatedAt": 30,
+                      "running": false
+                    }
+                  ],
+                  "taktRuns": [],
+                  "goals": [],
+                  "children": [],
+                  "tileRoot": null,
+                  "git": {
+                    "dirty": false,
+                    "unpushed": 0
+                  },
+                  "pr": null,
+                  "prKnown": true,
+                  "completedAt": null
+                },
+                "group": "idle",
+                "summary": {
+                  "agent": null,
+                  "goalCount": 0,
+                  "runCount": 0,
+                  "run": null
+                },
+                "cleanupCandidate": true
+              }
+            ]
+          }
+        ],
+        "roots": [
+          {
+            "name": "example",
+            "kind": "work",
+            "path": "{{base}}/project"
+          }
+        ],
+        "appearance": "app",
+        "updatedAt": 1768435200000,
+        "errors": []
+      },
+      "calls": {
+        "[\"orca\",[\"worktree\",\"ps\",\"--json\"],null]": [
+          {
+            "file": "orca",
+            "args": [
+              "worktree",
+              "ps",
+              "--json"
+            ],
+            "cwd": null,
+            "timeoutMs": 8000,
+            "env": {},
+            "stdoutToFile": false
+          }
+        ]
+      },
+      "hostCalls": [
+        {
+          "method": "workspace.list",
+          "params": {
+            "includeStatus": true
+          }
+        }
+      ]
+    },
+    {
+      "result": {
+        "tiles": [],
+        "pinned": [
+          {
+            "row": {
+              "key": "{{base}}/project",
+              "path": "{{base}}/project",
+              "branch": null,
+              "workspaceStatus": null,
+              "isRoot": true,
+              "isMainWorktree": false,
+              "name": "example",
+              "kind": "work",
+              "agents": [],
+              "lastActivityAt": null,
+              "sessions": [],
+              "taktRuns": [],
+              "goals": [],
+              "children": [],
+              "tileRoot": null,
+              "git": null,
+              "pr": null,
+              "prKnown": false,
+              "completedAt": null
+            },
+            "group": "idle",
+            "summary": {
+              "agent": null,
+              "goalCount": 0,
+              "runCount": 0,
+              "run": null
+            },
+            "cleanupCandidate": false
+          }
+        ],
+        "groups": [
+          {
+            "group": "attention",
+            "rows": []
+          },
+          {
+            "group": "active",
+            "rows": []
+          },
+          {
+            "group": "recent",
+            "rows": []
+          },
+          {
+            "group": "idle",
+            "rows": [
+              {
+                "row": {
+                  "key": "{{base}}/project/main",
+                  "path": "{{base}}/project/main",
+                  "branch": "main",
+                  "workspaceStatus": null,
+                  "isRoot": false,
+                  "isMainWorktree": false,
+                  "name": "main",
+                  "kind": "work",
+                  "agents": [],
+                  "lastActivityAt": 30,
+                  "sessions": [
+                    {
+                      "sessionId": "list-main-session",
+                      "agent": "claude",
+                      "title": "Example list-main",
+                      "workspaceId": "list-main",
+                      "branch": "main",
+                      "updatedAt": 30,
+                      "running": false
+                    }
+                  ],
+                  "taktRuns": [],
+                  "goals": [],
+                  "children": [],
+                  "tileRoot": null,
+                  "git": {
+                    "dirty": false,
+                    "unpushed": 0
+                  },
+                  "pr": null,
+                  "prKnown": true,
+                  "completedAt": null
+                },
+                "group": "idle",
+                "summary": {
+                  "agent": null,
+                  "goalCount": 0,
+                  "runCount": 0,
+                  "run": null
+                },
+                "cleanupCandidate": true
+              },
+              {
+                "row": {
+                  "key": "{{base}}/project/other",
+                  "path": "{{base}}/project/other",
+                  "branch": "main",
+                  "workspaceStatus": null,
+                  "isRoot": false,
+                  "isMainWorktree": false,
+                  "name": "other",
+                  "kind": "work",
+                  "agents": [],
+                  "lastActivityAt": 30,
+                  "sessions": [
+                    {
+                      "sessionId": "list-other-session",
+                      "agent": "claude",
+                      "title": "Example list-other",
+                      "workspaceId": "list-other",
+                      "branch": "main",
+                      "updatedAt": 30,
+                      "running": false
+                    }
+                  ],
+                  "taktRuns": [],
+                  "goals": [],
+                  "children": [],
+                  "tileRoot": null,
+                  "git": {
+                    "dirty": false,
+                    "unpushed": 0
+                  },
+                  "pr": null,
+                  "prKnown": true,
+                  "completedAt": null
+                },
+                "group": "idle",
+                "summary": {
+                  "agent": null,
+                  "goalCount": 0,
+                  "runCount": 0,
+                  "run": null
+                },
+                "cleanupCandidate": true
+              }
+            ]
+          }
+        ],
+        "roots": [
+          {
+            "name": "example",
+            "kind": "work",
+            "path": "{{base}}/project"
+          }
+        ],
+        "appearance": "app",
+        "updatedAt": 1768435200000,
+        "errors": []
+      },
+      "calls": {
+        "[\"orca\",[\"worktree\",\"ps\",\"--json\"],null]": [
+          {
+            "file": "orca",
+            "args": [
+              "worktree",
+              "ps",
+              "--json"
+            ],
+            "cwd": null,
+            "timeoutMs": 8000,
+            "env": {},
+            "stdoutToFile": false
+          }
+        ]
+      },
+      "hostCalls": [
+        {
+          "method": "agent.listSessions",
+          "params": {
+            "workspaceId": "list-main",
+            "limit": 200
+          }
+        },
+        {
+          "method": "agent.listSessions",
+          "params": {
+            "workspaceId": "list-other",
+            "limit": 200
+          }
+        },
+        {
+          "method": "workspace.list",
+          "params": {
+            "includeStatus": true
+          }
+        }
+      ]
+    },
+    {
+      "result": {
+        "tiles": [],
+        "pinned": [
+          {
+            "row": {
+              "key": "{{base}}/project",
+              "path": "{{base}}/project",
+              "branch": null,
+              "workspaceStatus": null,
+              "isRoot": true,
+              "isMainWorktree": false,
+              "name": "example",
+              "kind": "work",
+              "agents": [],
+              "lastActivityAt": null,
+              "sessions": [],
+              "taktRuns": [],
+              "goals": [],
+              "children": [],
+              "tileRoot": null,
+              "git": null,
+              "pr": null,
+              "prKnown": false,
+              "completedAt": null
+            },
+            "group": "idle",
+            "summary": {
+              "agent": null,
+              "goalCount": 0,
+              "runCount": 0,
+              "run": null
+            },
+            "cleanupCandidate": false
+          }
+        ],
+        "groups": [
+          {
+            "group": "attention",
+            "rows": []
+          },
+          {
+            "group": "active",
+            "rows": []
+          },
+          {
+            "group": "recent",
+            "rows": []
+          },
+          {
+            "group": "idle",
+            "rows": [
+              {
+                "row": {
+                  "key": "{{base}}/project/other",
+                  "path": "{{base}}/project/other",
+                  "branch": "main",
+                  "workspaceStatus": null,
+                  "isRoot": false,
+                  "isMainWorktree": false,
+                  "name": "other",
+                  "kind": "work",
+                  "agents": [],
+                  "lastActivityAt": 30,
+                  "sessions": [
+                    {
+                      "sessionId": "list-other-session",
+                      "agent": "claude",
+                      "title": "Example list-other",
+                      "workspaceId": "list-other",
+                      "branch": "main",
+                      "updatedAt": 30,
+                      "running": false
+                    }
+                  ],
+                  "taktRuns": [],
+                  "goals": [],
+                  "children": [],
+                  "tileRoot": null,
+                  "git": {
+                    "dirty": false,
+                    "unpushed": 0
+                  },
+                  "pr": null,
+                  "prKnown": true,
+                  "completedAt": null
+                },
+                "group": "idle",
+                "summary": {
+                  "agent": null,
+                  "goalCount": 0,
+                  "runCount": 0,
+                  "run": null
+                },
+                "cleanupCandidate": true
+              },
+              {
+                "row": {
+                  "key": "{{base}}/project/main",
+                  "path": "{{base}}/project/main",
+                  "branch": "main",
+                  "workspaceStatus": null,
+                  "isRoot": false,
+                  "isMainWorktree": false,
+                  "name": "main",
+                  "kind": "work",
+                  "agents": [],
+                  "lastActivityAt": 30,
+                  "sessions": [
+                    {
+                      "sessionId": "list-main-session",
+                      "agent": "claude",
+                      "title": "Example list-main",
+                      "workspaceId": "list-main",
+                      "branch": "main",
+                      "updatedAt": 30,
+                      "running": false
+                    }
+                  ],
+                  "taktRuns": [],
+                  "goals": [],
+                  "children": [],
+                  "tileRoot": null,
+                  "git": {
+                    "dirty": false,
+                    "unpushed": 0
+                  },
+                  "pr": null,
+                  "prKnown": true,
+                  "completedAt": null
+                },
+                "group": "idle",
+                "summary": {
+                  "agent": null,
+                  "goalCount": 0,
+                  "runCount": 0,
+                  "run": null
+                },
+                "cleanupCandidate": true
+              }
+            ]
+          }
+        ],
+        "roots": [
+          {
+            "name": "example",
+            "kind": "work",
+            "path": "{{base}}/project"
+          }
+        ],
+        "appearance": "app",
+        "updatedAt": 1768435200000,
+        "errors": [
+          {
+            "source": "history",
+            "message": "example history unavailable"
+          }
+        ]
+      },
+      "calls": {
+        "[\"orca\",[\"worktree\",\"ps\",\"--json\"],null]": [
+          {
+            "file": "orca",
+            "args": [
+              "worktree",
+              "ps",
+              "--json"
+            ],
+            "cwd": null,
+            "timeoutMs": 8000,
+            "env": {},
+            "stdoutToFile": false
+          }
+        ]
+      },
+      "hostCalls": [
+        {
+          "method": "agent.listSessions",
+          "params": {
+            "workspaceId": "list-main",
+            "limit": 200
+          }
+        },
+        {
+          "method": "workspace.list",
+          "params": {
+            "includeStatus": true
+          }
+        }
+      ]
+    },
+    {
+      "result": {
+        "tiles": [],
+        "pinned": [
+          {
+            "row": {
+              "key": "{{base}}/project",
+              "path": "{{base}}/project",
+              "branch": null,
+              "workspaceStatus": null,
+              "isRoot": true,
+              "isMainWorktree": false,
+              "name": "example",
+              "kind": "work",
+              "agents": [],
+              "lastActivityAt": null,
+              "sessions": [],
+              "taktRuns": [],
+              "goals": [],
+              "children": [],
+              "tileRoot": null,
+              "git": null,
+              "pr": null,
+              "prKnown": false,
+              "completedAt": null
+            },
+            "group": "idle",
+            "summary": {
+              "agent": null,
+              "goalCount": 0,
+              "runCount": 0,
+              "run": null
+            },
+            "cleanupCandidate": false
+          }
+        ],
+        "groups": [
+          {
+            "group": "attention",
+            "rows": []
+          },
+          {
+            "group": "active",
+            "rows": []
+          },
+          {
+            "group": "recent",
+            "rows": []
+          },
+          {
+            "group": "idle",
+            "rows": [
+              {
+                "row": {
+                  "key": "{{base}}/project/other",
+                  "path": "{{base}}/project/other",
+                  "branch": "main",
+                  "workspaceStatus": null,
+                  "isRoot": false,
+                  "isMainWorktree": false,
+                  "name": "other",
+                  "kind": "work",
+                  "agents": [],
+                  "lastActivityAt": 30,
+                  "sessions": [
+                    {
+                      "sessionId": "list-other-session",
+                      "agent": "claude",
+                      "title": "Example list-other",
+                      "workspaceId": "list-other",
+                      "branch": "main",
+                      "updatedAt": 30,
+                      "running": false
+                    }
+                  ],
+                  "taktRuns": [],
+                  "goals": [],
+                  "children": [],
+                  "tileRoot": null,
+                  "git": {
+                    "dirty": false,
+                    "unpushed": 0
+                  },
+                  "pr": null,
+                  "prKnown": true,
+                  "completedAt": null
+                },
+                "group": "idle",
+                "summary": {
+                  "agent": null,
+                  "goalCount": 0,
+                  "runCount": 0,
+                  "run": null
+                },
+                "cleanupCandidate": true
+              }
+            ]
+          }
+        ],
+        "roots": [
+          {
+            "name": "example",
+            "kind": "work",
+            "path": "{{base}}/project"
+          }
+        ],
+        "appearance": "app",
+        "updatedAt": 1768435200000,
+        "errors": []
+      },
+      "calls": {
+        "[\"orca\",[\"worktree\",\"ps\",\"--json\"],null]": [
+          {
+            "file": "orca",
+            "args": [
+              "worktree",
+              "ps",
+              "--json"
+            ],
+            "cwd": null,
+            "timeoutMs": 8000,
+            "env": {},
+            "stdoutToFile": false
+          }
+        ]
+      },
+      "hostCalls": [
+        {
+          "method": "agent.listSessions",
+          "params": {
+            "workspaceId": "list-other",
+            "limit": 200
+          }
+        },
+        {
+          "method": "workspace.list",
+          "params": {
+            "includeStatus": true
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,147 @@
+{
+  "description": "a working agent or a running or pending TAKT run is active",
+  "target": "model",
+  "input": {
+    "calls": [
+      [
+        "classifyRow",
+        [
+          {
+            "key": "/home/example/src/example-root/worktrees/sample-app/t1",
+            "path": "/home/example/src/example-root/worktrees/sample-app/t1",
+            "name": "t1",
+            "kind": "private",
+            "isRoot": false,
+            "isMainWorktree": false,
+            "branch": "feature/t1",
+            "workspaceStatus": null,
+            "agents": [
+              {
+                "state": "working",
+                "agent": null,
+                "title": null,
+                "message": null,
+                "updatedAt": null
+              }
+            ],
+            "children": [],
+            "tileRoot": null,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "pr": null,
+            "prKnown": true,
+            "git": {
+              "dirty": false,
+              "unpushed": 0
+            },
+            "lastActivityAt": 1765886400000,
+            "completedAt": null
+          },
+          1768478400000
+        ]
+      ],
+      [
+        "classifyRow",
+        [
+          {
+            "key": "/home/example/src/example-root/worktrees/sample-app/t1",
+            "path": "/home/example/src/example-root/worktrees/sample-app/t1",
+            "name": "t1",
+            "kind": "private",
+            "isRoot": false,
+            "isMainWorktree": false,
+            "branch": "feature/t1",
+            "workspaceStatus": null,
+            "agents": [],
+            "children": [],
+            "tileRoot": null,
+            "sessions": [],
+            "taktRuns": [
+              {
+                "kind": "running",
+                "key": "example",
+                "name": "example",
+                "branch": null,
+                "worktreePath": null,
+                "prUrl": null,
+                "startedAt": null,
+                "completedAt": null,
+                "sessions": [],
+                "pr": null
+              }
+            ],
+            "goals": [],
+            "pr": null,
+            "prKnown": true,
+            "git": {
+              "dirty": false,
+              "unpushed": 0
+            },
+            "lastActivityAt": 1765886400000,
+            "completedAt": null
+          },
+          1768478400000
+        ]
+      ],
+      [
+        "classifyRow",
+        [
+          {
+            "key": "/home/example/src/example-root/worktrees/sample-app/t1",
+            "path": "/home/example/src/example-root/worktrees/sample-app/t1",
+            "name": "t1",
+            "kind": "private",
+            "isRoot": false,
+            "isMainWorktree": false,
+            "branch": "feature/t1",
+            "workspaceStatus": null,
+            "agents": [],
+            "children": [],
+            "tileRoot": null,
+            "sessions": [],
+            "taktRuns": [
+              {
+                "kind": "pending",
+                "key": "example",
+                "name": "example",
+                "branch": null,
+                "worktreePath": null,
+                "prUrl": null,
+                "startedAt": null,
+                "completedAt": null,
+                "sessions": [],
+                "pr": null
+              }
+            ],
+            "goals": [],
+            "pr": null,
+            "prKnown": true,
+            "git": {
+              "dirty": false,
+              "unpushed": 0
+            },
+            "lastActivityAt": 1765886400000,
+            "completedAt": null
+          },
+          1768478400000
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": "active"
+      },
+      {
+        "result": "active"
+      },
+      {
+        "result": "active"
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

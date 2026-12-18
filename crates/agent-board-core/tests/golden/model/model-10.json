@@ -1,0 +1,203 @@
+{
+  "description": "moves an ols conversation from the root to the run on the project row",
+  "target": "model",
+  "input": {
+    "calls": [
+      [
+        "buildTasks",
+        [
+          {
+            "roots": [
+              {
+                "name": "example",
+                "kind": "private",
+                "path": "/home/example/src/example-root"
+              }
+            ],
+            "worktrees": [
+              {
+                "repo": "sample-app",
+                "kind": "git",
+                "displayName": "sample-app",
+                "path": "/home/example/src/example-root/projects/sample-app",
+                "branch": "main",
+                "lastActivityAt": 1768474800000,
+                "agents": []
+              },
+              {
+                "repo": "sample-app",
+                "kind": "git",
+                "displayName": "t1",
+                "path": "/home/example/src/example-root/worktrees/sample-app/t1",
+                "branch": "feature/t1",
+                "lastActivityAt": 1768474800000,
+                "agents": []
+              }
+            ],
+            "workspaces": [
+              {
+                "id": "ws-project",
+                "path": "/home/example/src/example-root/projects/sample-app",
+                "branch": "main",
+                "name": "sample-app"
+              },
+              {
+                "id": "ws-t1",
+                "path": "/home/example/src/example-root/worktrees/sample-app/t1",
+                "branch": "feature/t1",
+                "name": "t1"
+              },
+              {
+                "id": "ws-root",
+                "path": "/home/example/src/example-root"
+              }
+            ],
+            "sessions": [
+              {
+                "sessionId": "s-ols",
+                "agent": "claude",
+                "title": "s-ols",
+                "workspaceId": "ws-root",
+                "branch": "ols/g001-e1",
+                "updatedAt": 1768474800000,
+                "running": false
+              },
+              {
+                "sessionId": "s-feature",
+                "agent": "claude",
+                "title": "s-feature",
+                "workspaceId": "ws-root",
+                "branch": "feature/x",
+                "updatedAt": 1768474800000,
+                "running": false
+              }
+            ],
+            "taktProjects": [
+              {
+                "projectPath": "/home/example/src/example-root/projects/sample-app",
+                "tasks": [
+                  {
+                    "name": "ols-g001-e1",
+                    "kind": "running",
+                    "branch": "ols/g001-e1",
+                    "worktreePath": null,
+                    "prUrl": null,
+                    "startedAt": null,
+                    "completedAt": null
+                  }
+                ]
+              }
+            ],
+            "goals": []
+          }
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": [
+          {
+            "key": "/home/example/src/example-root",
+            "path": "/home/example/src/example-root",
+            "branch": null,
+            "workspaceStatus": null,
+            "isRoot": true,
+            "isMainWorktree": false,
+            "name": "example",
+            "kind": "private",
+            "agents": [],
+            "lastActivityAt": 1768474800000,
+            "sessions": [
+              {
+                "sessionId": "s-feature",
+                "agent": "claude",
+                "title": "s-feature",
+                "workspaceId": "ws-root",
+                "branch": "feature/x",
+                "updatedAt": 1768474800000,
+                "running": false
+              }
+            ],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": null,
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": null
+          },
+          {
+            "key": "/home/example/src/example-root/projects/sample-app",
+            "path": "/home/example/src/example-root/projects/sample-app",
+            "branch": "main",
+            "workspaceStatus": null,
+            "isRoot": false,
+            "isMainWorktree": false,
+            "name": "sample-app",
+            "kind": "private",
+            "agents": [],
+            "lastActivityAt": 1768474800000,
+            "sessions": [],
+            "taktRuns": [
+              {
+                "name": "ols-g001-e1",
+                "kind": "running",
+                "branch": "ols/g001-e1",
+                "worktreePath": null,
+                "prUrl": null,
+                "startedAt": null,
+                "completedAt": null,
+                "key": "[\"/home/example/src/example-root/projects/sample-app\",\"ols-g001-e1\"]",
+                "sessions": [
+                  {
+                    "sessionId": "s-ols",
+                    "agent": "claude",
+                    "title": "s-ols",
+                    "workspaceId": "ws-root",
+                    "branch": "ols/g001-e1",
+                    "updatedAt": 1768474800000,
+                    "running": false
+                  }
+                ],
+                "pr": null
+              }
+            ],
+            "goals": [],
+            "children": [],
+            "tileRoot": null,
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": null
+          },
+          {
+            "key": "/home/example/src/example-root/worktrees/sample-app/t1",
+            "path": "/home/example/src/example-root/worktrees/sample-app/t1",
+            "branch": "feature/t1",
+            "workspaceStatus": null,
+            "isRoot": false,
+            "isMainWorktree": false,
+            "name": "t1",
+            "kind": "private",
+            "agents": [],
+            "lastActivityAt": 1768474800000,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": null,
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": null
+          }
+        ]
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

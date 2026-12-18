@@ -1,0 +1,144 @@
+{
+  "description": "the task row gets the PR and git state read for its path",
+  "target": "model",
+  "input": {
+    "calls": [
+      [
+        "buildTasks",
+        [
+          {
+            "roots": [
+              {
+                "name": "example",
+                "kind": "private",
+                "path": "/home/example/src/example-root"
+              }
+            ],
+            "worktrees": [
+              {
+                "repo": "example-root",
+                "kind": "folder",
+                "displayName": "example-root",
+                "path": "/home/example/src/example-root",
+                "branch": null,
+                "lastActivityAt": 1768474800000,
+                "agents": []
+              }
+            ],
+            "workspaces": [],
+            "sessions": [],
+            "taktProjects": [],
+            "goals": [],
+            "ledgers": [
+              {
+                "paneKey": "tab-1:leaf-1",
+                "terminalHandle": "term_tab-1:leaf-1",
+                "root": "/home/example/src/example-root",
+                "project": "example-project",
+                "slug": "login-fix",
+                "name": "Login fix",
+                "worktreePath": "/home/example/src/example-root/worktrees/example-project/login-fix",
+                "branch": "login-fix",
+                "agent": "claude",
+                "createdAt": "2026-01-15T10:00:00.000Z",
+                "endedAt": null
+              }
+            ],
+            "prsByPath": {
+              "$map": [
+                [
+                  "/home/example/src/example-root/worktrees/example-project/login-fix",
+                  [
+                    {
+                      "branch": "login-fix",
+                      "url": "https://github.com/example/example-project/pull/3",
+                      "state": "open",
+                      "draft": false,
+                      "checks": "success",
+                      "changesRequested": false,
+                      "completedAt": null
+                    }
+                  ]
+                ]
+              ]
+            },
+            "gitByPath": {
+              "$map": [
+                [
+                  "/home/example/src/example-root/worktrees/example-project/login-fix",
+                  {
+                    "dirty": true,
+                    "unpushed": 1
+                  }
+                ]
+              ]
+            }
+          }
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": [
+          {
+            "key": "/home/example/src/example-root",
+            "path": "/home/example/src/example-root",
+            "branch": null,
+            "workspaceStatus": null,
+            "isRoot": true,
+            "isMainWorktree": false,
+            "name": "example",
+            "kind": "private",
+            "agents": [],
+            "lastActivityAt": 1768474800000,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": null,
+            "git": null,
+            "pr": null,
+            "prKnown": false,
+            "completedAt": null
+          },
+          {
+            "key": "/home/example/src/example-root/worktrees/example-project/login-fix",
+            "path": "/home/example/src/example-root/worktrees/example-project/login-fix",
+            "name": "Login fix",
+            "kind": "private",
+            "branch": "login-fix",
+            "isRoot": false,
+            "isMainWorktree": false,
+            "workspaceStatus": null,
+            "agents": [],
+            "lastActivityAt": 1768471200000,
+            "sessions": [],
+            "taktRuns": [],
+            "goals": [],
+            "children": [],
+            "tileRoot": null,
+            "git": {
+              "dirty": true,
+              "unpushed": 1
+            },
+            "pr": {
+              "branch": "login-fix",
+              "url": "https://github.com/example/example-project/pull/3",
+              "state": "open",
+              "draft": false,
+              "checks": "success",
+              "changesRequested": false,
+              "completedAt": null
+            },
+            "prKnown": true,
+            "completedAt": null
+          }
+        ]
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

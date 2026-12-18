@@ -1,0 +1,105 @@
+{
+  "description": "TAKT stops after the second broken JSON and never retries command failure",
+  "target": "adapter",
+  "input": {
+    "calls": [
+      [
+        "listTaktTasks",
+        [
+          "{{base}}/project"
+        ]
+      ],
+      [
+        "listTaktTasks",
+        [
+          "{{base}}/project"
+        ]
+      ]
+    ],
+    "commands": [
+      {
+        "file": "takt",
+        "replies": [
+          {
+            "stdout": "x"
+          },
+          {
+            "stdout": "y"
+          },
+          {
+            "error": {
+              "code": 2
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "error": {
+          "name": "JsonParseError",
+          "message": "takt returned invalid JSON"
+        }
+      },
+      {
+        "error": {
+          "name": "CommandFailedError",
+          "message": "takt failed (2)",
+          "code": 2
+        }
+      }
+    ],
+    "calls": {
+      "[\"takt\",[\"list\",\"--non-interactive\",\"--format\",\"json\"],\"{{base}}/project\"]": [
+        {
+          "file": "takt",
+          "args": [
+            "list",
+            "--non-interactive",
+            "--format",
+            "json"
+          ],
+          "cwd": "{{base}}/project",
+          "timeoutMs": 8000,
+          "env": {
+            "TAKT_NO_ARCHIVE": "1"
+          },
+          "stdoutToFile": true
+        },
+        {
+          "file": "takt",
+          "args": [
+            "list",
+            "--non-interactive",
+            "--format",
+            "json"
+          ],
+          "cwd": "{{base}}/project",
+          "timeoutMs": 8000,
+          "env": {
+            "TAKT_NO_ARCHIVE": "1"
+          },
+          "stdoutToFile": true
+        },
+        {
+          "file": "takt",
+          "args": [
+            "list",
+            "--non-interactive",
+            "--format",
+            "json"
+          ],
+          "cwd": "{{base}}/project",
+          "timeoutMs": 8000,
+          "env": {
+            "TAKT_NO_ARCHIVE": "1"
+          },
+          "stdoutToFile": true
+        }
+      ]
+    },
+    "skipped": []
+  }
+}

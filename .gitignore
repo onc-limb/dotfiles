@@ -3,3 +3,4 @@ karabiner/automatic_backups/
 # Python のバイトコード（bin/ のスクリプトや takt/tests の実行で作られる）
 __pycache__/
 tui/agent-dashboard/target/
+crates/agent-board-core/target/

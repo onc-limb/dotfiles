@@ -1,0 +1,27 @@
+{
+  "description": "a missing file counts zero of each",
+  "target": "model",
+  "input": {
+    "calls": [
+      [
+        "countInterventions",
+        [
+          null
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": {
+          "pending": 0,
+          "delivered": 0,
+          "unconsumed": 0
+        }
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

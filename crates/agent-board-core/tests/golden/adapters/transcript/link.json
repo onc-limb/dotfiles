@@ -1,0 +1,253 @@
+{
+  "description": "Transcript links match the pane and stay lexically inside the home directory",
+  "target": "adapter",
+  "input": {
+    "calls": [
+      [
+        "transcriptLinkPath",
+        [
+          "{{base}}",
+          "pane"
+        ]
+      ],
+      [
+        "readTranscriptLink",
+        [
+          "{{base}}",
+          "pane"
+        ]
+      ],
+      [
+        "readPaneTranscript",
+        [
+          "{{base}}",
+          "pane",
+          100
+        ]
+      ],
+      [
+        "applyFiles",
+        [
+          {
+            ".local/state/agent-board/transcripts/24a3737d6b81c1a5c39051c73caf5a4e.json": {
+              "json": {
+                "paneKey": "pane",
+                "transcriptPath": "{{base}}/../outside.jsonl"
+              }
+            }
+          }
+        ]
+      ],
+      [
+        "readTranscriptLink",
+        [
+          "{{base}}",
+          "pane"
+        ]
+      ],
+      [
+        "readPaneTranscript",
+        [
+          "{{base}}",
+          "missing",
+          1
+        ]
+      ],
+      [
+        "applyFiles",
+        [
+          {
+            ".local/state/agent-board/transcripts/24a3737d6b81c1a5c39051c73caf5a4e.json": {
+              "json": {
+                "paneKey": "pane",
+                "transcriptPath": "/etc/example.jsonl"
+              }
+            }
+          }
+        ]
+      ],
+      [
+        "readTranscriptLink",
+        [
+          "{{base}}",
+          "pane"
+        ]
+      ],
+      [
+        "applyFiles",
+        [
+          {
+            ".local/state/agent-board/transcripts/24a3737d6b81c1a5c39051c73caf5a4e.json": {
+              "json": {
+                "paneKey": "pane",
+                "transcriptPath": "{{base}}/notes.txt"
+              }
+            }
+          }
+        ]
+      ],
+      [
+        "readTranscriptLink",
+        [
+          "{{base}}",
+          "pane"
+        ]
+      ],
+      [
+        "applyFiles",
+        [
+          {
+            ".local/state/agent-board/transcripts/24a3737d6b81c1a5c39051c73caf5a4e.json": {
+              "json": {
+                "paneKey": "pane",
+                "transcriptPath": "relative/pane.jsonl"
+              }
+            }
+          }
+        ]
+      ],
+      [
+        "readTranscriptLink",
+        [
+          "{{base}}",
+          "pane"
+        ]
+      ],
+      [
+        "applyFiles",
+        [
+          {
+            ".local/state/agent-board/transcripts/24a3737d6b81c1a5c39051c73caf5a4e.json": {
+              "json": {
+                "paneKey": "other",
+                "transcriptPath": "{{base}}/pane.jsonl"
+              }
+            }
+          }
+        ]
+      ],
+      [
+        "readTranscriptLink",
+        [
+          "{{base}}",
+          "pane"
+        ]
+      ],
+      [
+        "applyFiles",
+        [
+          {
+            ".local/state/agent-board/transcripts/24a3737d6b81c1a5c39051c73caf5a4e.json": {
+              "text": "{broken"
+            }
+          }
+        ]
+      ],
+      [
+        "readTranscriptLink",
+        [
+          "{{base}}",
+          "pane"
+        ]
+      ]
+    ],
+    "files": {
+      ".local/state/agent-board/transcripts/24a3737d6b81c1a5c39051c73caf5a4e.json": {
+        "json": {
+          "paneKey": "pane",
+          "transcriptPath": "{{base}}/pane.jsonl"
+        }
+      },
+      "pane.jsonl": {
+        "text": "{\"type\": \"user\", \"timestamp\": \"2026-01-15T00:00:00.000Z\", \"message\": {\"content\": \"<bash-input>ls -la</bash-input>\"}}\n{\"type\": \"user\", \"timestamp\": \"2026-01-15T00:00:00.000Z\", \"message\": {\"content\": \"テストを流して\"}}"
+      }
+    }
+  },
+  "expected": {
+    "results": [
+      {
+        "result": "{{base}}/.local/state/agent-board/transcripts/24a3737d6b81c1a5c39051c73caf5a4e.json"
+      },
+      {
+        "result": "{{base}}/pane.jsonl"
+      },
+      {
+        "result": {
+          "entries": [
+            {
+              "role": "user",
+              "text": "! ls -la",
+              "at": 1768435200000
+            },
+            {
+              "role": "user",
+              "text": "テストを流して",
+              "at": 1768435200000
+            }
+          ],
+          "items": [
+            {
+              "role": "user",
+              "text": "! ls -la",
+              "at": 1768435200000
+            },
+            {
+              "role": "user",
+              "text": "テストを流して",
+              "at": 1768435200000
+            }
+          ],
+          "state": "working",
+          "limited": false,
+          "source": "transcript",
+          "activity": {
+            "running": [],
+            "background": [],
+            "wakeup": null
+          }
+        }
+      },
+      {
+        "result": null
+      },
+      {
+        "result": null
+      },
+      {
+        "result": null
+      },
+      {
+        "result": null
+      },
+      {
+        "result": null
+      },
+      {
+        "result": null
+      },
+      {
+        "result": null
+      },
+      {
+        "result": null
+      },
+      {
+        "result": null
+      },
+      {
+        "result": null
+      },
+      {
+        "result": null
+      },
+      {
+        "result": null
+      },
+      {
+        "result": null
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

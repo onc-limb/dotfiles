@@ -1,0 +1,85 @@
+{
+  "description": "Private files and folders have owner-only modes",
+  "target": "adapter",
+  "input": {
+    "calls": [
+      [
+        "writeLastSnapshot",
+        [
+          "{{base}}/private/last.json",
+          {
+            "tiles": [],
+            "roots": [],
+            "pinned": [],
+            "groups": [],
+            "appearance": "dark",
+            "updatedAt": 5,
+            "errors": []
+          }
+        ]
+      ],
+      [
+        "permissions",
+        [
+          "{{base}}/private"
+        ]
+      ],
+      [
+        "permissions",
+        [
+          "{{base}}/private/last.json"
+        ]
+      ],
+      [
+        "writeLastSnapshot",
+        [
+          "{{base}}/private/last.json",
+          {
+            "tiles": [],
+            "roots": [],
+            "pinned": [],
+            "groups": [],
+            "appearance": "dark",
+            "updatedAt": 6,
+            "errors": []
+          }
+        ]
+      ],
+      [
+        "readLastSnapshot",
+        [
+          "{{base}}/private/last.json"
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": null
+      },
+      {
+        "result": 448
+      },
+      {
+        "result": 384
+      },
+      {
+        "result": null
+      },
+      {
+        "result": {
+          "tiles": [],
+          "roots": [],
+          "pinned": [],
+          "groups": [],
+          "appearance": "dark",
+          "updatedAt": 6,
+          "errors": []
+        }
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

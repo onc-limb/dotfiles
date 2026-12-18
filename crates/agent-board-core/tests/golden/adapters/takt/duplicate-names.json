@@ -1,0 +1,237 @@
+{
+  "description": "Duplicate truncated TAKT names use each start date to choose the proper run",
+  "target": "adapter",
+  "input": {
+    "calls": [
+      [
+        "readTaktProject",
+        [
+          "{{base}}/project",
+          1768438800000
+        ]
+      ]
+    ],
+    "commands": [
+      {
+        "file": "takt",
+        "args": [
+          "list"
+        ],
+        "stdout": {
+          "tasks": [
+            {
+              "name": "example-task-xxxxxxxxxxxxxxxxx",
+              "kind": "running",
+              "branch": "ols/g001-e1",
+              "startedAt": "2026-01-15T00:00:00Z",
+              "data": {
+                "task": "Example task"
+              }
+            },
+            {
+              "name": "example-task-xxxxxxxxxxxxxxxxx-1",
+              "kind": "running",
+              "branch": "ols/g001-e1",
+              "startedAt": "2026-01-15T00:05:00Z",
+              "data": {
+                "task": "Example task"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "files": {
+      "project/.takt/tasks.yaml": {
+        "text": "tasks"
+      },
+      "project/.takt/runs/20260115-000001-example-task-xxxxxxxxxxxxxxxxx-abc123/meta.json": {
+        "json": {
+          "task": "Example task",
+          "startTime": "2026-01-15T00:00:00.000Z",
+          "updatedAt": "2026-01-15T00:00:00.000Z",
+          "status": "running",
+          "currentIteration": 2,
+          "stepExecutions": [
+            {
+              "workflow": "agora-development-core",
+              "step": "plan",
+              "count": 1
+            }
+          ]
+        }
+      },
+      "project/.takt/runs/20260115-000502-example-task-xxxxxxxxxxxxxxxxx-def456/meta.json": {
+        "json": {
+          "task": "Example task",
+          "startTime": "2026-01-15T00:05:00Z",
+          "updatedAt": "2026-01-15T00:05:00Z",
+          "status": "running",
+          "currentIteration": 9,
+          "stepExecutions": [
+            {
+              "workflow": "agora-development-core",
+              "step": "plan",
+              "count": 1
+            }
+          ]
+        }
+      }
+    }
+  },
+  "expected": {
+    "results": [
+      {
+        "result": {
+          "projectPath": "{{base}}/project",
+          "tasks": [
+            {
+              "name": "example-task-xxxxxxxxxxxxxxxxx",
+              "kind": "running",
+              "branch": "ols/g001-e1",
+              "worktreePath": null,
+              "prUrl": null,
+              "startedAt": 1768435200000,
+              "completedAt": null,
+              "runSlug": "20260115-000001-example-task-xxxxxxxxxxxxxxxxx-abc123",
+              "runPath": "{{base}}/project/.takt/runs/20260115-000001-example-task-xxxxxxxxxxxxxxxxx-abc123",
+              "progress": {
+                "mainline": [
+                  {
+                    "workflow": "agora-development-core",
+                    "step": "plan",
+                    "mark": "current",
+                    "count": 1,
+                    "children": []
+                  },
+                  {
+                    "workflow": "agora-development-core",
+                    "step": "plan-review",
+                    "mark": "pending",
+                    "count": 0,
+                    "children": []
+                  },
+                  {
+                    "workflow": "agora-development-core",
+                    "step": "write_tests",
+                    "mark": "pending",
+                    "count": 0,
+                    "children": []
+                  },
+                  {
+                    "workflow": "agora-development-core",
+                    "step": "implement",
+                    "mark": "pending",
+                    "count": 0,
+                    "children": []
+                  },
+                  {
+                    "workflow": "agora-development-core",
+                    "step": "peer-review",
+                    "mark": "pending",
+                    "count": 0,
+                    "children": []
+                  }
+                ],
+                "current": {
+                  "workflow": "agora-development-core",
+                  "step": "plan"
+                },
+                "status": "running",
+                "iteration": 2,
+                "elapsedMs": 3600000
+              },
+              "instructions": {
+                "pending": 0,
+                "delivered": 0,
+                "unconsumed": 0
+              }
+            },
+            {
+              "name": "example-task-xxxxxxxxxxxxxxxxx-1",
+              "kind": "running",
+              "branch": "ols/g001-e1",
+              "worktreePath": null,
+              "prUrl": null,
+              "startedAt": 1768435500000,
+              "completedAt": null,
+              "runSlug": "20260115-000502-example-task-xxxxxxxxxxxxxxxxx-def456",
+              "runPath": "{{base}}/project/.takt/runs/20260115-000502-example-task-xxxxxxxxxxxxxxxxx-def456",
+              "progress": {
+                "mainline": [
+                  {
+                    "workflow": "agora-development-core",
+                    "step": "plan",
+                    "mark": "current",
+                    "count": 1,
+                    "children": []
+                  },
+                  {
+                    "workflow": "agora-development-core",
+                    "step": "plan-review",
+                    "mark": "pending",
+                    "count": 0,
+                    "children": []
+                  },
+                  {
+                    "workflow": "agora-development-core",
+                    "step": "write_tests",
+                    "mark": "pending",
+                    "count": 0,
+                    "children": []
+                  },
+                  {
+                    "workflow": "agora-development-core",
+                    "step": "implement",
+                    "mark": "pending",
+                    "count": 0,
+                    "children": []
+                  },
+                  {
+                    "workflow": "agora-development-core",
+                    "step": "peer-review",
+                    "mark": "pending",
+                    "count": 0,
+                    "children": []
+                  }
+                ],
+                "current": {
+                  "workflow": "agora-development-core",
+                  "step": "plan"
+                },
+                "status": "running",
+                "iteration": 9,
+                "elapsedMs": 3300000
+              },
+              "instructions": {
+                "pending": 0,
+                "delivered": 0,
+                "unconsumed": 0
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "calls": {
+      "[\"takt\",[\"list\",\"--non-interactive\",\"--format\",\"json\"],\"{{base}}/project\"]": [
+        {
+          "file": "takt",
+          "args": [
+            "list",
+            "--non-interactive",
+            "--format",
+            "json"
+          ],
+          "cwd": "{{base}}/project",
+          "timeoutMs": 8000,
+          "env": {
+            "TAKT_NO_ARCHIVE": "1"
+          },
+          "stdoutToFile": true
+        }
+      ]
+    },
+    "skipped": []
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "description": "a well-formed line becomes a root and ~ expands to the home folder",
+  "target": "model",
+  "input": {
+    "calls": [
+      [
+        "parseRootsSetting",
+        [
+          "example | private | ~/src/example-root",
+          "/home/example"
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "result": {
+          "roots": [
+            {
+              "name": "example",
+              "kind": "private",
+              "path": "/home/example/src/example-root"
+            }
+          ],
+          "errors": []
+        }
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

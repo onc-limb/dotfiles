@@ -1,0 +1,9 @@
+pub const SNAPSHOT: &str = "board.snapshot";
+pub const LAST_SNAPSHOT: &str = "board.lastSnapshot";
+pub const REFRESH_WORKSPACE: &str = "board.refreshWorkspace";
+pub const CONVERSATION: &str = "board.conversation";
+pub const TAKT_STEPS: &str = "board.taktSteps";
+pub const TILE_MEMORY: &str = "board.tileMemory";
+pub const SAVE_TILE_NUMBERS: &str = "board.saveTileNumbers";
+pub const RENAME_TILE: &str = "board.renameTile";
+pub const MAX_CONVERSATION_MESSAGES: usize = 100;
