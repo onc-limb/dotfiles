@@ -5,6 +5,7 @@ use super::{
     },
     files::{lstat_optional, read_directory, read_optional, stat_optional},
 };
+use crate::sync::recover;
 use crate::{
     Pipeline, RunProgress, Step, StepExecution, StepLogEntry, TaktProject, TaktTask,
     js::{compare, iso, js_number, normalize_path, timestamp, trim, truthy},
@@ -334,10 +335,7 @@ pub fn read_takt_project(
     };
     let stamp = Stamp::from(tasks);
     let cached = cache.and_then(|cache| {
-        cache
-            .0
-            .lock()
-            .unwrap()
+        recover(cache.0.lock())
             .get(path)
             .filter(|entry| entry.stamp == stamp && now - entry.at < TASK_LIST_MAX_AGE_MS)
             .map(|entry| entry.entries.clone())
@@ -347,7 +345,7 @@ pub fn read_takt_project(
         None => {
             let entries = read_task_entries(path, run)?;
             if let Some(cache) = cache {
-                cache.0.lock().unwrap().insert(
+                recover(cache.0.lock()).insert(
                     path.into(),
                     CachedList {
                         stamp,
@@ -547,4 +545,44 @@ pub fn read_step_log(path: &Path) -> AdapterResult<Vec<StepLogEntry>> {
         }
     }
     Ok(steps)
+}
+
+pub(crate) fn tell_run(
+    run: &dyn CommandRunner,
+    path: &Path,
+    slug: &str,
+    content: &str,
+    timeout_ms: u64,
+) -> AdapterResult<()> {
+    let result = super::mcp::call_takt_tool(
+        run,
+        path,
+        "takt_tell_run",
+        serde_json::json!({"cwd": path, "runSlug": slug, "content": content}),
+        timeout_ms,
+    )?;
+    let messages = super::exec::array(&result["content"])?;
+    for item in messages {
+        super::exec::record(item)?;
+    }
+    let text = messages.iter().find_map(|item| {
+        (item["type"] == "text")
+            .then(|| item["text"].as_str())
+            .flatten()
+    });
+    if result["isError"] == true {
+        return Err(AdapterError::TaktMcp(
+            text.unwrap_or("takt_tell_run failed").into(),
+        ));
+    }
+    let acknowledgement = text.and_then(|text| serde_json::from_str::<Value>(text).ok());
+    if acknowledgement
+        .is_some_and(|value| value["runSlug"] == slug && value["instructionId"].is_number())
+    {
+        Ok(())
+    } else {
+        Err(AdapterError::TaktMcp(
+            "takt_tell_run returned an invalid acknowledgement".into(),
+        ))
+    }
 }

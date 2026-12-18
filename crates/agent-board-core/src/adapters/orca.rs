@@ -98,6 +98,10 @@ pub fn list_worktrees(run: &dyn CommandRunner) -> AdapterResult<Vec<Worktree>> {
         .collect()
 }
 
+fn session_address(id: &str) -> String {
+    format!("orca_session_id:{id}")
+}
+
 pub fn read_conversation(
     id: &str,
     limit: usize,
@@ -109,7 +113,7 @@ pub fn read_conversation(
             &[
                 "agent",
                 "read",
-                &format!("orca_session_id:{id}"),
+                &session_address(id),
                 "--limit",
                 &limit.to_string(),
                 "--json",
@@ -163,4 +167,113 @@ pub fn read_conversation(
         source: None,
         activity: None,
     })
+}
+
+pub(crate) fn send_to_chat(
+    run: &dyn CommandRunner,
+    id: &str,
+    text: &str,
+    now: bool,
+) -> AdapterResult<()> {
+    let address = session_address(id);
+    let argument = format!("--text={text}");
+    let mut args = vec!["agent", "send", &address, &argument];
+    if now {
+        args.push("--now");
+    }
+    send_with_orca(run, args, text)
+}
+
+pub(crate) fn send_to_terminal(run: &dyn CommandRunner, id: &str, text: &str) -> AdapterResult<()> {
+    send_with_orca(
+        run,
+        vec![
+            "terminal",
+            "send",
+            "--terminal",
+            id,
+            &format!("--text={text}"),
+            "--enter",
+        ],
+        text,
+    )
+}
+
+pub(crate) fn send_terminal_keys(
+    run: &dyn CommandRunner,
+    id: &str,
+    keys: &str,
+) -> AdapterResult<()> {
+    send_with_orca(
+        run,
+        vec![
+            "terminal",
+            "send",
+            "--terminal",
+            id,
+            &format!("--text={keys}"),
+        ],
+        "",
+    )
+}
+
+fn send_with_orca(run: &dyn CommandRunner, mut args: Vec<&str>, text: &str) -> AdapterResult<()> {
+    use super::exec::AdapterError;
+    args.push("--json");
+    run.run("orca", &args, &CommandOptions::timed(COMMAND_TIMEOUT))
+        .map(|_| ())
+        .map_err(|error| {
+            if matches!(error, AdapterError::Timeout(_)) {
+                return AdapterError::SendOutcomeUnknown("応答が時間内に返らなかった".into());
+            }
+            let AdapterError::Command {
+                stdout: Some(stdout),
+                ..
+            } = &error
+            else {
+                return error;
+            };
+            let Ok(response) = parse_json(stdout, "orca send") else {
+                return error;
+            };
+            let failure = &response["error"];
+            let Some(message) = failure["message"]
+                .as_str()
+                .filter(|message| !crate::js::trim(message).is_empty())
+            else {
+                return error;
+            };
+            let message = if text.is_empty() {
+                message.to_owned()
+            } else {
+                message.replace(text, "［本文省略］")
+            };
+            match failure["code"].as_str() {
+                Some("runtime_timeout" | "runtime_unavailable" | "operation_unknown") => {
+                    AdapterError::SendOutcomeUnknown(message)
+                }
+                _ => AdapterError::OrcaSend(message),
+            }
+        })
+}
+
+pub(crate) fn read_terminal_screen(
+    run: &dyn CommandRunner,
+    id: &str,
+) -> AdapterResult<Vec<String>> {
+    let value = parse_json(
+        &run.run(
+            "orca",
+            &["terminal", "read", "--terminal", id, "--screen", "--json"],
+            &CommandOptions::timed(COMMAND_TIMEOUT),
+        )?,
+        "orca terminal read",
+    )?;
+    record(&value)?;
+    record(&value["result"])?;
+    record(&value["result"]["terminal"])?;
+    array(&value["result"]["terminal"]["tail"])?
+        .iter()
+        .map(|line| string(line).map(str::to_owned))
+        .collect()
 }

@@ -69,9 +69,16 @@ test('does not subscribe the worker to events (the editor listens instead)', () 
   assert.equal(manifest.contributes?.events, undefined)
 })
 
-test('declares the four settings: roots, cleanup days, board file and appearance, and no default scope', () => {
+test('raises the version above 0.4.0, the last release with the TypeScript worker', () => {
+  const version = manifest.version ?? ''
+  assert.ok(version !== '0.4.0' && versionAtLeast(version, '0.4.0'), `version ${version} should be above 0.4.0`)
+})
+
+test('declares the five settings: roots, cleanup days, board file, appearance and core binary, and no default scope', () => {
   const settings = manifest.contributes?.settings ?? []
-  assert.deepEqual(settings.map(({ key }) => key).sort(), ['appearance', 'boardFile', 'cleanupDays', 'roots'])
+  assert.deepEqual(settings.map(({ key }) => key).sort(), ['appearance', 'boardFile', 'cleanupDays', 'coreBinary', 'roots'])
+  assert.ok(settings.some((setting) => setting.key === 'coreBinary' && setting.type === 'string' && setting.default === ''),
+    'coreBinary is a string setting, empty by default for ~/.local/bin/agent-board-core')
   assert.ok(settings.some((setting) => setting.key === 'appearance' && setting.default === 'app' &&
     JSON.stringify(setting.enum) === JSON.stringify(['app', 'light', 'dark'])))
   assert.ok(settings.some((setting) => setting.key === 'boardFile' && setting.type === 'string' && setting.multiline === true && setting.default === ''))

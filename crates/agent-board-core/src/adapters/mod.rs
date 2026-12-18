@@ -11,3 +11,5 @@ pub mod takt;
 pub mod takt_launchers;
 pub mod tile_memory;
 pub mod transcript;
+
+mod mcp;

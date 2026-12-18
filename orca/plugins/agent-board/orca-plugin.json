@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "agent-board",
   "name": "Agent Board",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Monitor concurrent worktrees and send instructions to agents and TAKT runs.",
   "icon": "icons/board.png",
   "engines": { "orca": ">=1.4.259" },
@@ -30,7 +30,8 @@
       { "key": "roots", "title": "ルート", "type": "string", "default": "", "multiline": true, "placeholder": "example | private | ~/src/example-root" },
       { "key": "cleanupDays", "title": "片付けの候補にする日数", "type": "integer", "default": 7, "minimum": 0 },
       { "key": "boardFile", "title": "ボードのファイル", "type": "string", "default": "", "multiline": true, "placeholder": "~/src/example-root/data/board.agentboard" },
-      { "key": "appearance", "title": "配色", "type": "string", "default": "app", "enum": ["app", "light", "dark"], "enumLabels": ["アプリに合わせる", "ライト", "ダーク"] }
+      { "key": "appearance", "title": "配色", "type": "string", "default": "app", "enum": ["app", "light", "dark"], "enumLabels": ["アプリに合わせる", "ライト", "ダーク"] },
+      { "key": "coreBinary", "title": "中核の実行ファイル", "type": "string", "default": "", "placeholder": "~/.local/bin/agent-board-core" }
     ]
   }
 }

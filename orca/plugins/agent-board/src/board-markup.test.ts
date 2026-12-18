@@ -4,9 +4,11 @@ import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { test } from 'orca/testing'
-import { buildTasks, groupAndSort } from './model'
+import { modelFixture } from './test-data/model-fixture'
 import type { Agent, BoardSnapshot, Root } from './protocol'
 import { LAST_SNAPSHOT, SNAPSHOT } from './requests.js'
+
+const { buildTasks, groupAndSort } = modelFixture('board-markup')
 
 const read = (name: string) => readFileSync(new URL(`./${name}`, import.meta.url), 'utf8')
 const html = read('board.html')

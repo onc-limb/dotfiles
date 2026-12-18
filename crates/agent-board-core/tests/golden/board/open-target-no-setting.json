@@ -1,0 +1,55 @@
+{
+  "description": "Open target: no-setting",
+  "target": "board",
+  "input": {
+    "files": {
+      "src/example/work.agentboard": {
+        "text": "work"
+      },
+      "src/example/app/root.agentboard": {
+        "text": " Example \r\nnotes"
+      },
+      "private/all.agentboard": {
+        "text": "\nexample"
+      },
+      "outside.agentboard": {
+        "text": "work"
+      }
+    },
+    "settings": {
+      "roots": "example | work | ~/src/example\nother | private | ~/private",
+      "boardFile": "relative.agentboard"
+    },
+    "steps": [
+      {
+        "method": "board.openTarget",
+        "params": {
+          "workspaces": [
+            {
+              "id": "ws-work",
+              "path": "{{base}}/src/example"
+            },
+            {
+              "id": "ws-app",
+              "path": "{{base}}/src/example/app"
+            },
+            {
+              "id": "ws-private",
+              "path": "{{base}}/private"
+            }
+          ],
+          "workspaceId": null
+        }
+      }
+    ]
+  },
+  "expected": [
+    {
+      "result": {
+        "message": "プラグイン設定の「ボードのファイル」に、.agentboard ファイルのパスを 1 行に 1 つずつ入れてください"
+      },
+      "calls": {},
+      "hostCalls": []
+    }
+  ]
+}

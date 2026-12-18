@@ -2,11 +2,13 @@
 // they started (tied through the launcher records of bin/takt), how long those runs stay, and what goes to the band.
 // Pure functions over made-up rows (example-root, example-project, login-fix); no Orca and no files.
 import { assert, describe, test } from 'orca/testing'
-import { buildTasks, groupAndSort } from './model'
+import { modelFixture } from './test-data/model-fixture'
 import type {
   Agent, GroupedRow, OlsGoal, PullRequest, TaktLauncher, TaktProject, TaktTask, TaskLedger, TaskRow, Worktree
 } from './protocol'
 import { defaultTarget, sendAddress, targetCandidates } from './tiles.js'
+
+const { buildTasks, groupAndSort } = modelFixture('agent-tiles')
 
 const MINUTE = 60 * 1000
 const HOUR = 60 * MINUTE
@@ -135,7 +137,8 @@ describe('one tile per agent of a root workspace', () => {
   })
 
   test('agents of other workspaces and agents without a pane stay on their rows in the band', () => {
-    const noPane = { ...terminal('tab-1:leaf-5'), paneKey: undefined }
+    const noPane = terminal('tab-1:leaf-5')
+    delete noPane.paneKey
     const result = board({
       worktrees: [rootTree(WORK_ROOT, [terminal('tab-1:leaf-1'), noPane]), gitTree(LOGIN, [terminal('tab-3:leaf-1')])]
     })

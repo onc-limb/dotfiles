@@ -1,0 +1,291 @@
+{
+  "description": "TAKT send: gone",
+  "target": "board",
+  "input": {
+    "mcpTimeoutMs": 20000,
+    "files": {
+      "project/.takt/tasks.yaml": {
+        "text": "tasks"
+      },
+      "project/clone/.takt/runs/20260115-000000-ols-g001-e1-abc123/meta.json": {
+        "json": {
+          "task": "Example task",
+          "startTime": "2026-01-15T00:00:00.000Z",
+          "updatedAt": "2026-01-15T00:00:00.000Z",
+          "status": "running",
+          "currentIteration": 2,
+          "stepExecutions": [
+            {
+              "workflow": "agora-development-core",
+              "step": "plan",
+              "count": 1
+            }
+          ]
+        }
+      }
+    },
+    "settings": {
+      "roots": "example | work | ~/project"
+    },
+    "commands": [
+      {
+        "file": "takt",
+        "args": [
+          "list"
+        ],
+        "stdout": {
+          "tasks": [
+            {
+              "name": "ols-g001-e1",
+              "kind": "running",
+              "branch": "ols/g001-e1",
+              "startedAt": "2026-01-15T00:00:00.000Z",
+              "data": {
+                "task": "Example task"
+              },
+              "worktreePath": "{{base}}/project//clone"
+            }
+          ]
+        }
+      }
+    ],
+    "steps": [
+      {
+        "method": "board.snapshot",
+        "params": {
+          "scope": "fast"
+        }
+      },
+      {
+        "method": "board.send",
+        "params": {
+          "mode": "queue",
+          "text": "check the PR",
+          "target": {
+            "kind": "takt",
+            "projectPath": "{{base}}/project",
+            "runSlug": "20260115-000000-ols-g001-e1-abc123"
+          }
+        },
+        "commands": [
+          {
+            "file": "takt",
+            "args": [
+              "list"
+            ],
+            "stdout": {
+              "tasks": []
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "result": {
+        "tiles": [],
+        "pinned": [
+          {
+            "row": {
+              "key": "{{base}}/project",
+              "path": "{{base}}/project",
+              "branch": null,
+              "workspaceStatus": null,
+              "isRoot": true,
+              "isMainWorktree": false,
+              "name": "example",
+              "kind": "work",
+              "agents": [],
+              "lastActivityAt": 1768435200000,
+              "sessions": [],
+              "taktRuns": [
+                {
+                  "name": "ols-g001-e1",
+                  "kind": "running",
+                  "branch": "ols/g001-e1",
+                  "worktreePath": "{{base}}/project//clone",
+                  "prUrl": null,
+                  "startedAt": 1768435200000,
+                  "completedAt": null,
+                  "runSlug": "20260115-000000-ols-g001-e1-abc123",
+                  "runPath": "{{base}}/project/clone/.takt/runs/20260115-000000-ols-g001-e1-abc123",
+                  "progress": {
+                    "mainline": [
+                      {
+                        "workflow": "agora-development-core",
+                        "step": "plan",
+                        "mark": "current",
+                        "count": 1,
+                        "children": []
+                      },
+                      {
+                        "workflow": "agora-development-core",
+                        "step": "plan-review",
+                        "mark": "pending",
+                        "count": 0,
+                        "children": []
+                      },
+                      {
+                        "workflow": "agora-development-core",
+                        "step": "write_tests",
+                        "mark": "pending",
+                        "count": 0,
+                        "children": []
+                      },
+                      {
+                        "workflow": "agora-development-core",
+                        "step": "implement",
+                        "mark": "pending",
+                        "count": 0,
+                        "children": []
+                      },
+                      {
+                        "workflow": "agora-development-core",
+                        "step": "peer-review",
+                        "mark": "pending",
+                        "count": 0,
+                        "children": []
+                      }
+                    ],
+                    "current": {
+                      "workflow": "agora-development-core",
+                      "step": "plan"
+                    },
+                    "status": "running",
+                    "iteration": 2,
+                    "elapsedMs": 0
+                  },
+                  "instructions": {
+                    "pending": 0,
+                    "delivered": 0,
+                    "unconsumed": 0
+                  },
+                  "key": "[\"{{base}}/project\",\"ols-g001-e1\"]",
+                  "sessions": [],
+                  "pr": null
+                }
+              ],
+              "goals": [],
+              "children": [],
+              "tileRoot": null,
+              "git": null,
+              "pr": null,
+              "prKnown": false,
+              "completedAt": null
+            },
+            "group": "active",
+            "summary": {
+              "agent": null,
+              "goalCount": 0,
+              "runCount": 1,
+              "run": {
+                "name": "ols-g001-e1",
+                "kind": "running",
+                "step": "plan",
+                "position": 1,
+                "total": 5
+              }
+            },
+            "cleanupCandidate": false
+          }
+        ],
+        "groups": [
+          {
+            "group": "attention",
+            "rows": []
+          },
+          {
+            "group": "active",
+            "rows": []
+          },
+          {
+            "group": "recent",
+            "rows": []
+          },
+          {
+            "group": "idle",
+            "rows": []
+          }
+        ],
+        "roots": [
+          {
+            "name": "example",
+            "kind": "work",
+            "path": "{{base}}/project"
+          }
+        ],
+        "appearance": "app",
+        "updatedAt": 1768435200000,
+        "errors": []
+      },
+      "calls": {
+        "[\"orca\",[\"worktree\",\"ps\",\"--json\"],null]": [
+          {
+            "file": "orca",
+            "args": [
+              "worktree",
+              "ps",
+              "--json"
+            ],
+            "cwd": null,
+            "timeoutMs": 8000,
+            "env": {},
+            "stdoutToFile": false
+          }
+        ],
+        "[\"takt\",[\"list\",\"--non-interactive\",\"--format\",\"json\"],\"{{base}}/project\"]": [
+          {
+            "file": "takt",
+            "args": [
+              "list",
+              "--non-interactive",
+              "--format",
+              "json"
+            ],
+            "cwd": "{{base}}/project",
+            "timeoutMs": 8000,
+            "env": {
+              "TAKT_NO_ARCHIVE": "1"
+            },
+            "stdoutToFile": true
+          }
+        ]
+      },
+      "hostCalls": [
+        {
+          "method": "workspace.list",
+          "params": {
+            "includeStatus": true
+          }
+        }
+      ]
+    },
+    {
+      "result": {
+        "status": "gone",
+        "message": "送り先は現在利用できません"
+      },
+      "calls": {
+        "[\"takt\",[\"list\",\"--non-interactive\",\"--format\",\"json\"],\"{{base}}/project\"]": [
+          {
+            "file": "takt",
+            "args": [
+              "list",
+              "--non-interactive",
+              "--format",
+              "json"
+            ],
+            "cwd": "{{base}}/project",
+            "timeoutMs": 8000,
+            "env": {
+              "TAKT_NO_ARCHIVE": "1"
+            },
+            "stdoutToFile": true
+          }
+        ]
+      },
+      "hostCalls": []
+    }
+  ]
+}

@@ -14,3 +14,8 @@ pub use adapters::exec::{CommandRunner, SystemRunner};
 pub use adapters::host::Host;
 pub use board::{Board, BoardOptions};
 pub use protocol::*;
+
+mod open_target;
+mod send;
+mod sync;
+mod terminal_dialog;

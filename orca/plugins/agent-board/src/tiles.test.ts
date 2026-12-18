@@ -1,12 +1,14 @@
 // Keys and recipient selection for numbered agent tiles.
 // Pure functions over made-up rows (example-root, sample-app); no Orca and no files.
 import { assert, describe, test } from 'orca/testing'
-import { groupAndSort } from './model'
+import { modelFixture } from './test-data/model-fixture'
 import type { Agent, TaktRun, TaskRow } from './protocol'
 import {
   defaultTarget, numberTiles, resolveSelection, sendModes, targetCandidates, targetKey,
   boardShortcut, cycleTarget, neighborTile, tileNumberForKey
 } from './tiles.js'
+
+const { groupAndSort } = modelFixture('tiles')
 
 const HOUR = 60 * 60 * 1000
 const NOW = Date.UTC(2026, 0, 15, 12, 0, 0)

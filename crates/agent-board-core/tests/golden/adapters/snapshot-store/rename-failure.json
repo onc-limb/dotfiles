@@ -1,0 +1,32 @@
+{
+  "description": "Report both paths in a failed rename",
+  "target": "adapter",
+  "input": {
+    "files": {
+      "snapshot.json": {
+        "directory": true
+      }
+    },
+    "calls": [
+      [
+        "writeLastSnapshot",
+        [
+          "{{base}}/snapshot.json",
+          {}
+        ]
+      ]
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "error": {
+          "name": "Error",
+          "message": "EISDIR: illegal operation on a directory, rename '{{base}}/snapshot.json.PID.SEQUENCE.tmp' -> '{{base}}/snapshot.json'"
+        }
+      }
+    ],
+    "calls": {},
+    "skipped": []
+  }
+}

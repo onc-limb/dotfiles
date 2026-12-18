@@ -1,10 +1,12 @@
+use crate::sync::recover;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -33,6 +35,9 @@ impl fmt::Display for ExitCode {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AdapterError {
     Timeout(String),
+    SendOutcomeUnknown(String),
+    OrcaSend(String),
+    TaktMcp(String),
     Command {
         file: String,
         code: Option<ExitCode>,
@@ -50,6 +55,9 @@ pub enum AdapterError {
 impl AdapterError {
     pub fn name(&self) -> &'static str {
         match self {
+            Self::SendOutcomeUnknown(_) => "SendOutcomeUnknownError",
+            Self::OrcaSend(_) => "OrcaSendError",
+            Self::TaktMcp(_) => "TaktMcpError",
             Self::Timeout(_) => "AdapterTimeoutError",
             Self::Command { .. } => "CommandFailedError",
             Self::Json(_) => "JsonParseError",
@@ -78,7 +86,11 @@ impl fmt::Display for AdapterError {
             Self::InvalidLauncherFields => {
                 f.write_str("TAKT launcher record has missing or invalid fields")
             }
-            Self::Host(message) | Self::Io(message) => f.write_str(message),
+            Self::Host(message)
+            | Self::Io(message)
+            | Self::SendOutcomeUnknown(message)
+            | Self::OrcaSend(message)
+            | Self::TaktMcp(message) => f.write_str(message),
         }
     }
 }
@@ -125,6 +137,17 @@ pub trait CommandRunner: Send + Sync {
         complete: CommandCompletion,
     );
 
+    fn spawn_piped(
+        &self,
+        _file: &str,
+        _args: &[&str],
+        _cwd: &Path,
+    ) -> AdapterResult<Box<dyn PipedProcess>> {
+        Err(AdapterError::Invalid(
+            "Command runner does not support piped processes",
+        ))
+    }
+
     fn run(&self, file: &str, args: &[&str], options: &CommandOptions) -> AdapterResult<String> {
         let (sender, receiver) = mpsc::channel();
         self.start(
@@ -138,6 +161,134 @@ pub trait CommandRunner: Send + Sync {
         receiver
             .recv()
             .map_err(|_| AdapterError::Invalid("Command runner stopped unexpectedly"))?
+    }
+}
+
+/// A subprocess with piped input and output. Dropping it stops and reaps the child.
+pub trait PipedProcess {
+    fn write(&mut self, line: String, deadline: Instant) -> AdapterResult<()>;
+    fn read(&mut self, deadline: Instant) -> AdapterResult<Vec<u8>>;
+}
+
+type PipeWrite = (String, mpsc::Sender<io::Result<()>>);
+
+struct SystemPipedProcess {
+    name: String,
+    child: Child,
+    writes: mpsc::Sender<PipeWrite>,
+    reads: mpsc::Receiver<io::Result<Vec<u8>>>,
+}
+
+fn spawn_piped(file: &str, args: &[&str], cwd: &Path) -> AdapterResult<Box<dyn PipedProcess>> {
+    let mut child = Command::new(file)
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| {
+            AdapterError::Io(format!(
+                "spawn {file} {}",
+                match error.kind() {
+                    io::ErrorKind::NotFound => "ENOENT",
+                    io::ErrorKind::PermissionDenied => "EACCES",
+                    _ => return AdapterError::Io(error.to_string()),
+                }
+            ))
+        })?;
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let (writes, incoming) = mpsc::channel::<PipeWrite>();
+    thread::spawn(move || {
+        for (line, complete) in incoming {
+            let result = stdin.write_all(line.as_bytes());
+            let failed = result.is_err();
+            let _ = complete.send(result);
+            if failed {
+                break;
+            }
+        }
+    });
+    let (outgoing, reads) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        let mut chunk = [0; 8192];
+        loop {
+            let value = match stdout.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(size) => Ok(chunk[..size].to_vec()),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => Err(error),
+            };
+            let failed = value.is_err();
+            if outgoing.send(value).is_err() || failed {
+                break;
+            }
+        }
+    });
+    Ok(Box::new(SystemPipedProcess {
+        name: file.into(),
+        child,
+        writes,
+        reads,
+    }))
+}
+
+impl SystemPipedProcess {
+    fn closed(&mut self, deadline: Instant) -> AdapterError {
+        use std::os::unix::process::ExitStatusExt;
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => {
+                    let code = status
+                        .code()
+                        .map(|code| code.to_string())
+                        .unwrap_or_else(|| match status.signal() {
+                            Some(1) => "SIGHUP".into(),
+                            Some(2) => "SIGINT".into(),
+                            Some(9) => "SIGKILL".into(),
+                            Some(15) => "SIGTERM".into(),
+                            _ => "null".into(),
+                        });
+                    return AdapterError::Io(format!("{} closed ({code})", self.name));
+                }
+                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(2)),
+                Ok(None) => return AdapterError::Timeout(self.name.clone()),
+                Err(error) => return error.into(),
+            }
+        }
+    }
+}
+
+impl PipedProcess for SystemPipedProcess {
+    fn write(&mut self, line: String, deadline: Instant) -> AdapterResult<()> {
+        let (complete, result) = mpsc::channel();
+        if self.writes.send((line, complete)).is_err() {
+            return Err(self.closed(deadline));
+        }
+        match result.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(result) => result.map_err(Into::into),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(AdapterError::Timeout(self.name.clone())),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(self.closed(deadline)),
+        }
+    }
+
+    fn read(&mut self, deadline: Instant) -> AdapterResult<Vec<u8>> {
+        match self
+            .reads
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            Ok(result) => result.map_err(Into::into),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(AdapterError::Timeout(self.name.clone())),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(self.closed(deadline)),
+        }
+    }
+}
+
+impl Drop for SystemPipedProcess {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -171,7 +322,7 @@ fn capture(mut stream: impl Read + Send + 'static) -> Capture {
             if read == 0 {
                 return Ok(());
             }
-            let mut captured = copy.lock().unwrap();
+            let mut captured = recover(copy.lock());
             let available = MAX_BUFFER - captured.bytes.len();
             captured
                 .bytes
@@ -186,6 +337,15 @@ fn capture(mut stream: impl Read + Send + 'static) -> Capture {
 }
 
 impl CommandRunner for SystemRunner {
+    fn spawn_piped(
+        &self,
+        file: &str,
+        args: &[&str],
+        cwd: &Path,
+    ) -> AdapterResult<Box<dyn PipedProcess>> {
+        spawn_piped(file, args, cwd)
+    }
+
     fn start(
         &self,
         file: &str,
@@ -259,14 +419,14 @@ fn wait(
             stdout
                 .iter()
                 .chain(stderr.iter())
-                .any(|(output, _)| output.lock().unwrap().overflow)
+                .any(|(output, _)| recover(output.lock()).overflow)
         };
         if overflow() || Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
             return if overflow() {
                 let stdout = stdout.as_ref().map(|(output, _)| {
-                    String::from_utf8_lossy(&output.lock().unwrap().bytes).into_owned()
+                    String::from_utf8_lossy(&recover(output.lock()).bytes).into_owned()
                 });
                 Err(AdapterError::Command {
                     file: file.into(),
@@ -296,7 +456,7 @@ fn wait(
                 (Some(temp), _) => fs::read(temp.0.join("stdout"))?,
                 (_, Some((output, thread))) => {
                     thread.join().expect("stdout reader panicked")?;
-                    std::mem::take(&mut output.lock().unwrap().bytes)
+                    std::mem::take(&mut recover(output.lock()).bytes)
                 }
                 _ => unreachable!("stdout is captured by file or pipe"),
             };
@@ -316,7 +476,7 @@ fn wait(
 }
 
 pub(crate) struct Source<T> {
-    receiver: mpsc::Receiver<AdapterResult<T>>,
+    receiver: mpsc::Receiver<thread::Result<AdapterResult<T>>>,
 }
 impl<T: Send + 'static> Source<T> {
     pub(crate) fn start(
@@ -337,10 +497,18 @@ impl<T: Send + 'static> Source<T> {
         let (sender, receiver) = mpsc::channel();
         let (done, wait) = mpsc::channel::<()>();
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-        let publish = Arc::new(Mutex::new(Some(move |result| {
-            record(&result);
-            let _ = sender.send(result);
-        })));
+        let publish = Arc::new(Mutex::new(Some(
+            move |result: thread::Result<AdapterResult<T>>| {
+                let result = catch_unwind(AssertUnwindSafe(|| {
+                    if let Ok(result) = &result {
+                        record(result);
+                    }
+                    result
+                }))
+                .and_then(|result| result);
+                let _ = sender.send(result);
+            },
+        )));
         let watchdog = Arc::clone(&publish);
         thread::spawn(move || {
             let error = match wait.recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -351,34 +519,36 @@ impl<T: Send + 'static> Source<T> {
                     AdapterError::Invalid("Source stopped unexpectedly")
                 }
             };
-            if let Some(publish) = watchdog.lock().unwrap().take() {
-                publish(Err(error));
+            if let Some(publish) = recover(watchdog.lock()).take() {
+                publish(Ok(Err(error)));
             }
         });
         thread::spawn(move || {
-            let result = read();
+            let result = catch_unwind(AssertUnwindSafe(read));
             {
-                let mut pending = publish.lock().unwrap();
+                let mut pending = recover(publish.lock());
                 if let Some(publish) = pending.take() {
                     if Instant::now() < deadline {
                         publish(result);
                         let _ = done.send(());
                         return;
                     }
-                    publish(Err(AdapterError::Timeout(name.into())));
+                    publish(Ok(Err(AdapterError::Timeout(name.into()))));
                 }
             }
             let _ = done.send(());
-            if let Ok(value) = result {
+            if let Ok(Ok(value)) = result {
                 on_late(value);
             }
         });
         Self { receiver }
     }
     pub(crate) fn finish(self) -> AdapterResult<T> {
-        self.receiver
-            .recv()
-            .unwrap_or(Err(AdapterError::Invalid("Source stopped unexpectedly")))
+        match self.receiver.recv() {
+            Ok(Ok(result)) => result,
+            Ok(Err(panic)) => resume_unwind(panic),
+            Err(_) => Err(AdapterError::Invalid("Source stopped unexpectedly")),
+        }
     }
 }
 
@@ -412,6 +582,42 @@ pub(crate) fn optional_string(value: &Value) -> AdapterResult<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_piped_process_exchanges_lines_and_is_reaped_when_dropped() {
+        let directory = std::env::temp_dir();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut child = SystemRunner
+            .spawn_piped(
+                "/bin/sh",
+                &[
+                    "-c",
+                    r#"IFS= read -r line; printf '%s\n%s\n' "$$" "$line"; read -r ignored"#,
+                ],
+                &directory,
+            )
+            .unwrap();
+        child.write("request body\n".into(), deadline).unwrap();
+
+        let mut output = Vec::new();
+        while output.iter().filter(|&&byte| byte == b'\n').count() < 2 {
+            output.extend(child.read(deadline).unwrap());
+        }
+        let output = std::str::from_utf8(&output).unwrap();
+        let (pid, reply) = output.split_once('\n').unwrap();
+        assert_eq!(reply, "request body\n");
+        assert!(pid.parse::<u32>().is_ok());
+
+        drop(child);
+        assert!(
+            !Command::new("/bin/kill")
+                .args(["-0", pid])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
 
     #[test]
     fn time_limits_are_independent() {
@@ -448,8 +654,8 @@ mod tests {
     fn output_limit_and_source_timeout() {
         let (captured, reader) = capture(io::repeat(b'a'));
         reader.join().unwrap().unwrap();
-        assert_eq!(captured.lock().unwrap().bytes.len(), MAX_BUFFER);
-        assert!(captured.lock().unwrap().overflow);
+        assert_eq!(recover(captured.lock()).bytes.len(), MAX_BUFFER);
+        assert!(recover(captured.lock()).overflow);
         assert_eq!(
             Source::start("test", 100, || Ok("ready")).finish(),
             Ok("ready")

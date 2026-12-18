@@ -11,6 +11,10 @@ pub(crate) fn trim(text: &str) -> &str {
     text.trim_matches(whitespace)
 }
 
+pub(crate) fn non_blank(value: &Value) -> Option<&str> {
+    value.as_str().filter(|text| !trim(text).is_empty())
+}
+
 pub(crate) fn truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -85,12 +89,15 @@ pub(crate) fn iso(value: &str) -> Option<f64> {
     if parts.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return None;
     }
+    let mut local = false;
     let (mut hour, mut minute, mut second, mut fraction, mut offset) = (0, 0, 0, 0, 0);
     if !time.is_empty() {
+        let explicit_utc = time.ends_with(['Z', 'z']);
         let time = time.strip_suffix(['Z', 'z']).unwrap_or(time);
         let (clock, zone) = time
             .find(['+', '-'])
             .map_or((time, ""), |index| time.split_at(index));
+        local = !explicit_utc && zone.is_empty();
         if let Some(sign) = zone.as_bytes().first() {
             let h = digits(zone.get(1..3)?)?;
             let mm = digits(zone.get(3..)?.strip_prefix(':').unwrap_or(zone.get(3..)?))?;
@@ -123,6 +130,10 @@ pub(crate) fn iso(value: &str) -> Option<f64> {
     }
     if y.abs() > 275_761 {
         return None;
+    }
+    if local {
+        let ms = local_seconds(y, m, d, hour, minute, second) * 1000 + fraction;
+        return (ms.abs() <= 8_640_000_000_000_000).then_some(ms as f64);
     }
     let year = y - i64::from(m <= 2);
     let era = year.div_euclid(400);
@@ -220,4 +231,63 @@ mod tests {
             ["2", "10", "b", "a"]
         );
     }
+}
+
+// ICU's default ASCII collation orders punctuation ahead of digits and letters.
+// Case is a secondary comparison after the entire case-insensitive string.
+pub(crate) fn compare_pane_keys(left: &str, right: &str) -> Ordering {
+    const ASCII_ORDER: &[u8] =
+        b"\t\n\x0b\x0c\r _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789abcdefghijklmnopqrstuvwxyz";
+    let weight = |byte: u8| {
+        ASCII_ORDER
+            .iter()
+            .position(|&rank| rank == byte.to_ascii_lowercase())
+            .unwrap_or(ASCII_ORDER.len() + usize::from(byte))
+    };
+    left.bytes()
+        .map(weight)
+        .cmp(right.bytes().map(weight))
+        .then_with(|| {
+            left.bytes()
+                .map(|byte| byte.is_ascii_uppercase())
+                .cmp(right.bytes().map(|byte| byte.is_ascii_uppercase()))
+        })
+}
+
+#[repr(C)]
+struct LocalTime {
+    second: std::ffi::c_int,
+    minute: std::ffi::c_int,
+    hour: std::ffi::c_int,
+    day: std::ffi::c_int,
+    month: std::ffi::c_int,
+    year: std::ffi::c_int,
+    weekday: std::ffi::c_int,
+    year_day: std::ffi::c_int,
+    is_dst: std::ffi::c_int,
+    offset: std::ffi::c_long,
+    zone: *const std::ffi::c_char,
+}
+
+unsafe extern "C" {
+    fn mktime(time: *mut LocalTime) -> std::ffi::c_long;
+}
+
+fn local_seconds(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> i64 {
+    let mut time = LocalTime {
+        second: second as _,
+        minute: minute as _,
+        hour: hour as _,
+        day: day as _,
+        month: (month - 1) as _,
+        year: (year - 1900) as _,
+        weekday: 0,
+        year_day: 0,
+        is_dst: -1,
+        offset: 0,
+        zone: std::ptr::null(),
+    };
+    // SAFETY: LocalTime has the C struct tm layout on the supported 64-bit Unix targets.
+    // The input year is bounded and the buffer is exclusively borrowed by this call.
+    unsafe { mktime(&mut time) as i64 }
 }
