@@ -47,7 +47,7 @@ exit "${FAKE_TAKT_EXIT:-0}"
 EOF
 chmod +x "$tmp/bin-real/takt"
 export PATH="$tmp/bin-wrapper:$tmp/bin-real:/usr/bin:/bin"
-unset TAKT_CONFIG_DIR TAKT_BILLING ANTHROPIC_PROFILE 2> /dev/null || true
+unset TAKT_CONFIG_DIR TAKT_BILLING ANTHROPIC_PROFILE TAKT_WRAPPER_DEPTH 2> /dev/null || true
 # The tests may run inside an Orca terminal: launcher records are written only where a test asks.
 unset ORCA_AGENT_PANE ORCA_TERMINAL_HANDLE AGENT_BOARD_TAKT_LAUNCHER_DIR 2> /dev/null || true
 
@@ -419,6 +419,33 @@ rm -rf "$launchers" "$tmp/archive-calls"
 run_copy "$launch_project" ORCA_AGENT_PANE="$pane" AGENT_BOARD_TAKT_LAUNCHER_DIR="$launchers" FAKE_TAKT_EXIT=5 -- run
 expect_record "launcher: endedAt is written next to archive_runs" "$launchers" "$pane" null "$launch_project" ended 5
 rm -rf "$launchers" "$tmp/archive-calls"
+
+# --- a takt in PATH that starts the wrapper again -----------------------------
+# A stand-in first in PATH that runs the wrapper back would make the two start
+# each other without end; the wrapper stops after a few levels. The stand-in
+# also stops itself after 50 calls, so a broken guard cannot fill the machine.
+mkdir -p "$tmp/bin-standin"
+cat > "$tmp/bin-standin/takt" <<EOF3
+#!/bin/sh
+calls=\$(( \$(cat "$tmp/standin-calls" 2> /dev/null || echo 0) + 1 ))
+echo "\$calls" > "$tmp/standin-calls"
+[ "\$calls" -gt 50 ] && exit 99
+exec "$test_bash" "$tmp/bin-wrapper/takt" "\$@"
+EOF3
+chmod +x "$tmp/bin-standin/takt"
+mkproj "$HOME/elsewhere/loop"
+rm -f "$tmp/standin-calls"
+code=0
+out="$(cd "$HOME/elsewhere/loop" && env -u TAKT_WRAPPER_DEPTH PATH="$tmp/bin-standin:$tmp/bin-wrapper:$tmp/bin-real:/usr/bin:/bin" "$test_bash" "$tmp/bin-wrapper/takt" list 2>&1)" || code=$?
+expect_stop "recursion: a stand-in that starts the wrapper again stops" "seems to start this wrapper again"
+[[ "$(cat "$tmp/standin-calls")" -lt 10 ]] && ok || ng "recursion: stops within a few levels" "$(cat "$tmp/standin-calls") calls"
+# A few levels started from inside a run are normal.
+run "$HOME/elsewhere/loop" TAKT_WRAPPER_DEPTH=7 -- list
+expect_line "recursion: seven levels in still runs takt" "ARGS=list"
+run "$HOME/elsewhere/loop" TAKT_WRAPPER_DEPTH=8 -- list
+expect_stop "recursion: the eighth level stops" "seems to start this wrapper again"
+run "$HOME/elsewhere/loop" TAKT_WRAPPER_DEPTH=junk -- list
+expect_line "recursion: a value that is not a number counts as 0" "ARGS=list"
 
 printf '%d passed, %d failed (%s)\n' "$pass" "$fail" "$("$test_bash" -c 'echo $BASH_VERSION')"
 [[ $fail -eq 0 ]]

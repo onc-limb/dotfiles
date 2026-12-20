@@ -117,6 +117,19 @@ if [[ -z "$real" ]]; then
   exit 127
 fi
 
+# Stop a wrapper that keeps starting itself. A run may start the wrapper again
+# (takt-wt in a quality gate, an agent running `takt list`), so a few levels are
+# normal. Many in a row mean the takt found first in PATH starts this wrapper
+# back, for example a stand-in script that runs ~/.local/bin/takt: the two
+# would start each other until the machine runs out of processes.
+max_wrapper_depth=8
+wrapper_depth="${TAKT_WRAPPER_DEPTH:-0}"
+[[ "$wrapper_depth" =~ ^[0-9]+$ ]] || wrapper_depth=0
+if (( wrapper_depth >= max_wrapper_depth )); then
+  die "started $wrapper_depth times inside itself; $real (the first takt in PATH that is not this wrapper) seems to start this wrapper again. Put the real takt first in PATH or make $real not call the wrapper"
+fi
+export TAKT_WRAPPER_DEPTH=$((wrapper_depth + 1))
+
 # Commands that execute a workflow: `takt run`, `takt watch`, and pipeline mode
 # (`takt --pipeline ...`, used by takt-wt inside a prepared worktree).
 # Decided on the arguments as given, before the wrapper adds any.
