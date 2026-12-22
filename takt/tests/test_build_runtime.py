@@ -8,6 +8,7 @@ is installed) that TAKT's own validator accepts the generated runtime.yaml.
 from __future__ import annotations
 
 import importlib.util
+import re
 import shutil
 import subprocess
 import tempfile
@@ -22,6 +23,8 @@ build_runtime = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build_runtime)
 
 DENY = ["opencode", "openrouter"]
+OPUS = "claude-opus-5-6[1m]"
+SONNET = "claude-sonnet-5-6[1m]"
 
 
 def generated(env: str, deny=(), root: Path = TAKT_DIR) -> dict:
@@ -65,7 +68,7 @@ class WorkEnvironment(unittest.TestCase):
         doc = generated("work", DENY)
         ladder = doc["provider"]["targets"]["personas"]["planner"]["ladder"]
         models = [doc["provider"]["profiles"][n]["model"] for n in ladder]
-        self.assertEqual(models, ["opus", "opus"])
+        self.assertEqual(models, [OPUS, OPUS])
 
     def test_selector_runs_on_haiku_and_final_gate_on_opus(self):
         for env, deny in (("work", DENY), ("private", ())):
@@ -79,7 +82,7 @@ class WorkEnvironment(unittest.TestCase):
             self.assertNotIn("final-gate-direct", targets["steps"], env)
             for persona in ("supervisor", "review-adjudicator"):
                 profile = targets["personas"][persona]["profile"]
-                self.assertEqual(profiles[profile]["model"], "opus", f"{env}: {persona}")
+                self.assertEqual(profiles[profile]["model"], OPUS, f"{env}: {persona}")
 
     def test_reviewers_are_routed_by_persona(self):
         targets = generated("work", DENY)["provider"]["targets"]
@@ -93,15 +96,15 @@ class WorkEnvironment(unittest.TestCase):
         provider = generated("work", DENY)["provider"]
         profiles = provider["profiles"]
         self.assertEqual(profiles["reviewer"]["provider"], "codex")
-        self.assertEqual(profiles["reviewer-top"], {"provider": "codex", "model": "gpt-6.2-astra",
+        self.assertEqual(profiles["reviewer-top"], {"provider": "codex", "model": "gpt-6.3-astra",
                                                     "options": {"reasoning_effort": "high"}})
         for role in ("planner", "planner-top", "judge", "test-designer"):
             self.assertEqual(profiles[role]["provider"], "claude-sdk", role)
 
     def test_private_api_reviews_with_the_same_split_as_before(self):
         profiles = generated("private")["provider"]["profiles"]
-        self.assertEqual(profiles["reviewer"]["model"], "sonnet")
-        self.assertEqual(profiles["reviewer-top"]["model"], "opus")
+        self.assertEqual(profiles["reviewer"]["model"], SONNET)
+        self.assertEqual(profiles["reviewer-top"]["model"], OPUS)
 
     def test_no_profile_uses_fable(self):
         # Fable is kept out of TAKT workflows: top-model judgment happens when
@@ -111,14 +114,31 @@ class WorkEnvironment(unittest.TestCase):
             for name, spec in profiles.items():
                 self.assertNotIn("fable", spec["model"], f"{env}: {name}")
 
+    def test_fable_seats_stay_marked_apart_from_opus_seats(self):
+        # claude-top marks the seats to move back when a new Fable comes out,
+        # even while it holds the same model as claude-high.
+        for env in ("work", "private"):
+            text = (TAKT_DIR / env / "profiles.yaml").read_text(encoding="utf-8")
+            seats = re.findall(r"^  ([\w-]+):\n    provider: claude-sdk\n(?:    #.*\n)*    model: \*claude-top$", text, re.M)
+            self.assertEqual(seats, ["planner-top"], env)
+            self.assertEqual(text.count("*claude-top"), 1, env)
+
+    def test_both_environments_and_the_fallback_use_the_same_claude_models(self):
+        load = lambda rel: yaml.safe_load((TAKT_DIR / rel).read_text(encoding="utf-8"))
+        models = load("work/profiles.yaml")["models"]
+        self.assertEqual(models, load("private/profiles.yaml")["models"])
+        for env in ("work", "private"):
+            chain = load(f"{env}/config.yaml")["rate_limit_fallback"]["switch_chain"]
+            self.assertEqual([e["model"] for e in chain if e["provider"] == "claude-sdk"], [models["claude-mid"]], env)
+
     def test_plan_review_and_the_revised_plan_run_on_opus(self):
         for env, deny in (("work", DENY), ("private", ())):
             provider = generated(env, deny)["provider"]
             steps = provider["targets"]["steps"]
             model = lambda step: provider["profiles"][steps[step]["profile"]]["model"]
-            self.assertEqual(model("plan-review"), "opus", env)
-            self.assertEqual(model("plan-review-2"), "opus", env)
-            self.assertEqual(model("plan-revise"), "opus", env)
+            self.assertEqual(model("plan-review"), OPUS, env)
+            self.assertEqual(model("plan-review-2"), OPUS, env)
+            self.assertEqual(model("plan-revise"), OPUS, env)
 
 
 def used_profiles(provider: dict, assignment: str | None = None) -> set[str]:
@@ -165,7 +185,7 @@ class PrivateEnvironment(unittest.TestCase):
         profiles = generated("private")["provider"]["profiles"]
         for tier in ("opencode", "codex"):
             for role in ("planner", "planner-top", "judge", "test-designer", "reviewer-top"):
-                self.assertEqual(profiles[f"{role}@{tier}"]["model"], "gpt-6.2-astra", f"{tier}: {role}")
+                self.assertEqual(profiles[f"{role}@{tier}"]["model"], "gpt-6.3-astra", f"{tier}: {role}")
 
     def test_no_yaml_aliases_in_the_output(self):
         text = build_runtime.build("private", [])
