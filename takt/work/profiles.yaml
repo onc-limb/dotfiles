@@ -33,7 +33,7 @@ roles:
       reasoning_effort: high
   implementer-retry:
     provider: codex
-    model: gpt-6.2-astra
+    model: gpt-6.3-astra
     options:
       reasoning_effort: high
   reviewer:
@@ -43,7 +43,7 @@ roles:
       reasoning_effort: high
   reviewer-top:
     provider: codex
-    model: gpt-6.2-astra
+    model: gpt-6.3-astra
     options:
       reasoning_effort: high
   worker:

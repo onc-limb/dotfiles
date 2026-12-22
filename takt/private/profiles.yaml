@@ -66,13 +66,13 @@ roles:
     model: haiku
 
 # The Codex side of both tiers follows the Claude split: the top model
-# (gpt-6.2-astra) where Claude uses Opus, gpt-6.2-sol where it uses Sonnet,
+# (gpt-6.3-astra) where Claude uses Opus, gpt-6.2-sol where it uses Sonnet,
 # and gpt-6.2-sol at low effort for the selector (it only picks IDs).
 assignments:
   opencode:
     planner: &codex-top
       provider: codex
-      model: gpt-6.2-astra
+      model: gpt-6.3-astra
       options:
         reasoning_effort: high
     planner-top: *codex-top

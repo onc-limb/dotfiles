@@ -57,7 +57,7 @@ Claude のサブスクリプションは仕事用と共有なので、プライ�
 | 段 | 動くもの | 次の段へ |
 |---|---|---|
 | `api` | 全部 Claude API | クレジット切れ（`Credit balance is too low`）で run が止まる。TAKT はこれを使用上限と見なさないので、wrapper が `takt run`・`takt watch` の後に見つけ、共通の段を `opencode` にして再開の手順を出す |
-| `opencode` | 全部 Codex（計画・判定・テスト設計・設計のレビューは `gpt-6.2-astra`、レビュー・その他は `gpt-6.2-sol`）。実装・やり直しだけ OpenCode Go | OpenCode Go の上限は TAKT が見分けるので、`rate_limit_fallback` がその工程を Codex に移す。後の run は `takt billing codex` |
+| `opencode` | 全部 Codex（計画・判定・テスト設計・設計のレビューは `gpt-6.3-astra`、レビュー・その他は `gpt-6.2-sol`）。実装・やり直しだけ OpenCode Go | OpenCode Go の上限は TAKT が見分けるので、`rate_limit_fallback` がその工程を Codex に移す。後の run は `takt billing codex` |
 | `codex` | 全部 Codex（実装は仕事用と同じモデル） | Codex の上限で、その工程を Claude のサブスクリプション（Sonnet）に移す。後の run は `takt billing claude` |
 | `claude` | 全部 Claude のサブスクリプション | — |
 

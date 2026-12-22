@@ -93,7 +93,7 @@ class WorkEnvironment(unittest.TestCase):
         provider = generated("work", DENY)["provider"]
         profiles = provider["profiles"]
         self.assertEqual(profiles["reviewer"]["provider"], "codex")
-        self.assertEqual(profiles["reviewer-top"], {"provider": "codex", "model": "gpt-6.2-astra",
+        self.assertEqual(profiles["reviewer-top"], {"provider": "codex", "model": "gpt-6.3-astra",
                                                     "options": {"reasoning_effort": "high"}})
         for role in ("planner", "planner-top", "judge", "test-designer"):
             self.assertEqual(profiles[role]["provider"], "claude-sdk", role)
@@ -165,7 +165,7 @@ class PrivateEnvironment(unittest.TestCase):
         profiles = generated("private")["provider"]["profiles"]
         for tier in ("opencode", "codex"):
             for role in ("planner", "planner-top", "judge", "test-designer", "reviewer-top"):
-                self.assertEqual(profiles[f"{role}@{tier}"]["model"], "gpt-6.2-astra", f"{tier}: {role}")
+                self.assertEqual(profiles[f"{role}@{tier}"]["model"], "gpt-6.3-astra", f"{tier}: {role}")
 
     def test_no_yaml_aliases_in_the_output(self):
         text = build_runtime.build("private", [])

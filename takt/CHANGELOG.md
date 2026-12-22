@@ -18,6 +18,15 @@
 grep -l '<目印>' <run>/workflow-bundle/objects/*.json
 ```
 
+## 2026-12-14 08:06 JST（run 名 `20261213-230631` 以降）: Codex の上位モデルを gpt-6.3-astra にした
+
+ワークフローと facets は変えていない。`runtime.yaml`（3 つの置き場）と `work/config.yaml`（`~/.takt` にはコピー）が、この時刻に効いた。
+
+- `gpt-6.2-astra` だった割当を、すべて `gpt-6.3-astra` にした。仕事用はやり直しの実装・設計のレビュー・上限に当たったときの代わり、プライベートは Codex の段の計画・判定・テスト設計・設計のレビュー。`gpt-6.2-sol` の割当は変えていない。
+- Codex CLI を 0.177.4 に上げた。0.169.1 は ChatGPT のアカウントで `gpt-6.3-astra` を受け付けない。
+- 目印（run の記録）: `logs/*usage-events.phase.jsonl` の `model` に `gpt-6.3-astra` が出る。
+- 未確認: 反映後の実際の run ではまだ確かめていない。
+
 ## 2026-12-09 10:55 JST（run 名 `20261209-015536` 以降）: 修正の周回の上限を 3 回目の修正の前に移し、最後の確認の軽い指摘で差し戻さないようにした
 
 `agora-peer-review.yaml`（3 つの置き場にコピー）と、新しい指示 `agora-final-gate-minor-findings.md`（facets のリンク経由）が、この時刻に効いた。PR #28。
