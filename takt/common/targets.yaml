@@ -46,6 +46,12 @@ personas:
   # whichever provider reviews.
   architecture-reviewer: reviewer-top
 
+# Only the agora-light workflow uses these tags. Its steps carry one tag each,
+# and a tag wins over the persona, so they do not follow the split above.
+tags:
+  light: light
+  light-mini: light-mini
+
 steps:
   # Plan review (agora-development-core). The reviewer persona is referenced
   # by file path, so it is routed by step name rather than by persona.

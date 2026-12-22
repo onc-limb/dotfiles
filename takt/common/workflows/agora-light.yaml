@@ -1,0 +1,171 @@
+name: agora-light
+description: 小さく範囲のはっきりした作業のための軽量ワークフロー。計画 → 実装 → レビュー ⇄ 修正（最大 2 回）を Sonnet、最後のまとめを Haiku で行う。設計判断が要る作業・大きな作業は agora-default を使う。
+max_steps: 12
+initial_step: plan
+
+# Global workflow (dotfiles). install.sh copies it into each TAKT config dir.
+# Edit this file, not the copy.
+#
+# - Models: every step has exactly one tag, `light` (Sonnet) or `light-mini`
+#   (Haiku). takt/common/targets.yaml routes the tags to roles, and a tag wins
+#   over the persona, so the split holds in every environment and billing tier.
+#   Do not add other tags, and do not name a step after an entry of `steps:` in
+#   targets.yaml (plan-review, reimplement, fix-retry, ...): a step name wins
+#   over a tag.
+# - Keep the names `implement` and `fix`: projects attach their command gates
+#   (lint, tests) to them in .takt/config.yaml. With no separate test design,
+#   adjudication or final gate, those gates carry much of the checking.
+# - The report step only copies what the other reports say into summary.md
+#   (bin/takt-pr-report puts it in the PR body). It decides nothing, so Haiku
+#   is enough; do not move a judgment there.
+# - No agora-design policy, so it also runs in projects without .takt/agora.conf.
+
+instructions:
+  plan: ../facets/instructions/agora-light-plan.md
+  implement: ../facets/instructions/agora-light-implement.md
+  review: ../facets/instructions/agora-light-review.md
+  fix: ../facets/instructions/agora-light-fix.md
+  report: ../facets/instructions/agora-light-report.md
+  unverifiable-checks: ../facets/instructions/agora-unverifiable-checks.md
+  loop-cap: ../facets/instructions/agora-light-loop-cap.md
+report_formats:
+  plan: ../facets/output-contracts/agora-light-plan.md
+  work: ../facets/output-contracts/agora-light-work.md
+  review: ../facets/output-contracts/agora-light-review.md
+  summary: ../facets/output-contracts/agora-light-summary.md
+
+loop_monitors:
+  # Stops right before the 3rd fix (see agora-peer-review.yaml for how TAKT
+  # counts). The judge has a single rule, so it can only stop.
+  - cycle: [fix, review]
+    threshold: 2
+    judge:
+      input_reports:
+        - from_step: fix
+          reports: [fix.md]
+        - from_step: review
+          reports: [review.md]
+      persona: supervisor
+      instruction: loop-cap
+      rules:
+        - condition: 修正の周回が上限に達した。残っている問題と止めた理由を記録し、人の判断に戻す
+          next: ABORT
+
+steps:
+  - name: plan
+    description: 指示書と関係するコードを読み、軽量の流れで終えられる作業かを確かめて短い計画を書く
+    tags: [light]
+    capabilities: readonly
+    edit: false
+    persona: planner
+    instruction: plan
+    output_contracts:
+      report:
+        - name: plan.md
+          format: plan
+    rules:
+      - condition: 要件が明確で、設計判断が残っておらず、軽量の流れで終えられる
+        next: implement
+      - condition: 要件が不明確、設計判断が要る、または軽量の流れには大きすぎる（計画に理由と、指示書の直し方か agora-default を使う提案を書いた）
+        next: ABORT
+
+  - name: implement
+    description: 計画に従って実装し、必要なテストと実行できる検証を行う
+    tags: [light]
+    capabilities: edit
+    edit: true
+    required_permission_mode: edit
+    persona: coder
+    policy: coding
+    instruction: [implement, unverifiable-checks]
+    pass_previous_response: false
+    input_reports:
+      from_step: plan
+      reports: [plan.md]
+    output_contracts:
+      report:
+        - name: work.md
+          format: work
+    rules:
+      - condition: 実装と、この環境で実行できる検証が終わった（実行できない検証は未確認として報告に書いた）
+        next: review
+      - condition: 計画のままでは実装できない、または設計判断が要ると分かった（報告に理由を書いた）
+        next: ABORT
+
+  - name: review
+    description: 指示書の受け入れ条件と差分を照合し、直さなければならない問題だけを挙げる
+    tags: [light]
+    capabilities: readonly
+    edit: false
+    persona: coding-reviewer
+    policy: [review, coding]
+    instruction: review
+    pass_previous_response: false
+    input_reports:
+      - from_step: plan
+        reports: [plan.md]
+      - from_step: implement
+        reports: [work.md]
+      - from_step: fix
+        reports: [fix.md]
+        optional_if_unrun: true
+    output_contracts:
+      report:
+        - name: review.md
+          format: review
+    rules:
+      - condition: approved
+        next: report
+      - condition: needs_fix
+        next: fix
+
+  - name: fix
+    description: レビューの「直すこと」だけを直し、必要な検証をやり直す
+    tags: [light]
+    capabilities: edit
+    edit: true
+    required_permission_mode: edit
+    persona: coder
+    policy: coding
+    instruction: [fix, unverifiable-checks]
+    pass_previous_response: false
+    input_reports:
+      - from_step: plan
+        reports: [plan.md]
+      - from_step: review
+        reports: [review.md]
+    output_contracts:
+      report:
+        - name: fix.md
+          format: work
+    rules:
+      - condition: 直すことをすべて直し、実行できる検証が終わった
+        next: review
+      - condition: 直せない問題が残った、または設計判断が要ると分かった（報告に理由を書いた）
+        next: ABORT
+
+  - name: report
+    description: ここまでのレポートの内容を、PR で読むためのまとめに書き写す
+    tags: [light-mini]
+    capabilities: readonly
+    edit: false
+    persona: agora-light-reporter
+    instruction: report
+    pass_previous_response: false
+    input_reports:
+      - from_step: plan
+        reports: [plan.md]
+      - from_step: implement
+        reports: [work.md]
+      - from_step: fix
+        reports: [fix.md]
+        optional_if_unrun: true
+      - from_step: review
+        reports: [review.md]
+    output_contracts:
+      report:
+        - name: summary.md
+          format: summary
+    rules:
+      - condition: まとめを書いた
+        next: COMPLETE

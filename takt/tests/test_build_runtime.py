@@ -25,6 +25,8 @@ spec.loader.exec_module(build_runtime)
 DENY = ["opencode", "openrouter"]
 OPUS = "claude-opus-5-6[1m]"
 SONNET = "claude-sonnet-5-6[1m]"
+# Roles of the agora-light workflow: on Claude in every private tier.
+LIGHT = {"light", "light-mini"}
 
 
 def generated(env: str, deny=(), root: Path = TAKT_DIR) -> dict:
@@ -166,13 +168,13 @@ class PrivateEnvironment(unittest.TestCase):
         self.assertEqual(profiles[coder]["provider"], "opencode")
         for step in ("reimplement", "fix-retry"):
             self.assertEqual(profiles[targets["steps"][step]["profile"]]["provider"], "opencode", step)
-        others = {n for n in used_profiles(provider, "opencode")
+        others = {n for n in used_profiles(provider, "opencode") - LIGHT
                   if n.split("@")[0] not in ("implementer", "implementer-retry")}
         self.assertEqual({profiles[n]["provider"] for n in others}, {"codex"})
 
     def test_codex_tier_runs_everything_on_codex(self):
         provider = generated("private")["provider"]
-        used = used_profiles(provider, "codex")
+        used = used_profiles(provider, "codex") - LIGHT
         self.assertEqual({provider["profiles"][n]["provider"] for n in used}, {"codex"})
 
     def test_codex_tier_implements_with_the_work_models(self):
@@ -186,6 +188,16 @@ class PrivateEnvironment(unittest.TestCase):
         for tier in ("opencode", "codex"):
             for role in ("planner", "planner-top", "judge", "test-designer", "reviewer-top"):
                 self.assertEqual(profiles[f"{role}@{tier}"]["model"], "gpt-6.3-astra", f"{tier}: {role}")
+
+    def test_light_workflow_stays_on_sonnet_and_haiku_everywhere(self):
+        for env, deny in (("work", DENY), ("private", ())):
+            provider = generated(env, deny)["provider"]
+            sections = {"default": provider, **provider.get("assignments", {})}
+            for name, section in sections.items():
+                tags = section["targets"]["tags"]
+                self.assertEqual({t: provider["profiles"][e["profile"]] for t, e in tags.items()},
+                                 {"light": {"provider": "claude-sdk", "model": SONNET},
+                                  "light-mini": {"provider": "claude-sdk", "model": "haiku"}}, f"{env}: {name}")
 
     def test_no_yaml_aliases_in_the_output(self):
         text = build_runtime.build("private", [])

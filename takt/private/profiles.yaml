@@ -79,6 +79,16 @@ roles:
   router:
     provider: claude-sdk
     model: haiku
+  # The agora-light workflow (small tasks): everything on Sonnet, the closing
+  # report on Haiku.
+  # No assignment overrides these two: the workflow is meant to run on Sonnet /
+  # Haiku in every tier. Outside tier api that is the Claude subscription.
+  light:
+    provider: claude-sdk
+    model: *claude-mid
+  light-mini:
+    provider: claude-sdk
+    model: haiku
 
 # The Codex side of both tiers follows the Claude split: the top model
 # (gpt-6.3-astra) where Claude uses Opus, gpt-6.2-sol where it uses Sonnet,
