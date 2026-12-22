@@ -18,7 +18,7 @@
 grep -l '<目印>' <run>/workflow-bundle/objects/*.json
 ```
 
-## 未反映（置き場に効かせたら時刻と run 名を書く）: 軽量ワークフロー `agora-light` を足した
+## 2026-12-22 09:51 JST（run 名 `20261222-005158` 以降）: 軽量ワークフロー `agora-light` を足した
 
 既存のワークフローの流れとモデルの割当は変えていない。`workflow: agora-light` を指定した run だけが使う。
 
