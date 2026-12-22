@@ -18,6 +18,16 @@
 grep -l '<目印>' <run>/workflow-bundle/objects/*.json
 ```
 
+## 2026-12-22 09:20 JST（run 名 `20261222-002022` 以降）: Claude のモデルを Opus 5.6・Sonnet 5.6 にした
+
+ワークフローと facets は変えていない。`runtime.yaml` と `config.yaml`（どちらも 3 つの置き場）が、この時刻に効いた。
+
+- 別名の `opus`・`sonnet`（TAKT が抱える Claude Code 2.1.300 では 5.5 になる）を、`claude-opus-5-6[1m]`・`claude-sonnet-5-6[1m]` にした。上限に当たったときの代わり（`rate_limit_fallback`）の Sonnet も同じ。`haiku` と Codex・OpenCode・ローカルの割当は変えていない。
+- `[1m]` は、2.1.300 が 5.6 を知らず文脈長を 20 万と見なすのを、100 万に直すため。stderr に `unrecognized_model` の警告が出るが、動作には影響しない。
+- `profiles.yaml` の先頭に席の種類（`claude-top` = Fable の席、`claude-high` = Opus の席、`claude-mid` = Sonnet の席）を置いた。Fable の席は `planner-top` だけで、中身は当面 Opus 5.6。
+- 目印（run の記録）: `logs/*usage-events.phase.jsonl` の `model` に `claude-opus-5-6[1m]`・`claude-sonnet-5-6[1m]` が出る。
+- 確認: 3 ステップの短いワークフローを、仕事用・プライベートの両方の設定で、サブスクリプションで流して完走した。Claude API の課金（段 `api`）と、実際の job ではまだ確かめていない。
+
 ## 2026-12-14 08:06 JST（run 名 `20261213-230631` 以降）: Codex の上位モデルを gpt-6.3-astra にした
 
 ワークフローと facets は変えていない。`runtime.yaml`（3 つの置き場）と `work/config.yaml`（`~/.takt` にはコピー）が、この時刻に効いた。

@@ -84,6 +84,10 @@ takt billing opencode   # 段を変える（api | opencode | codex | claude）
   - 仕事用（2026-12-04）: 計画・計画の見直し・裁定・テスト設計・最後の確認は Claude（Opus）。実装とレビュー（`reviewer`・設計のレビューは `reviewer-top`）は Codex。
     レビューは run の Claude の使用量の約 3 割、実装は約 16%（全工程 Claude の run 17 本の集計）だったので、レビューを移す方が Claude のサブスクリプションを節約できる。
   - プライベート: `roles` が段 `api`、`assignments.opencode`・`assignments.codex` がその名前の段。段 `claude` は `roles` を API のプロファイル無しで使う。
+- Claude のモデルは、`work/profiles.yaml`・`private/profiles.yaml` の先頭の `models:` で席の種類ごとに決める（2026-12-22）。役割は `*claude-top` などの名前で参照する。
+  - `claude-top`: Fable の席（いまは `planner-top` だけ）。中身は当面 Opus 5.6。新しい Fable を使うときは、両方のファイルのこの行だけを変える（`test_no_profile_uses_fable` と、モデル名を比べるテストも直す）。
+  - `claude-high`: Opus の席（Opus 5.6）。`claude-mid`: Sonnet の席（Sonnet 5.6）。`claude-mid` を変えたら、`config.yaml` の `rate_limit_fallback` も同じ値にする。
+  - 別名（`opus`・`sonnet`）は使わない。TAKT 0.75 が抱える Claude Code 2.1.300 では 5.5 になる。2.1.300 は 5.6 を知らず文脈長を 20 万と見なすので、`[1m]` を付けて 100 万にする。
 - レビュー役は persona で振り分ける（`ai-antipattern-reviewer`・`coding-reviewer` など。修正の確認役 `fix-verifier` も `coding-reviewer`）。
 - `build-runtime.py` が 2 つを合わせて `runtime.yaml` を作る。仕事用は `--deny opencode --deny openrouter` 付きで作る。
 
@@ -101,7 +105,7 @@ takt billing opencode   # 段を変える（api | opencode | codex | claude）
     5. 1 回の run に収まる大きさ
   - 見直しの結果ごとの行き先:
     - 進める → テストの作成へ。
-    - 計画を直す → `plan-revise`（`planner-top`。いまは Opus）→ `plan-review-2` へ。
+    - 計画を直す → `plan-revise`（`planner-top`。Fable の席だが、いまは Opus）→ `plan-review-2` へ。
     - 人に戻す → 中止。
   - 差し戻しは 1 回まで。`plan-review-2` からは計画へ戻る道がない。
 - **計画の昇格**: テストの作成から計画へ戻ったときは、2 回目の `plan` が `planner` から `planner-top` に上がる（`promotion: [{at: 2}]`）。

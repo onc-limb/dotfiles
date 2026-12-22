@@ -33,4 +33,5 @@ rate_limit_fallback:
     - provider: codex
       model: gpt-6.2-sol
     - provider: claude-sdk
-      model: sonnet
+      # Same value as claude-mid in profiles.yaml.
+      model: "claude-sonnet-5-6[1m]"

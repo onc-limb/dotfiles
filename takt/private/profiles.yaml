@@ -29,38 +29,53 @@
 #                     rate_limit_fallback in private/config.yaml moves the
 #                     step to the next provider within the run. Switch the
 #                     tier for later runs with `takt billing codex` / `claude`.
+# Claude models by seat kind (2026-12-22). Roles refer to these anchors, so a
+# model is changed here, once per file (keep work/ and private/ the same, and
+# rate_limit_fallback in <env>/config.yaml on the claude-mid value).
+#   claude-top   the FABLE seats: the ones meant for the top model. They ran on
+#                claude-fable-5-2 until 2026-11-23 and run on Opus for now.
+#                When a new Fable is worth using, change only this line.
+#   claude-high  the OPUS seats.
+#   claude-mid   the SONNET seats.
+# Full ids, not the aliases: the Claude Code inside TAKT 0.75 (2.1.300)
+# resolves `opus` / `sonnet` to 5.5. It does not know 5.6 and would assume a
+# 200k context window; the [1m] suffix gives the real 1M.
+models:
+  claude-top: &claude-top "claude-opus-5-6[1m]"
+  claude-high: &claude-high "claude-opus-5-6[1m]"
+  claude-mid: &claude-mid "claude-sonnet-5-6[1m]"
+
 roles:
   planner:
     provider: claude-sdk
-    model: opus
+    model: *claude-high
   planner-top:
     provider: claude-sdk
-    # Opus on purpose (2026-11-23): Fable is not used inside TAKT workflows.
-    # Judgment that needs the top model is done when the job is written,
-    # before it is handed to TAKT. The role stays so the ladder can be raised
-    # again in one place.
-    model: opus
+    # A Fable seat (claude-top), on Opus on purpose since 2026-11-23: judgment
+    # that needs the top model is done when the job is written, before it is
+    # handed to TAKT.
+    model: *claude-top
   judge:
     provider: claude-sdk
-    model: opus
+    model: *claude-high
   test-designer:
     provider: claude-sdk
-    model: opus
+    model: *claude-high
   implementer:
     provider: claude-sdk
-    model: sonnet
+    model: *claude-mid
   implementer-retry:
     provider: claude-sdk
-    model: opus
+    model: *claude-high
   reviewer:
     provider: claude-sdk
-    model: sonnet
+    model: *claude-mid
   reviewer-top:
     provider: claude-sdk
-    model: opus
+    model: *claude-high
   worker:
     provider: claude-sdk
-    model: sonnet
+    model: *claude-mid
   router:
     provider: claude-sdk
     model: haiku
