@@ -18,6 +18,14 @@
 grep -l '<目印>' <run>/workflow-bundle/objects/*.json
 ```
 
+## 2026-12-22 09:51 JST（run 名 `20261222-005158` 以降）: 軽量ワークフロー `agora-light` を足した
+
+既存のワークフローの流れとモデルの割当は変えていない。`workflow: agora-light` を指定した run だけが使う。
+
+- 計画 → 実装 → レビュー ⇄ 修正（最大 2 回）を Sonnet 5.6、最後のまとめを Haiku で行う。`runtime.yaml` にタグ `light`・`light-mini` の割当を足した。
+- 目印（run の記録）: `logs/*usage-events.phase.jsonl` の `model` が、`plan`・`implement`・`review`・`fix` は `claude-sonnet-5-6[1m]`、`report` は `haiku`。
+- 確認: 小さなバグ修正を、仕事用とプライベート（段 `codex`）の設定で流して完走した（どちらも約 1 分 45 秒）。大きくあいまいな依頼は、計画で止まった。修正の周回は、実際の run ではまだ通っていない（テストで形だけ確かめた）。
+
 ## 2026-12-22 09:20 JST（run 名 `20261222-002022` 以降）: Claude のモデルを Opus 5.6・Sonnet 5.6 にした
 
 ワークフローと facets は変えていない。`runtime.yaml` と `config.yaml`（どちらも 3 つの置き場）が、この時刻に効いた。

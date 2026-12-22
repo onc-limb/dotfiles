@@ -14,6 +14,7 @@ const out = {
   steps: workflow.steps.map((step) => ({
     name: step.name,
     kind: step.kind ?? null,
+    tags: step.tags ?? [],
     call: step.call ?? null,
     args: step.args ?? null,
     promotion: step.promotion ?? null,

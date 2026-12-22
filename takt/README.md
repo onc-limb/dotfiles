@@ -93,6 +93,29 @@ takt billing opencode   # 段を変える（api | opencode | codex | claude）
 
 ## ワークフロー（共通）
 
+| ワークフロー | 使う作業 |
+|---|---|
+| `agora-default` | ふだんの作業 |
+| `agora-design-flow` | 設計判断から始める作業 |
+| `agora-light` | 小さく、範囲と受け入れ条件がはっきりした作業（下の節） |
+
+### 軽量ワークフロー `agora-light`（2026-12-22）
+
+計画 → 実装 → レビュー ⇄ 修正（最大 2 回）を Sonnet、最後のまとめ（`summary.md`）を Haiku で行う。
+
+```bash
+takt -w agora-light          # tasks.yaml なら workflow: agora-light
+```
+
+- 省いているもの: 計画の見直し、独立したテスト設計、複数のレビュー役、裁定、最後の確認、agora の設計方針（`agora-design`）。
+  その分、プロジェクトの `.takt/config.yaml` の検査（`implement`・`fix` の lint・テスト）に頼る。検査の無いプロジェクトでは、人が PR をよく見る。
+- 計画の時点で、要件があいまい・設計判断が要る・大きすぎると分かったら、実装せずに止まる（`plan.md` に理由を書く）。
+- モデルはステップのタグ（`light`・`light-mini`）で決まり、どの環境・どの段でも変わらない。段 `api` 以外のプライベートでは Claude のサブスクリプションを使う。
+  使用上限に当たったときだけ、`rate_limit_fallback` で Codex に移る。
+- Haiku に任せるのは、レポートの内容を書き写すまとめだけ。判断のあるステップは Haiku にしない。
+
+### `agora-default`・`agora-design-flow`
+
 `agora-default`・`agora-design-flow` は、組み込みの `development-core`・`peer-review`・`development-implement-dynamic` を写して手を加えた
 `agora-development-core`・`agora-peer-review`・`agora-implement` を呼ぶ（TAKT を上げたら組み込みとの差分を見る）。
 

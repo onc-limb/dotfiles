@@ -68,3 +68,11 @@ roles:
   router:
     provider: claude-sdk
     model: haiku
+  # The agora-light workflow (small tasks): everything on Sonnet, the closing
+  # report on Haiku.
+  light:
+    provider: claude-sdk
+    model: *claude-mid
+  light-mini:
+    provider: claude-sdk
+    model: haiku

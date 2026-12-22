@@ -236,6 +236,45 @@ WIRING_TEST = "releaseVerificationWiring"
 
 
 @unittest.skipUnless(installed_takt() and shutil.which("node"), "TAKT or node not installed")
+class Light(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.light = load("agora-light")
+
+    def test_every_step_is_routed_by_exactly_one_light_tag(self):
+        tags = {s["name"]: s["tags"] for s in self.light["steps"]}
+        self.assertEqual(tags, {"plan": ["light"], "implement": ["light"], "review": ["light"],
+                                "fix": ["light"], "report": ["light-mini"]})
+        # A step name in targets.yaml would win over the tag.
+        targets = yaml.safe_load((TAKT_DIR / "common" / "targets.yaml").read_text())
+        self.assertEqual(set(tags) & set(targets["steps"]), set())
+
+    def test_flow(self):
+        self.assertEqual({s["name"]: s["next"] for s in self.light["steps"]}, {
+            "plan": ["implement", "ABORT"],
+            "implement": ["review", "ABORT"],
+            "review": ["report", "fix"],
+            "fix": ["review", "ABORT"],
+            "report": ["COMPLETE"],
+        })
+
+    def test_stops_right_before_the_third_fix(self):
+        monitor = self.light["loopMonitors"][0]
+        self.assertEqual(monitor["next"], ["ABORT"])
+        path = [("plan", "implement"), ("implement", "review"),
+                ("review", "fix"), ("fix", "review"),    # fix 1
+                ("review", "fix"), ("fix", "review"),    # fix 2
+                ("review", "fix")]                       # fix 3 would start here
+        monitors = [{k: monitor[k] for k in ("cycle", "ignoreSteps", "threshold")}]
+        result = subprocess.run(
+            ["node", str(Path(__file__).with_name("cycle-probe.mjs")), str(installed_takt()),
+             json.dumps(monitors), json.dumps(path)],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(json.loads(result.stdout), len(path) - 1)
+
+
+@unittest.skipUnless(installed_takt() and shutil.which("node"), "TAKT or node not installed")
 class FewerReworks(unittest.TestCase):
     """The changes that came out of the run records (2026-11): no command for a
     test that only exists in TAKT's own repo, no replan when only
