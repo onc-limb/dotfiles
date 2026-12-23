@@ -7,7 +7,9 @@ the checks see what TAKT sees. Skipped when TAKT or node is not installed.
 """
 from __future__ import annotations
 
+import itertools
 import json
+import re
 import shutil
 import subprocess
 import unittest
@@ -131,6 +133,80 @@ class FixRoundCap(unittest.TestCase):
             ("review-adjudication", "final-gate"),     # nothing left to fix
         ]
         self.assertIsNone(self.stop_at(path))
+
+
+@unittest.skipUnless(installed_takt() and shutil.which("node"), "TAKT or node not installed")
+class FixCapInsideRemediation(unittest.TestCase):
+    """At most 3 fixes in one remediation, `fix` and `fix-retry` together."""
+
+    BUILTIN = "builtins/ja/workflows/development-remediation-dynamic.yaml"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.monitors = load("agora-remediation")["loopMonitors"]
+
+    def fixes_before_the_stop(self, order: str) -> int | None:
+        """Fixes that ran when TAKT stops an order (f: fix, r: fix-retry), or None."""
+        names = {"f": "fix", "r": "fix-retry"}
+        path, starts = [("fix-plan", "fix")], [0]
+        for done, following in zip(order, order[1:]):
+            path.append((names[done], "fix-verifier"))
+            if following == "f":
+                path += [("fix-verifier", "verification-replan"), ("verification-replan", "fix")]
+            else:
+                path.append(("fix-verifier", "fix-retry"))
+            starts.append(len(path) - 1)
+        monitors = [{k: m[k] for k in ("cycle", "ignoreSteps", "threshold")} for m in self.monitors]
+        result = subprocess.run(
+            ["node", str(Path(__file__).with_name("cycle-probe.mjs")), str(installed_takt()),
+             json.dumps(monitors), json.dumps(path)],
+            capture_output=True, text=True, check=True,
+        )
+        stopped = json.loads(result.stdout)
+        # The transition into fix number i + 1 was stopped, so i fixes ran.
+        return None if stopped is None else starts.index(stopped)
+
+    def test_every_monitor_can_only_stop(self):
+        self.assertTrue(self.monitors)
+        for monitor in self.monitors:
+            self.assertEqual(monitor["next"], ["ABORT"])
+
+    def test_takts_doctor_accepts_the_monitors(self):
+        # The loader does not check the judge's input reports; doctor does.
+        result = subprocess.run(
+            ["node", str(installed_takt() / "bin" / "takt"), "workflow", "doctor", str(WORKFLOWS / "agora-remediation.yaml")],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_three_fixes_are_always_allowed(self):
+        for order in ("fff", "ffr", "frf", "frr"):
+            self.assertIsNone(self.fixes_before_the_stop(order), order)
+
+    def test_stops_before_the_fourth_fix(self):
+        for order in ("ffff", "ffrf", "frff", "frfr", "frrf", "frrr"):
+            self.assertEqual(self.fixes_before_the_stop(order), 3, order)
+
+    def test_the_orders_takt_cannot_see_stop_by_the_fifth(self):
+        self.assertIsNone(self.fixes_before_the_stop("fffr"))
+        self.assertIsNone(self.fixes_before_the_stop("ffrr"))
+        for tail in itertools.product("fr", repeat=5):
+            order = "f" + "".join(tail)
+            self.assertIn(self.fixes_before_the_stop(order), (3, 4, 5), order)
+
+    def test_the_callers_use_the_capped_fork(self):
+        # Read as text: these two only load in a project that has agora-design.
+        for caller in ("agora-default.yaml", "agora-design-flow.yaml"):
+            text = (WORKFLOWS / caller).read_text()
+            self.assertEqual(re.findall(r"remediation_workflow: (\S+)", text), ["./agora-remediation.yaml"], caller)
+
+    def test_everything_but_the_monitors_is_the_builtin(self):
+        ours = yaml.safe_load((WORKFLOWS / "agora-remediation.yaml").read_text())
+        builtin = yaml.safe_load((installed_takt() / self.BUILTIN).read_text())
+        for key in ("name", "description", "loop_monitors", "instructions"):
+            ours.pop(key, None)
+            builtin.pop(key, None)
+        self.assertEqual(ours, builtin)
 
 
 @unittest.skipUnless(installed_takt() and shutil.which("node"), "TAKT or node not installed")
