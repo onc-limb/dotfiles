@@ -116,8 +116,8 @@ takt -w agora-light          # tasks.yaml なら workflow: agora-light
 
 ### `agora-default`・`agora-design-flow`
 
-`agora-default`・`agora-design-flow` は、組み込みの `development-core`・`peer-review`・`development-implement-dynamic` を写して手を加えた
-`agora-development-core`・`agora-peer-review`・`agora-implement` を呼ぶ（TAKT を上げたら組み込みとの差分を見る）。
+`agora-default`・`agora-design-flow` は、組み込みの `development-core`・`peer-review`・`development-implement-dynamic`・`development-remediation-dynamic` を写して手を加えた
+`agora-development-core`・`agora-peer-review`・`agora-implement`・`agora-remediation` を呼ぶ（TAKT を上げたら組み込みとの差分を見る）。
 
 - **計画の見直し**: 計画の後に `plan-review`（判断役のモデル）が 5 項目を確かめる。
   - 確かめる 5 項目:
@@ -136,6 +136,13 @@ takt -w agora-light          # tasks.yaml なら workflow: agora-light
 - **修正の周回の上限**: レビュー → 裁定 → 修正の周回は、修正 2 回までにする。3 回目の修正が要ると決まった時点で止めて、人に戻す。止めたときは、判定役が残っている問題と止めた理由を書く。
   - TAKT は、次に入るステップが周期の先頭のときだけ上限を確かめる。周期を修正から始めているので、裁定が「直すものなし」と決めた回は止まらずに最後の確認へ進む。
   - 2026-12 まで上限は「修正 3 回」だった。ただし、3 回目の修正の後は再レビューされずに必ず止まっていたので、3 回目の修正（12〜58 分）は成果に結びついていなかった。
+- **1 回の裁定の中の修正の上限**（2026-12-24）: 上の上限は「裁定 → 修正 → レビュー」の外側の周回だけを数える。
+  修正の工程（`agora-remediation`）の中の「修正 → 検証 → 計画の見直し → 修正」は別に数え、`fix` と `fix-retry` を合わせて 3 回までにする。
+  4 回目に入る手前で止めて、人に戻す。止めたときは、判定役が残っている問題と、残りの作業の見込みを書く。
+  - 組み込みは 4 回で判定役に続けるかを聞くが、「健全」と答え続けられる。2026-12 の記録では、131 回の修正の工程のうち 127 回が 3 回以内、2 回が 4 回目で解決、
+    残る 2 回は 6 回と 7 回まで続き、3 回目より後だけで約 2 時間ずつかかっていた。
+  - TAKT は「次に入る工程がすでに通った工程のとき」しか止められない。3 回直した後の 4 回目が初めての `fix-retry` になる順番などは数えられず、最大 5 回まで進む。
+  - 上限を変えるときは、`agora-remediation.yaml` の `loop_monitors` とテスト（`FixCapInsideRemediation`）を一緒に変える。
 - **最後の確認の軽い指摘**: 最後の確認（`final-gate`・`final-gate-direct`）がひとりで見つけた問題のうち、軽いものは差し戻さずに `summary.md` の「残した指摘」に書く（`agora-final-gate-minor-findings`）。PR を読む人が、後続の課題にするかを決める。
   - 軽い問題の条件は 3 つ。受け入れ条件・計画・既存の契約を破らない。データの消失・秘密の漏れ・異常終了・誤った判定結果につながらない。まれな入力か、表示の細部に限られる。
   - 迷うものや、前段の裁定が直すと決めて残っているものは、これまでどおり差し戻す。

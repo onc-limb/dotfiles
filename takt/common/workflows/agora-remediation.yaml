@@ -1,0 +1,274 @@
+name: agora-remediation
+description: builtin の development-remediation-dynamic と同じ修正の流れに、1 回の裁定あたりの修正の上限（3 回）を足したもの。
+all_steps:
+  rules:
+    - ref: findings-handling
+      position: before_instruction
+    - ref: plain-terminology
+      position: before_instruction
+
+# Global workflow (dotfiles). install.sh copies it into each TAKT config dir.
+# Edit this file, not the copy.
+#
+# Fork of the builtin `development-remediation-dynamic` (TAKT 0.75, ja). Called
+# from agora-peer-review through its `remediation_workflow` param. The only
+# change is the loop monitors: a hard cap on the fixes inside one remediation
+# (the builtin asks a judge after 4, which can keep answering "healthy"). The
+# steps must stay equal to the builtin (test_workflows.py compares them). When
+# TAKT is upgraded, copy the builtin again and keep the monitors below.
+
+instructions:
+  fix-cap: ../facets/instructions/agora-fix-cap.md
+
+subworkflow:
+  callable: true
+  visibility: internal
+  returns:
+    - need_replan
+  params:
+    fix_pool:
+      type: facet_pool_ref
+      default: coding-facets
+    fix_companions:
+      type: companion_ref[]
+      default: []
+    plan_policy:
+      type: facet_ref[]
+      facet_kind: policy
+      default:
+        - coding
+        - testing
+        - review
+    fix_policy:
+      type: facet_ref[]
+      facet_kind: policy
+      default:
+        - coding
+        - testing
+    verification_policy:
+      type: facet_ref[]
+      facet_kind: policy
+      default:
+        - coding
+        - testing
+        - review
+    fix_knowledge:
+      type: facet_ref[]
+      facet_kind: knowledge
+      default:
+        - architecture
+        - implementation-semantics
+    verification_knowledge:
+      type: facet_ref[]
+      facet_kind: knowledge
+      default:
+        - architecture
+        - unit-testing
+        - e2e-testing
+    fix_plan_instruction:
+      type: facet_ref
+      facet_kind: instruction
+      default: fix-plan-from-review-resolution
+    fix_replan_instruction:
+      type: facet_ref
+      facet_kind: instruction
+      default: fix-replan
+    fix_verification_replan_instruction:
+      type: facet_ref
+      facet_kind: instruction
+      default: verification-replan
+    fix_plan_report_format:
+      type: facet_ref
+      facet_kind: report_format
+      default: fix-plan
+facet_pools:
+  coding-facets:
+    uses: coding-facets
+  takt-coding-facets:
+    uses: takt-coding-facets
+initial_step: fix-plan
+loop_monitors:
+  # At most 3 fixes per remediation, `fix` and `fix-retry` counted together;
+  # the run goes back to the human right before the 4th. (Run records
+  # 2026-12: 127 of 131 remediations needed 3 or fewer, 2 were done at the 4th,
+  # and 2 went on for 6 and 7, about 2 hours each past the 3rd.)
+  #
+  # TAKT can only stop on entering a step that is the first of the cycle, so a
+  # plain count of both steps cannot be written. Each monitor below is one
+  # order of three fixes (the first is always `fix`), and none of them matches
+  # before 3 fixes have run. Orders it cannot see: a 4th fix that is the first
+  # `fix-retry`, or a second `fix-retry` right after the only one is at the
+  # end (fix, fix, fix-retry). Those stop one or two fixes later, at 5 at most.
+  # The judge has a single rule, so any decision it returns is ABORT.
+  #
+  # TAKT accepts only reports of the cycle's own steps here, and each file name
+  # once, so the judge is told to read the rest itself (agora-fix-cap).
+  - cycle: [fix]
+    ignore_steps: [fix-plan, fix-replan, verification-replan, fix-verifier, fix-retry]
+    threshold: 3
+    judge: &stop
+      input_reports:
+        - from_step: fix
+          reports: [fix-report.md]
+          history: {previous: 2}
+      persona: supervisor
+      instruction: fix-cap
+      rules:
+        - condition: 修正の回数が上限に達した。残っている問題と止めた理由を記録し、人の判断に戻す
+          next: ABORT
+  - cycle: [fix, fix, fix-retry]
+    ignore_steps: &planning_and_checks [fix-plan, fix-replan, verification-replan, fix-verifier]
+    threshold: 1
+    judge: *stop
+  - cycle: [fix, fix-retry, fix]
+    ignore_steps: *planning_and_checks
+    threshold: 1
+    judge: *stop
+  - cycle: [fix, fix-retry, fix-retry]
+    ignore_steps: *planning_and_checks
+    threshold: 1
+    judge: *stop
+  - cycle: [fix-retry, fix]
+    ignore_steps: *planning_and_checks
+    threshold: 1
+    judge: *stop
+  - cycle: [fix-retry, fix-retry]
+    ignore_steps: *planning_and_checks
+    threshold: 1
+    judge:
+      input_reports:
+        - from_step: fix-retry
+          reports: [fix-report.md]
+          history: {previous: 2}
+      persona: supervisor
+      instruction: fix-cap
+      rules:
+        - condition: 修正の回数が上限に達した。残っている問題と止めた理由を記録し、人の判断に戻す
+          next: ABORT
+steps:
+  - name: fix-plan
+    uses: peer-review-fix-plan
+    with:
+      plan_policy:
+        $param: plan_policy
+      fix_knowledge:
+        $param: fix_knowledge
+      plan_instruction:
+        $param: fix_plan_instruction
+      plan_report_format:
+        $param: fix_plan_report_format
+    rules:
+      - condition: 修正計画を確定した、または原因未確定でも現行の要求・修正範囲内で具体的な調査と、その結果に応じた安全な修正・検証を最初の修正単位として実行できる（未実行・未確認だけではタスク全体の再計画にしない）
+        next: fix
+      - condition: 要求・修正範囲などタスク全体の前提を見直す必要があり、その変更で具体的なプロジェクト内の作業が実行可能になる（局所的な原因調査の未実行だけでは該当しない）
+        return: need_replan
+      - condition: 必要な作業をプロジェクト内で進める手段がなく、その根拠と必要な外部操作または両立不能な条件が確認されている
+        next: ABORT
+  - name: fix-replan
+    input_reports:
+      - from_step: fix
+        reports: [fix-report.md]
+        optional_if_unrun: true
+        history: {previous: 2}
+      - from_step: fix-verifier
+        reports: [fix-verification.md]
+        optional_if_unrun: true
+        history: {previous: 2}
+    uses: peer-review-fix-plan
+    with:
+      plan_policy:
+        $param: plan_policy
+      fix_knowledge:
+        $param: fix_knowledge
+      plan_instruction:
+        $param: fix_replan_instruction
+      plan_report_format:
+        $param: fix_plan_report_format
+    rules:
+      - condition: 修正計画を確定した、または原因未確定でも現行の要求・修正範囲内で具体的な調査と、その結果に応じた安全な修正・検証を最初の修正単位として実行できる（未実行・未確認だけではタスク全体の再計画にしない）
+        next: fix
+      - condition: 要求・修正範囲などタスク全体の前提を見直す必要があり、その変更で具体的なプロジェクト内の作業が実行可能になる（局所的な原因調査の未実行だけでは該当しない）
+        return: need_replan
+      - condition: 必要な作業をプロジェクト内で進める手段がなく、その根拠と必要な外部操作または両立不能な条件が確認されている
+        next: ABORT
+  - name: verification-replan
+    input_reports:
+      - from_step: fix-verifier
+        reports: [fix-verification.md]
+        optional_if_unrun: true
+        history: {previous: 2}
+    uses: peer-review-fix-plan
+    with:
+      plan_policy:
+        $param: plan_policy
+      fix_knowledge:
+        $param: fix_knowledge
+      plan_instruction:
+        $param: fix_verification_replan_instruction
+      plan_report_format:
+        $param: fix_plan_report_format
+    rules:
+      - condition: 修正計画を確定した、または原因未確定でも現行の要求・修正範囲内で具体的な調査と、その結果に応じた安全な修正・検証を最初の修正単位として実行できる（未実行・未確認だけではタスク全体の再計画にしない）
+        next: fix
+      - condition: 要求・修正範囲などタスク全体の前提を見直す必要があり、その変更で具体的なプロジェクト内の作業が実行可能になる（局所的な原因調査の未実行だけでは該当しない）
+        return: need_replan
+      - condition: 必要な作業をプロジェクト内で進める手段がなく、その根拠と必要な外部操作または両立不能な条件が確認されている
+        next: ABORT
+  - name: fix
+    capabilities:
+      - edit
+    uses: peer-review-fix
+    with:
+      fix_policy:
+        $param: fix_policy
+      fix_knowledge:
+        $param: fix_knowledge
+      fix_instruction: apply-fix-plan
+    dynamic_facets:
+      pool:
+        $param: fix_pool
+    companion:
+      $param: fix_companions
+    rules:
+      - condition: 修正完了
+        next: fix-verifier
+      - condition: 修正計画の見直しが必要
+        next: fix-replan
+      - condition: タスク全体の再計画が必要
+        return: need_replan
+  - name: fix-verifier
+    uses: peer-review-fix-verifier
+    with:
+      verification_policy:
+        $param: verification_policy
+      fix_knowledge:
+        $param: verification_knowledge
+    rules:
+      - condition: verified
+        next: COMPLETE
+      - condition: plan_invalid — 修正計画に必要な要素・状態・経路の漏れ、対象外の混入、または前提・境界・方法・証拠能力の不備がある。実装不足または証拠不足も同時にある場合を含む
+        next: verification-replan
+      - condition: incomplete — 修正計画に不備はないが、計画済みの義務に実装不足または証拠不足がある
+        next: fix-retry
+  - name: fix-retry
+    capabilities:
+      - edit
+    uses: peer-review-fix
+    with:
+      fix_policy:
+        $param: fix_policy
+      fix_knowledge:
+        $param: fix_knowledge
+      fix_instruction: apply-fix-verification
+    dynamic_facets:
+      pool:
+        $param: fix_pool
+    companion:
+      $param: fix_companions
+    rules:
+      - condition: 修正完了
+        next: fix-verifier
+      - condition: 修正計画の見直しが必要
+        next: verification-replan
+      - condition: タスク全体の再計画が必要
+        return: need_replan
