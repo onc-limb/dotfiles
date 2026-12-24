@@ -13,7 +13,9 @@ initial_step: develop
 # - appends the `agora-design` policy (and repeats the builtin testing /
 #   development policies, adding architecture for the coder);
 # - review_policy_additions: agora-review-scope (reviewers and adjudication
-#   send out-of-scope findings to follow-up tasks);
+#   send out-of-scope findings to follow-up tasks) and agora-design (reviewers
+#   and adjudication judge by the same design knowledge the planner and the
+#   coder were given; review_policy only reaches fix planning and the final gate);
 # - verification_policy: review policy + agora-fix-verification-scope (fix
 #   verification checks the finding's acceptance criteria only).
 # The `takt` wrapper (dotfiles bin/takt) writes the `agora-design` policy
@@ -67,6 +69,7 @@ steps:
         - agora-design
       review_policy_additions:
         - agora-review-scope
+        - agora-design
       review_policy:
         - coding
         - testing
