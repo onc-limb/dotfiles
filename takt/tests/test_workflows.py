@@ -293,6 +293,8 @@ class Callers(unittest.TestCase):
         self.assertNotIn("development-core", [s["call"] for s in calls])
         for call in core_calls:
             self.assertIn("agora-review-scope", call["args"]["review_policy_additions"], call["name"])
+            # Reviewers and adjudication get agora's design knowledge too: review_policy does not reach them.
+            self.assertIn("agora-design", call["args"]["review_policy_additions"], call["name"])
             self.assertIn("agora-fix-verification-scope", call["args"]["verification_policy"], call["name"])
             # The forks and instructions of FewerReworks.
             self.assertEqual(call["args"]["implementation_workflow"], "./agora-implement.yaml", call["name"])
